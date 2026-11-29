@@ -60,7 +60,7 @@ module without removing it.
 | [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules, their commands and metadata, and the inconsistencies it flags. |
 | [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory (`--path`), and the `tingle module` command registration. |
 | [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |
-| [catalog.md](catalog.md) | Local catalog and install by name | to be created | `tingle module refresh`, the cached catalog, install by name and the fetch step. |
+| [catalog.md](catalog.md) | Local catalog and install by name | [#401](https://github.com/darthjee/tingle/issues/401) | `tingle module refresh`, the cached catalog, install by name and the fetch step. |
 
 ## Merge order
 
@@ -79,7 +79,8 @@ The implementation sub-issues merge in this order, one per feature:
 5. [`tingle module remove`](module-remove.md)
    ([#397](https://github.com/darthjee/tingle/issues/397)).
 
-The [catalog](catalog.md) implementation merges after
+The [catalog](catalog.md) implementation
+([#401](https://github.com/darthjee/tingle/issues/401)) merges after
 [`tingle module install`](module-install.md)
 ([#395](https://github.com/darthjee/tingle/issues/395)). It stands outside the
 numbered chain: it needs neither `list` nor `remove`, and they do not need it.
@@ -129,8 +130,8 @@ depends on it.
 | 3. `tingle module install` (#395) | #394; #382; #381; Install source and the meaning of "installed" (#385); CLI surface details (#389) |
 | 4. `tingle module list` (#396) | #395; #382; #381; #378; Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
 | 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
-| Catalog (to be created) | #395; #382; sources list and index format (#400, spec and implementation) |
-| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation |
+| Catalog (#401) | #395; #382; sources list and index format (#400, spec and implementation) |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401) |
 
 Non-blocking, each additive over the first version (local-directory install
 only): #370, #371, #372, #373, #374, #375, #376, #377, #379, #380, #383 and

@@ -3,7 +3,7 @@
 Part of [`tingle module`](README.md) (parent
 [#364](https://github.com/darthjee/tingle/issues/364)).
 
-Implementation sub-issue: to be created.
+Implementation sub-issue: [#401](https://github.com/darthjee/tingle/issues/401).
 
 The shared contracts are in [README.md](README.md). This feature comes after
 [`tingle module install`](module-install.md) in the
