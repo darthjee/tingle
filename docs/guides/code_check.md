@@ -117,7 +117,8 @@ Every subcommand uses the same exit codes:
 0.5.0. The old name and its `check_file_size` config section were deprecated
 since then and removed after 0.9.0.
 
-Calling the old name now fails like any unknown command, with exit status
+Calling the old name now fails like any unknown command: tingle prints this
+error on stderr, followed by the list of commands, and exits with status
 `1`:
 
 ```
