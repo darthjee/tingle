@@ -160,6 +160,9 @@ priority list anywhere.
 2. All vendor maps (`commands/vendor/*.json`) are loaded second, in sorted
    order.
 
+Each matched map is read exactly once: sorting never expands a file name as a
+glob again.
+
 - Between core maps, the first file in sort order to define a name wins,
   silently, as today. A duplicate between core maps is a release bug, caught by
   a test and never shown to end users.
@@ -555,7 +558,7 @@ The implementation updates these documents:
 | # | #364 draft | These specs | Reason |
 |---|---|---|---|
 | 1 | `read_command_map` ends each field with `"\^@"`. | `"\u0000"`. | The program as printed does not compile (`jq` 1.8.1: `Invalid escape`). |
-| 2 | The loader snippet expands `core_files`, `vendor_files` and `command_names` directly. | Expanding an empty array must not abort the hub. | Under `set -u`, bash 3.2 fails with `unbound variable`, which breaks every install without a vendor map. |
+| 2 | The loader snippet expands `core_files`, `vendor_files` and `command_names` directly, and checks for core maps after sorting. | Expanding an empty array must not abort the hub, and the core map check runs before the sort. | Under `set -u`, bash 3.2 fails with `unbound variable`, which breaks every install without a vendor map. |
 | 3 | The `case` patterns equal the name regexes. | The patterns must match ASCII only in every locale. | On bash 3.2 under `en_US.UTF-8`, `[a-z]` also accepts upper-case and accented letters. |
 | 4 | `--help` and the command list are identical to today with no module. | Identical for the same core maps; the new `module` core command adds one line to `--help`, the "not found" list and completion. | The draft also registers `module` in `commands/shell.json`. |
 | 5 | Core maps keep today's behaviour; only the reading changes. | The reader is stricter: an empty file, an empty array and several JSON documents exit 1, while today they load. A command value that is a string, number or array no longer aborts with a `jq` error; it yields empty fields. Trailing newlines in a field are no longer stripped. | Verified against the current hub. No released core map is affected. |
@@ -573,6 +576,8 @@ The implementation updates these documents:
 | 17 | "Every core command name passes `command_name_is_valid`" is a `list` and `remove` test. | It is a loader test. | It tests the name rule and the core maps. |
 | 18 | The merge order is left to the specs. | [Merge order](#merge-order), with `install` adding the `tingle module` command. | Added. |
 | 19 | (not stated) | Added clarifications: a referenced `path` must be a regular file; the staging copy keeps file permissions; `install/module.sh` refuses every map the loader rejects as invalid; `remove` deletes no code when deleting the map fails. | Each is needed for a guarantee the draft states. |
+| 20 | The sort expands the sorted names unquoted, with globbing on. | Sorting runs with globbing off. | A hand-placed file whose name holds glob characters (for example `a*.json`) lists other maps twice, so a valid module gets a collision warning. |
+| 21 | The test list. | Adds loader tests for deviations 2, 3 and 20. | They cover defects found in the draft's snippets. |
 
 ## Open questions
 

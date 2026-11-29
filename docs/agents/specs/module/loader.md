@@ -1,0 +1,411 @@
+# Spec: loader
+
+Part of [`tingle module`](README.md) (parent
+[#364](https://github.com/darthjee/tingle/issues/364)).
+
+No implementation sub-issue exists yet:
+[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
+here.
+
+The shared contracts are in [README.md](README.md). This spec covers how
+[`bin/tingle`](../../../../bin/tingle) loads the two registries, and how
+[`completions/bash/tingle.sh`](../../../../completions/bash/tingle.sh) asks it
+for the command names. This is the first feature in the
+[merge order](README.md#merge-order).
+
+## Current behaviour
+
+- `bin/tingle` globs `commands/*.json`, sorts the paths and registers every key
+  of every map. The first file to define a name wins, silently.
+- A map that does not parse aborts the hub with
+  `Error: failed to parse '<file>' as JSON.` and status 1.
+- Each map costs two `jq` processes, plus three per command.
+- `completions/bash/tingle.sh` repeats the glob, the sort and the first-wins
+  rule itself, and skips a map that does not parse.
+
+## Scope
+
+| File | Change |
+|---|---|
+| `bin/tingle` | Two loops, `register_core_map`, `register_vendor_map`, `read_command_map`, `append_command`, the name and path checks, the `commands` verb, the `Modules:` help section. |
+| `completions/bash/tingle.sh` | Drops its own loader and calls `tingle commands`. |
+| `completions/bash/commands.sh` | None. It reads only `tingle resolve`. |
+
+`bin/tingle` keeps parallel arrays (`command_names`, `command_paths`,
+`command_short_helps`, `command_long_helps`), with no associative array, and
+runs on bash 3.2. With `set -u`, bash 3.2 fails on the expansion of an empty
+array, so no expansion of a possibly empty array may abort the hub.
+
+## The two loops
+
+Core maps are read by one loop, vendor maps by a second loop that runs after
+it. Each loop has its own registration function, because the two registries
+have opposite failure policies.
+
+```bash
+shopt -s nullglob
+core_files=("$COMMANDS_DIR"/*.json)
+vendor_files=("$COMMANDS_DIR"/vendor/*.json)
+shopt -u nullglob
+
+if [ ${#core_files[@]} -eq 0 ]; then
+    echo "Error: no command mapping files found in $COMMANDS_DIR" >&2
+    exit 1
+fi
+
+# Deterministic order. set -f keeps the file names from being globbed again.
+set -f
+IFS=$'\n' core_files=($(printf '%s\n' "${core_files[@]}" | sort))
+IFS=$'\n' vendor_files=($(printf '%s\n' ${vendor_files[@]+"${vendor_files[@]}"} | sort))
+unset IFS
+set +f
+
+for cmd_file in "${core_files[@]}"; do
+    register_core_map "$cmd_file"
+done
+
+core_count=${#command_names[@]}
+
+for cmd_file in ${vendor_files[@]+"${vendor_files[@]}"}; do
+    register_vendor_map "$cmd_file"
+done
+```
+
+- All core maps load before any vendor map, whatever the file names.
+- No core map is a release bug and stays fatal. No vendor map is not an error:
+  no message is printed.
+- Each matched file is read exactly once. An oddly named file never changes how
+  another map is loaded.
+- `core_count` is assigned once, between the two loops. Indices below it are
+  core commands; the rest are vendor commands. Only the vendor loop and the
+  help output read it.
+- The globs are not recursive. `commands/*.json` never sees `commands/vendor/`,
+  and neither glob matches a name that starts with `.`, so a staged
+  `.<name>.json.tingle-new` is never loaded.
+
+> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
+
+Today every vendor map that is present is loaded. There is no disabled state.
+
+## `read_command_map`
+
+Both registration functions read a map only through `read_command_map`. The
+program, its output and the `jq` version are in the README's
+[map reading contract](README.md#map-reading-contract). In short:
+
+- one `jq -s -j` process per map file;
+- NUL-terminated fields: the header `ok`, then name, `path`, `short_help` and
+  `long_help` for each command;
+- no output at all for a file that is not exactly one JSON object.
+
+The loader replaces `jq empty`, `keys_unsorted[]` and the per-field `jq` calls
+with it. It runs at most one `jq` process per map file, whatever the number of
+commands.
+
+> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)
+
+> **Open question:** What is the minimum supported `jq` version? (#368, see README.md#open-questions)
+
+## `append_command`
+
+`append_command <name> <path> <short_help> <long_help>` appends one command to
+the four arrays. It replaces an empty `short_help` or `long_help` with
+`(no description)`. It reads nothing from disk. Both registration functions use
+it, and nothing else appends to the arrays.
+
+## `register_core_map`
+
+A core map keeps today's registration rules; only the reading changes.
+
+- A map without the `ok` header is fatal: print
+  `Error: failed to parse '<file>' as JSON.` on stderr and exit 1.
+- An empty command name is ignored.
+- A name that an earlier core map registered is skipped silently. The first
+  file in sort order wins.
+- Core names and paths are not validated at load.
+- An empty object `{}` is valid and registers nothing.
+
+```bash
+register_core_map() {
+    local cmd_file="$1" header name path short_help long_help
+
+    {
+        if ! IFS= read -r -d '' header || [ "$header" != "ok" ]; then
+            echo "Error: failed to parse '$cmd_file' as JSON." >&2
+            exit 1
+        fi
+
+        while IFS= read -r -d '' name \
+            && IFS= read -r -d '' path \
+            && IFS= read -r -d '' short_help \
+            && IFS= read -r -d '' long_help; do
+            [ -z "$name" ] && continue
+            # First core file to define a command name wins.
+            [ -n "$(find_command_index "$name")" ] && continue
+            append_command "$name" "$path" "$short_help" "$long_help"
+        done
+    } < <(read_command_map "$cmd_file")
+}
+```
+
+The `{ ... } < <(...)` group runs in the current shell, so `exit 1` aborts the
+hub and the arrays stay visible afterwards.
+
+The reader is stricter than today's: an empty file, a top-level array and a
+file with several JSON documents are all fatal. See
+[deviation 5](README.md#deviations-from-364).
+
+> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (no issue yet, see README.md#open-questions)
+
+## `register_vendor_map`
+
+A vendor map is registered **whole or not at all**. The function validates every
+entry into local arrays first, and appends only when nothing failed. On the
+first failure it prints one warning on stderr, registers nothing from that map
+and returns 0. A module is never half loaded.
+
+Validation order:
+
+1. **Module name.** The map's file name without `.json` must pass
+   `module_name_is_valid`. This runs before `jq`, so a map with an invalid name
+   costs no `jq` process.
+2. **Header.** `read_command_map` must produce `ok`.
+3. Then, for each command in the map's key order:
+   1. **Command name:** must pass `command_name_is_valid`.
+   2. **Collision:** must not be registered already. A match below `core_count`
+      is a core command; any other match is another module's command.
+   3. **Path:** must pass `command_path_is_safe "<module>" "<path>"`.
+4. **Not empty.** The map must declare at least one command.
+
+The three checks are defined in the README, under [Naming](README.md#naming)
+and [The `path` rule](README.md#the-path-rule). The warning texts are under
+[Warning and error text](README.md#warning-and-error-text).
+
+```bash
+register_vendor_map() {
+    local cmd_file="$1" module header name path short_help long_help
+    local existing_index reason="" i
+    local -a names=() paths=() shorts=() longs=()
+
+    module="$(basename "$cmd_file" .json)"
+
+    if ! module_name_is_valid "$module"; then
+        echo "Warning: skipping command map '$cmd_file': module name '$module' is not valid." >&2
+        return 0
+    fi
+
+    {
+        if ! IFS= read -r -d '' header || [ "$header" != "ok" ]; then
+            reason="not a valid command map"
+        fi
+
+        while [ -z "$reason" ] \
+            && IFS= read -r -d '' name \
+            && IFS= read -r -d '' path \
+            && IFS= read -r -d '' short_help \
+            && IFS= read -r -d '' long_help; do
+            if ! command_name_is_valid "$name"; then
+                reason="invalid or reserved command name '$name'"
+            elif existing_index="$(find_command_index "$name")" && [ -n "$existing_index" ]; then
+                if [ "$existing_index" -lt "$core_count" ]; then
+                    reason="redefines core command '$name'"
+                else
+                    reason="redefines module command '$name'"
+                fi
+            elif ! command_path_is_safe "$module" "$path"; then
+                reason="unsafe path for '$name'"
+            else
+                names+=("$name"); paths+=("$path")
+                shorts+=("$short_help"); longs+=("$long_help")
+            fi
+        done
+    } < <(read_command_map "$cmd_file")
+
+    if [ -z "$reason" ] && [ ${#names[@]} -eq 0 ]; then
+        reason="declares no commands"
+    fi
+
+    if [ -n "$reason" ]; then
+        echo "Warning: skipping command map '$cmd_file': $reason." >&2
+        return 0
+    fi
+
+    for i in "${!names[@]}"; do
+        append_command "${names[$i]}" "${paths[$i]}" "${shorts[$i]}" "${longs[$i]}"
+    done
+}
+```
+
+Rules that follow:
+
+- Vendor maps are read in sort order. When two define the same name, the first
+  keeps it, and the second is skipped whole with a `redefines module command`
+  warning.
+- A skipped map claims no name: a later map may register a name that only the
+  skipped map declared.
+- A skipped map warns **on every invocation**, including `resolve`, `commands`
+  and invocations from scripts, until it is fixed or removed. Warnings go only
+  to stderr and never change the exit status.
+- A vendor map never aborts the hub.
+- The loader never stats a vendor file. A map whose `path` does not exist on
+  disk is registered, and running it fails with the shell's own error.
+  Preventing that state is the job of the
+  [install guard chain](install-guard.md).
+
+> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+
+> **Open question:** Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? (#377, see README.md#open-questions)
+
+> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+
+> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (no issue yet, see README.md#open-questions)
+
+## The `commands` verb
+
+`bin/tingle` gains a hidden `commands` verb, handled next to `resolve`:
+
+```bash
+if [ "$1" = "commands" ] && [ $# -eq 1 ]; then
+    printf '%s\n' ${command_names[@]+"${command_names[@]}"}
+    exit 0
+fi
+```
+
+- It prints the registered command names, one per line, in registration order:
+  core first, then vendor.
+- Only registered commands appear. Loader warnings go to stderr.
+- It matches only as the sole argument. `tingle commands foo` falls through to
+  command lookup.
+- `--help` does not list it. Like `resolve`, it is an internal verb and not a
+  command name.
+
+The other verbs are in the README's [Hub verbs](README.md#hub-verbs).
+
+## Help output
+
+`print_commands_list`, used by general help and by the "command not found"
+error, prints:
+
+- `Commands:` with the entries below `core_count`;
+- then, only when at least one vendor command is registered, one blank line,
+  `Modules:` and the remaining entries.
+
+With no vendor command registered the output is byte-for-byte unchanged. The
+line format and an example are in the README's
+[`--help` layout](README.md#--help-layout).
+
+`tingle --help <cmd>` prints the `long_help` of a core or vendor command, with
+its newlines and tabs unchanged.
+
+## Dispatch and `resolve`
+
+Vendor commands use the same code as core commands. No code is specific to a
+command or a module.
+
+- `tingle <cmd> [args...]` runs
+  `exec "$TINGLE_FOLDER/<path>" "run" "$@"`: the `run` verb is prepended, the
+  arguments are unchanged and the command's exit status is the hub's.
+- `tingle resolve <cmd>` prints `$TINGLE_FOLDER/<path>`, an absolute path
+  inside the install root for a vendor command.
+- `tingle <cmd> <TAB>` works unchanged: `completions/bash/commands.sh` looks
+  for `completion.<ext>` beside the resolved path and calls the entrypoint with
+  `complete`. Without it, native file and folder completion applies. A handler
+  that prints `__tingle_files__` gets the same fallback.
+
+## Completion asks the hub
+
+`completions/bash/tingle.sh` no longer loads the registries:
+
+- It drops its own glob, sort, JSON parsing and dedup.
+- It takes the names from
+  `"$tingle_folder/bin/tingle" commands 2>/dev/null` and feeds them to
+  `compgen`. Discarding stderr keeps loader warnings out of the terminal.
+- It suggests exactly the names the hub registers, so it never suggests a
+  command the hub skipped.
+- When the hub exits non-zero (for example on a broken core map or without
+  `jq`), it suggests nothing and prints nothing.
+- Its header comment, which says it follows the same load order as the hub, is
+  rewritten to say that it delegates to the hub.
+
+The cost is one extra process per `tingle <TAB>`, plus one `jq` process per map
+file.
+
+## Edge cases
+
+| Case | Behaviour |
+|---|---|
+| No vendor map | No error, no warning; same behaviour as without module support. |
+| `commands/vendor/` present but empty | Same as absent. |
+| Two core maps define a name | The first file in sort order wins, silently. |
+| Two vendor maps define a name | The first map keeps it; the second is skipped whole, with its other commands. |
+| Vendor map redefines a core command | Skipped whole, including its non-colliding commands. |
+| Vendor `path` empty, absolute, with `..` or `//`, or outside `vendor/<module>/` | The whole map is skipped. |
+| Vendor `path` inside another module's folder | The whole map is skipped. |
+| Invalid vendor map file name, for example `My_Mod.json` | Skipped whole with a warning. |
+| Vendor map not valid JSON, not an object, empty object, or with an empty-string key | Skipped whole with a warning. |
+| Vendor map registers `help`, `resolve`, `commands`, `--help`, an upper-case name or a name with spaces | Skipped whole at load (and refused at install). |
+| Vendor `path` missing on disk | Registered; execution fails with the shell's own error. |
+| Vendor command without `completion.<ext>` | Native file and folder completion, unchanged. |
+| Vendor command completion prints `__tingle_files__` | The existing sentinel fallback applies, unchanged. |
+| Core map not a valid command map | Exit 1 with the "failed to parse" error. |
+| No core map | Exit 1 with "no command mapping files found". |
+
+## Tests
+
+> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+
+Registration:
+
+- Core maps only, no `commands/vendor/`: the same command list and order as
+  without module support.
+- One vendor map: its commands appear after the core commands.
+- Vendor map redefining a core name: warning on stderr, core command kept, none
+  of the map's commands registered.
+- Two vendor maps defining a name: warning, the first kept, none of the second
+  map's commands registered.
+- Two core maps defining a name: no warning, the first kept.
+- Vendor map with invalid JSON, a non-object, an empty object or an
+  empty-string key: warning, and the hub still lists the core commands.
+- Vendor map whose file name is not a valid module name: warning, map skipped.
+- Vendor entry with a `path` that is absolute, empty, contains `..` or `//`, is
+  outside `vendor/`, or is inside another module's folder: the whole map is
+  skipped, including its valid entries.
+- Vendor map with an invalid or reserved command name: the whole map is
+  skipped.
+- Core map with invalid JSON: exit 1 with the existing message.
+- Core map with trailing garbage, several JSON documents or a top-level array:
+  exit 1.
+- No core map: exit 1 with "no command mapping files found".
+- A skipped vendor map warns on every invocation and writes nothing to stdout.
+- Each map costs at most one `jq` process, counted with a `jq` shim on `PATH`
+  that logs each call.
+- Every core command name passes `command_name_is_valid`.
+- No core map defines `help`, `resolve` or `commands`.
+- The hub runs on bash 3.2 with no `commands/vendor/` (added by these specs).
+- Upper-case and accented names are refused under a UTF-8 locale on bash 3.2
+  (added by these specs).
+- A vendor file name holding glob characters does not change how other maps
+  load (added by these specs).
+
+Help, verbs, dispatch and `resolve`:
+
+- `long_help` with newlines and tabs: printed unchanged by `--help <cmd>`.
+- `--help` with no vendor map: byte-for-byte unchanged.
+- `--help` with a vendor map: vendor commands under `Modules:`, after the core
+  `Commands:` list; the same layout in the "command not found" error.
+- `commands`: core then vendor names in registration order, one per line, and
+  absent from `--help`.
+- `resolve` on a vendor command prints an absolute path inside the install root.
+- A vendor command runs with `run` prepended and receives its arguments
+  unchanged.
+- A vendor command's exit status propagates.
+
+Completion:
+
+- With `commands/vendor/` absent, level-one completion lists exactly the core
+  commands.
+- With a vendor map present, its names are completed.
+- A vendor map skipped by the hub is not completed.
+- No loader warning reaches the terminal during completion.
