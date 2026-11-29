@@ -38,6 +38,7 @@ procedure that writes it. The command that calls it is in
 | module name | `<name>` |
 | install root | the tingle folder being installed into |
 | replacement request | whether an installed module of the same name may be replaced |
+| origin | `path`, or, for an install by name, `default` or `<source name>` with the catalog entry's `version` and `sha256`, all stored in the [integrity record](README.md#integrity-record) |
 
 A `path` of `vendor/<name>/<file>` refers to `<file>` in the module source
 tree.
@@ -46,7 +47,8 @@ tree.
 
 Install by name runs the [fetch step](catalog.md#fetch-step-contract) first and
 hands the guard chain a local tree exactly as `--path` would, so the guard chain
-itself does not change.
+itself does not change. The fetch step also hands over the origin, `version` and
+`sha256` that the [write procedure](#write-procedure) records.
 
 > **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
 
@@ -68,7 +70,8 @@ this order. The first failure stops the chain.
 | 6 | The `path` rule | a `path` fails `command_path_is_safe "<name>" "<path>"` |
 | 7 | Referenced files | a referenced file does not exist, is not a regular file, or is not executable |
 | 8 | Symlinks | the module source tree contains a symlink, anywhere |
-| 9 | Writability | the install root is not writable |
+| 9 | Reserved entries | a top-level entry of the module source tree has a name starting with `.tingle-`, or the name of any file in the tree holds a newline |
+| 10 | Writability | the install root is not writable |
 
 A refusal exits with a non-zero status, prints a message on stderr and
 **writes nothing**: nothing is created, changed or removed, including the
@@ -129,7 +132,16 @@ without the execute bit is refused.
 pass it. Install is the only point where this can be enforced, because the
 loader never looks at files on disk.
 
-**9. Writability.** An install root that is not writable is refused before
+**9. Reserved entries.** tingle writes `.tingle-integrity.json` into
+`vendor/<name>/`, so a module may not ship it, or any other top-level entry
+whose name starts with `.tingle-`: those names are reserved (see
+[Integrity](README.md#integrity-record)). The refusal names the entry, and
+nothing is overwritten, so a record planted in a source tree is never installed.
+A newline in a file name is refused because the integrity record follows the
+rule of the release `MANIFEST`, whose line format cannot represent such a name.
+Spaces are fine.
+
+**10. Writability.** An install root that is not writable is refused before
 anything is written.
 
 > **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (#386, see README.md#open-questions)
@@ -139,8 +151,6 @@ anything is written.
 ### Guards that depend on open questions
 
 No guard exists for the topics below. Each answer may add one.
-
-> **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
@@ -161,7 +171,7 @@ whole tree: stage it next to the target, then rename.
 | Step | Action |
 |---|---|
 | 1 | Remove any leftover `vendor/.<name>.tingle-new/` and `vendor/.<name>.tingle-old/` from an earlier interrupted run. |
-| 2 | Copy the module source tree into `vendor/.<name>.tingle-new/`, keeping file permissions. |
+| 2 | Copy the module source tree into `vendor/.<name>.tingle-new/`, keeping file permissions. Then hash the staged files and write the [integrity record](#the-integrity-record) inside that folder. |
 | 3 | When replacing, rename `vendor/<name>/` to `vendor/.<name>.tingle-old/`. |
 | 4 | Rename `vendor/.<name>.tingle-new/` to `vendor/<name>/`. |
 | 5 | Write the map with rule S2: stage it as `commands/vendor/.<name>.json.tingle-new`, then rename it to `commands/vendor/<name>.json`. |
@@ -181,6 +191,26 @@ A replacement swaps the whole folder: nothing that was added inside the old
 `vendor/<name>/`, including bundled libraries and run-time files, is carried
 over.
 
+### The integrity record
+
+Step 2 ends by writing `vendor/.<name>.tingle-new/.tingle-integrity.json`. Its
+format and field rules are set under
+[Integrity](README.md#integrity-record).
+
+- Every regular file of the **staged** copy, which is exactly what will be
+  installed, is hashed with `tingle_sha256`. The record is written last inside
+  the staged folder.
+- For an install by name, `source`, `version` and `zip_sha256` come from the
+  [fetch step](catalog.md#fetch-step-contract). For `--path`, `source` is
+  `"path"`, and `version` and `zip_sha256` are `null`.
+- The record is part of the staged folder, so the rename of step 4 installs code
+  and record together, and a replacement swaps them together: no field of the old
+  record survives.
+- It is written with the same permissions as the map, and the
+  [shared-install warning](README.md#trust-model) covers it too.
+- The files are hashed once, so the cost grows linearly with the size of the
+  module.
+
 ## Interruption guarantee
 
 State left by a run that is cut off:
@@ -197,6 +227,9 @@ What is guaranteed:
 - A **fresh** install cut off before step 5 completes leaves no map, so the
   loader registers nothing. Code without a map is invisible and harmless.
 - A fresh install never leaves a map whose code is missing.
+- The integrity record is staged with the code, so a run cut off between steps 4
+  and 5 leaves a folder whose record matches its files (on a fresh install, an
+  orphan folder).
 - A **replacement** is not atomic across the folder and the map. It can leave
   the old map pointing at missing or different files. Every such `path` still
   stays inside `vendor/<name>/`.
@@ -215,6 +248,10 @@ What is guaranteed:
 | Installed module name installed again without a replacement request | Refused. |
 | Valid map, but `main.sh` lacks the execute bit | Refused. |
 | Symlink anywhere in the module source tree | Refused, nothing written. |
+| Source tree holds `.tingle-integrity.json`, or another top-level `.tingle-*` entry | Refused, nothing written; the message names the entry. |
+| A file name in the module source tree holds a newline | Refused, nothing written. |
+| The same version and zip hash installed again | The normal rule of check 4: refused unless a replacement was requested. |
+| A replacement switches between `--path` and install by name | The normal replacement rule applies. The new record replaces the old one entirely: no old `source`, `version` or `zip_sha256` survives, and no history is kept. |
 | Install root not writable | Refused before anything is written. |
 | Interrupted while copying | Only `.tingle-new` is left; nothing is registered; the next install removes it first. |
 | Replacement interrupted after the old folder is moved aside | The old map stays, [`tingle module list`](module-list.md) reports the interrupted install, and the next install completes the cleanup. |
@@ -244,3 +281,16 @@ What is guaranteed:
 - Install root not writable: refused.
 - Interruption between the code copy and the map write of a fresh install: no
   command registered on the next load.
+- A source tree holding `.tingle-integrity.json`, or any other top-level
+  `.tingle-*` entry: refused, nothing written, and the message names the entry.
+- A valid install writes `vendor/<name>/.tingle-integrity.json` with
+  `format: 1`, one entry per regular file, in `LC_ALL=C` order, with hashes that
+  match `tingle_sha256`, and no entry for the record itself.
+- A `--path` install records the `source` `path`, with `version` and
+  `zip_sha256` `null`.
+- The record is inside the staged folder before step 4: a run cut off between
+  steps 4 and 5 leaves an orphan folder whose record matches its files.
+- A replacement swaps the record together with the folder; no field of the old
+  record survives, including when the origin changes.
+- A file name holding a newline is refused; a file name holding spaces is
+  recorded correctly.
