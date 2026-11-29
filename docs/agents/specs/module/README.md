@@ -1,0 +1,640 @@
+# Specs: `tingle module`
+
+Parent issue: [#364](https://github.com/darthjee/tingle/issues/364) (epic).
+Specs sub-issue: [#367](https://github.com/darthjee/tingle/issues/367).
+Refinement (exploration, technical checks and implementation split):
+[#368](https://github.com/darthjee/tingle/issues/368).
+
+This file holds the **shared contracts**: everything that more than one
+feature depends on. Each feature spec is readable on its own, but it must not
+contradict this file. If they disagree, this file wins and the feature spec
+must be fixed.
+
+These specs are normative and take precedence over the body of #364, which is
+a draft. Every place where they change it is listed in
+[Deviations from #364](#deviations-from-364). Every unsettled point is marked
+inline with `> **Open question:**` and listed in
+[Open questions](#open-questions). The specs do not answer those questions.
+
+The specs are temporary. A cleanup sub-issue removes this folder and its row
+in [`specs.md`](../../specs.md) once `docs/guides/module.md` and the code
+cover everything.
+
+## Overview and staging
+
+Tingle gains **modules**: commands that are installed after tingle itself, by
+a user or a third-party developer. A module is a command map plus a folder of
+code, both of which stay outside the release.
+
+This work is the groundwork only:
+
+- the on-disk layout;
+- the two-loop loader in `bin/tingle`, with completion asking the hub;
+- the install-time guard chain in `install/module.sh`;
+- the `tingle module` management command, with `list`, `install` (from a local
+  directory only) and `remove`.
+
+Tingle keeps shipping every current command in the release. Splitting the
+existing commands into installable modules is a later step and is not part of
+these specs.
+
+> **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
+
+Also out of scope: acquiring a module from a remote source, integrity,
+curation, signing, runtime dependency management, and enabling or disabling a
+module without removing it.
+
+## Feature specs
+
+| Spec | Feature | Summary |
+|---|---|---|
+| [loader.md](loader.md) | Loader | `register_core_map`, `register_vendor_map` (all or nothing), `read_command_map`, the hidden `commands` verb, the `Modules:` help section and completion asking the hub. |
+| [install-guard.md](install-guard.md) | Install guard chain | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, writability check. |
+| [module-list.md](module-list.md) | `tingle module list` | The installed modules, their commands and metadata, and the inconsistencies it flags. |
+| [module-install.md](module-install.md) | `tingle module install` | Installing a module from a local directory, and the `tingle module` command registration. |
+| [module-remove.md](module-remove.md) | `tingle module remove` | Removing a module, map first, including orphan halves. |
+
+No implementation sub-issue exists yet:
+[#368](https://github.com/darthjee/tingle/issues/368) spawns one per feature
+spec, plus the cleanup sub-issue, and links each spec to its sub-issue.
+
+## Merge order
+
+The implementation sub-issues merge in this order, one per feature:
+
+1. [Loader](loader.md), including completion asking the hub.
+2. [Install guard chain](install-guard.md).
+3. [`tingle module install`](module-install.md). It is the first `tingle
+   module` subcommand to merge, so it also adds the command itself
+   (`commands/shell.json` entry and `shell/module/`).
+4. [`tingle module list`](module-list.md).
+5. [`tingle module remove`](module-remove.md).
+
+Implementation starts only after
+[#382](https://github.com/darthjee/tingle/issues/382) is resolved, because
+every test list depends on it. #368 also assigns the work that no single
+feature spec owns (the `.gitignore` entries, the
+[updater and release tests](#updater-and-release-tests) and the
+[documentation](#documentation-to-be-written)) to the sub-issues.
+
+## Layout
+
+```
+tingle/                        install root
+├── bin/tingle                 hub (core)
+├── commands/
+│   ├── node.json              core registry (release)
+│   ├── python.json            core registry (release)
+│   ├── shell.json             core registry (release)
+│   └── vendor/                vendor registry (user)
+│       └── <name>.json
+├── shell/  python/  node/     core code (release)
+└── vendor/                    vendor code (user)
+    └── <name>/
+        ├── main.sh
+        ├── completion.sh      optional
+        └── module.json        optional metadata
+```
+
+| Part | Path | Comes from |
+|---|---|---|
+| Core registry | `commands/*.json` | the release |
+| Vendor registry | `commands/vendor/<name>.json` | the user |
+| Vendor code | `vendor/<name>/` | the user |
+
+- The user-facing term is "module". `vendor` is the on-disk name for both
+  halves. `module` stays free as the name of the management command.
+- `<name>` is the module name. It is the map's filename without `.json`, and
+  the name of the code folder. See [Naming](#naming).
+- A command map has the same shape in both registries: a JSON object whose
+  top-level keys are command names, each value an object with `path`,
+  `short_help` and `long_help`. `path` is relative to the install root.
+- Every top-level key of a map is a command name. Extra keys inside a command
+  object are ignored. Module-level metadata (version, source, description)
+  lives in `vendor/<name>/module.json`, never in a top-level key of the map.
+- File names such as `main.sh` and `completion.sh` above follow the entrypoint
+  convention of [`architecture.md`](../../architecture.md): the map's `path`
+  names the entrypoint, which receives the `run` or `complete` flow verb.
+- `vendor/` and `commands/vendor/` are created on demand by
+  `tingle module install`. Neither `tingle install` nor `install/installer.sh`
+  creates them. An absent folder and an empty folder mean the same: no module.
+- Install uses these temporary names, which are never modules:
+  `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/` and
+  `commands/vendor/.<name>.json.tingle-new` (see
+  [install-guard.md](install-guard.md)).
+
+> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (no issue yet, see README.md#open-questions)
+
+> **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
+
+### Separation from the core
+
+- The core glob `commands/*.json` is not recursive, so it never sees
+  `commands/vendor/`.
+- The release zip allowlist (`INCLUDES` in
+  [`scripts/release_cli.sh`](../../../../scripts/release_cli.sh)) does not
+  change. `vendor/` is not in it. `commands/vendor/` **is** inside the
+  allowlisted `commands` folder: it stays out of the zip only because the
+  script packages the files listed by `git ls-files`, and nothing under
+  `commands/vendor/` is tracked. The `/commands/vendor/` entry in
+  `.gitignore` is therefore load-bearing: it keeps a module file from being
+  committed by mistake, shipped, listed in the `MANIFEST` and then hashed and
+  pruned by `tingle update`.
+- No path under `vendor/` or `commands/vendor/` ever appears in a release zip
+  or its `MANIFEST`.
+- Because no such path is a manifest path, `tingle update` never hashes,
+  overwrites or prunes anything under either folder. In update mode the
+  installer hashes the paths of the old manifest, replaces those of the new
+  one, prunes only paths of the old one, and keeps every directory that still
+  holds user-added files.
+- A core command is never shipped under `vendor/`. Shipping one would require
+  `vendor/` in `INCLUDES`, and the reasoning above would have to be revisited.
+
+> **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
+
+> **Open question:** Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? (no issue yet, see README.md#open-questions)
+
+## Precedence
+
+Precedence is **loop order, not filename order**. There is no filename
+priority list anywhere.
+
+1. All core maps (`commands/*.json`) are loaded first, in sorted order.
+2. All vendor maps (`commands/vendor/*.json`) are loaded second, in sorted
+   order.
+
+Each matched map is read exactly once: sorting never expands a file name as a
+glob again.
+
+- Between core maps, the first file in sort order to define a name wins,
+  silently, as today. A duplicate between core maps is a release bug, caught by
+  a test and never shown to end users.
+- A vendor map is registered **whole or not at all**. A vendor map that
+  redefines a core command, or a command already registered by another module,
+  is skipped whole, with one warning on stderr. Its other, non-colliding
+  commands are skipped too.
+- When two vendor maps define the same name, the map that sorts first keeps it
+  and the second map is skipped whole.
+
+> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (no issue yet, see README.md#open-questions)
+
+## Naming
+
+| Name | Pattern | Applies to |
+|---|---|---|
+| Module name | `^[a-z][a-z0-9-]*$` | the vendor map filename without `.json`, and the folder under `vendor/` |
+| Command name | `^[a-z][a-z0-9_-]*$` | every top-level key of a vendor map |
+
+Reserved names:
+
+- **Hub verbs** `help`, `resolve` and `commands`: never a vendor command name.
+- **Core command names:** never a module name at install, and never a vendor
+  command name (the loader's collision rule). The set is derived at runtime
+  from the keys of `commands/*.json`. It is never a written-out list.
+
+> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (no issue yet, see README.md#open-questions)
+
+> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+
+Rules:
+
+- Both patterns match ASCII characters only, **whatever the caller's locale**.
+  A `case` range such as `[a-z]` is not enough by itself: on bash 3.2 under a
+  UTF-8 locale it also accepts some upper-case and accented letters.
+- The loader applies the command name rule to vendor maps only. Core maps are
+  not checked at load. A test checks that every core command name passes
+  `command_name_is_valid`.
+- The hub and `install/module.sh` each hold their own copy of
+  `module_name_is_valid`, `command_name_is_valid` and
+  `command_path_is_safe`. The duplication is deliberate:
+  [`architecture.md`](../../architecture.md) allows no shared internal library
+  without a clear, recurring need, and the hub entrypoint is the wrong place
+  to gain a sourced dependency. The two copies must behave the same.
+
+Reference form of the two name checks:
+
+```bash
+module_name_is_valid() {
+    local LC_ALL=C
+    case "$1" in
+        ''|[!a-z]*|*[!a-z0-9-]*) return 1 ;;
+    esac
+    return 0
+}
+
+command_name_is_valid() {
+    local LC_ALL=C
+    case "$1" in
+        ''|[!a-z]*|*[!a-z0-9_-]*) return 1 ;;
+        help|resolve|commands) return 1 ;;
+    esac
+    return 0
+}
+```
+
+## The `path` rule
+
+A vendor command's implementation lives inside the folder of the module that
+declares it. The loader and the installer apply the same rule. The `path` of a
+command of module `<name>` must:
+
+- be non-empty and relative;
+- start with `vendor/<name>/`, followed by at least one character;
+- contain no `..` component;
+- contain no `//`, and end with no `/`.
+
+```bash
+command_path_is_safe() {
+    local module="$1" path="$2"
+
+    case "$path" in
+        "vendor/$module/"?*) ;;
+        *) return 1 ;;
+    esac
+
+    case "/$path/" in
+        */../*|*//*) return 1 ;;
+    esac
+
+    return 0
+}
+```
+
+`<name>` passes `module_name_is_valid` before it is used, so it holds no glob
+character and the quoted prefix is matched literally.
+
+Consequences:
+
+- Vendor code never points at `shell/`, `python/` or `node/`, never leaves the
+  install root, and never points into another module's folder.
+- One module may register several commands, all under its own folder.
+- `tingle module remove <name>` has a defined boundary: everything the
+  module's map can reach is under `vendor/<name>/`.
+- The rule constrains only the text of `path`. It does not look at the disk.
+  The loader never stats a vendor file, and symlinks are refused at install
+  (see [install-guard.md](install-guard.md)).
+
+The rule applies to vendor maps only. A core `path` is not validated.
+
+## Failure policies
+
+| When | Subject | Policy |
+|---|---|---|
+| Install (`install/module.sh`) | any failed check | **Fail closed:** refuse and write nothing. |
+| Load (`bin/tingle`) | core map that is not a valid command map | **Fatal:** exit 1. It means a broken release. |
+| Load (`bin/tingle`) | vendor map with any defect | **Fail open:** skip the whole map, warn on stderr, continue. |
+
+The loader runs before everything else, including `tingle install` and
+`tingle update`. A vendor map must therefore never abort the hub, so that a
+module placed by hand, or left behind by a more permissive earlier version,
+never costs the user the recovery path.
+
+A skipped vendor map warns **on every invocation**, including invocations from
+scripts, until it is fixed or removed. This is deliberate. Warnings go only to
+stderr, never to stdout.
+
+> **Open question:** Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? (#377, see README.md#open-questions)
+
+### Warning and error text
+
+`<file>` is the path of the map file.
+
+| Condition | stderr line |
+|---|---|
+| invalid module name | `Warning: skipping command map '<file>': module name '<module>' is not valid.` |
+| any other vendor defect | `Warning: skipping command map '<file>': <reason>.` |
+| core map invalid (exit 1) | `Error: failed to parse '<file>' as JSON.` |
+| no core map at all (exit 1) | `Error: no command mapping files found in <commands dir>` |
+
+`<reason>` is the first defect found, and is one of:
+
+| `<reason>` | Meaning |
+|---|---|
+| `not a valid command map` | the file does not parse, holds trailing garbage or several JSON documents, is not a single object, or cannot be read |
+| `invalid or reserved command name '<name>'` | a key fails `command_name_is_valid` (including the empty string) |
+| `redefines core command '<name>'` | a core map registered the name |
+| `redefines module command '<name>'` | an earlier vendor map registered the name |
+| `unsafe path for '<name>'` | the `path` fails `command_path_is_safe` |
+| `declares no commands` | the map is an empty object |
+
+## Map reading contract
+
+Every map, core or vendor, is read by `read_command_map`, which runs **one
+`jq` process per map file**:
+
+```bash
+JQ_MAP_PROGRAM='
+  if length == 1 and (.[0] | type) == "object" then
+    "ok",
+    (.[0] | to_entries[] | .key,
+      (.value | if type == "object"
+                then (.path // ""), (.short_help // ""), (.long_help // "")
+                else "", "", "" end))
+  else error("not a command map") end
+  | tostring + "\u0000"'
+
+read_command_map() {
+    jq -s -j "$JQ_MAP_PROGRAM" "$1" 2>/dev/null
+}
+```
+
+- The output is a stream of NUL-terminated fields: the header `ok`, then four
+  fields per command (name, `path`, `short_help`, `long_help`), in the map's
+  key order. Bash reads it with `read -r -d ''`, which bash 3.2 supports.
+- `-s` makes `jq` read the whole file before evaluating anything. A file that
+  does not parse, has trailing garbage, holds several JSON documents, is empty,
+  or is not a single object produces **no output at all**, not even the header.
+  A missing `ok` header means "not a valid command map". No separate
+  `jq empty` call is made, and the exit status of the process substitution is
+  never read.
+- An empty object `{}` produces only the header.
+- A command value that is not an object produces three empty fields.
+- Field contents, including newlines and tabs, are passed through unchanged.
+- The loader runs at most one `jq` process per map file, whatever the number
+  of commands: three for the core, plus one per installed module with a valid
+  name. A test counts processes, never time.
+
+> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (no issue yet, see README.md#open-questions)
+
+### Minimum `jq` version
+
+The program relies on `-s`, `-j`, `tostring` and the `"\u0000"` string escape.
+No minimum version is confirmed yet. The #364 draft reports `jq` 1.8.1 as the
+only version checked, and expects the minimum to be `jq` 1.6. #368 runs the
+program on `jq` 1.6. If it passes, `README.md` and `docs/guides/install.md`
+state `jq` 1.6 or newer. If it does not, the program is adapted before the
+minimum is written down.
+
+> **Open question:** What is the minimum supported `jq` version? (#368, see README.md#open-questions)
+
+## Hub verbs
+
+The hub matches its own verbs by argument count. Every other form falls through
+to command lookup.
+
+| Invocation | Matches when | Behaviour |
+|---|---|---|
+| no argument | | general help |
+| `help`, `--help` | sole argument | general help |
+| `--help <cmd>` | first argument is `--help`, with more arguments | prints the command's `long_help` |
+| `resolve <cmd>` | exactly one argument after `resolve` | prints the command's absolute path |
+| `commands` | sole argument | prints the registered command names |
+
+- `commands` is new and hidden: `--help` does not list it, and it is not a
+  command name, so no map collides with it. It prints one registered name per
+  line, in registration order (core first, then vendor), and exits 0. Skipped
+  vendor maps contribute no name.
+- Completion calls `commands` instead of loading the registries itself.
+  `bin/tingle` is the only loader: the only place that decides which commands
+  are registered.
+- `resolve` keeps its behaviour for vendor commands. It prints
+  `<install root>/<path>`. By the `path` rule, that text is an absolute path
+  inside the install root. An unknown or skipped command is "command not
+  found".
+- Reserving the hub verbs in vendor maps is what stops a module from catching
+  `tingle help foo` or `tingle resolve a b`. A test checks that no core map
+  defines `help`, `resolve` or `commands`.
+
+## `--help` layout
+
+With no vendor command registered, the layout is byte-for-byte unchanged: the
+same core maps give the same output as a hub without module support.
+
+With at least one vendor command registered, vendor commands are listed under a
+separate `Modules:` section, after one blank line:
+
+```text
+Usage: tingle <command> [args...]
+
+Commands:
+  code_check    ...
+  install       ...
+
+Modules:
+  hello         ...
+```
+
+- `Commands:` holds the core commands, `Modules:` the vendor commands, each in
+  registration order. Each line keeps the `"  %-13s %s"` format. A longer name
+  pushes its own description to the right and does not wrap.
+- The "command not found" error uses the same list: it prints
+  `Error: command '<cmd>' not found.` and the `Commands:` and `Modules:`
+  sections to stderr, and exits 1.
+
+## Exit codes
+
+| Invocation | Status |
+|---|---|
+| hub: general help, `--help <cmd>`, `resolve <cmd>`, `commands` | 0 |
+| hub: command not found | 1 |
+| hub: invalid core map, no core map, `jq` missing | 1 |
+| hub: dispatched command | the command's own status (the hub `exec`s it) |
+| hub: a skipped vendor map | does not change the status |
+| `tingle module list`: any result, including findings and no modules | 0 |
+| `tingle module install`: module installed | 0 |
+| `tingle module install`: any guard check fails | non-zero, nothing written |
+| `tingle module remove`: module or orphan half removed | 0 |
+| `tingle module remove`: unknown or invalid name | non-zero, nothing deleted |
+
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+
+## Trust model
+
+Installing a module means **trusting it fully**. The hub `exec`s a module's
+code with the invoking user's own permissions, with no sandbox, no capability
+restriction and no review.
+
+The `path` rule, the symlink refusal, the command name rule and core-wins
+precedence keep the layout consistent: they stop a module from hijacking a core
+command or another module by accident or by name. They are **not** a security
+boundary against a malicious module, which can do anything its user can.
+
+Two consequences, to be stated in
+[`architecture.md`](../../architecture.md) and `docs/guides/module.md`:
+
+- Install a module only from a source you would trust to run a script on your
+  machine.
+- Whoever can write to the install root's `commands/vendor/` and `vendor/` can
+  run code as every user of that install. On a shared install, those folders
+  must be writable only by the users who are trusted to install modules for
+  everyone.
+
+> **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
+
+> **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
+
+> **Open question:** Does the tingle author review modules at all, or is any source accepted? (#371, see README.md#open-questions)
+
+> **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
+
+> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
+
+## Backward compatibility
+
+With no vendor folder present, `tingle update`, `tingle install` and
+`tingle uninstall` behave exactly as today, and every existing command keeps
+its exit codes and its stdout, with no new stderr output. The command list
+differs only by the new `module` core command. See
+[Deviations from #364](#deviations-from-364) for the malformed core maps that
+are handled differently.
+
+### Module commands across releases
+
+- A module installed against one release keeps working after `tingle update`,
+  as long as the new release adds no core command or hub verb with a name that
+  the module defines. If it does, the module is skipped whole, with a warning.
+- The `run` and `complete` flow verb contract becomes public API once
+  third-party modules exist. `architecture.md` must state it as frozen before
+  the first external module is published.
+- `completions/bash/tingle.sh` depends on `bin/tingle commands`. Both ship in
+  the same release zip and are replaced by the same `tingle update`, so one
+  install never mixes a completion and a hub from different releases.
+- `completions/bash/commands.sh` needs no change: it learns a command's folder
+  only from `tingle resolve`, so module commands get argument completion, the
+  file and folder fallback and the `__tingle_files__` sentinel unchanged.
+
+> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+
+### Updater interaction
+
+- `tingle update` with a module installed neither hashes nor prunes anything
+  under `vendor/` or `commands/vendor/`, and reports no local edit for them.
+- `tingle update --check` reports nothing about vendor files.
+- `tingle uninstall` only removes the `~/.bashrc` block. It removes no module.
+
+### Downgrading
+
+A release without module support globs only `commands/*.json`, without
+descending. After `tingle update` to such a release, module commands disappear
+from dispatch, `--help` and completion, and `tingle module` is absent. Module
+files are left untouched, since they are in no manifest. Updating forward again
+restores the commands with no action. `docs/guides/module.md` states this.
+
+### Version control
+
+`.gitignore` gains two root-anchored entries:
+
+```gitignore
+/vendor/
+/commands/vendor/
+```
+
+Anchoring ignores only the two top-level folders of this design, never a nested
+`vendor/` such as a test or `code_check` fixture. On a git checkout, the module
+files are untracked and ignored, so `tingle update` (`git pull --ff-only`) is
+not blocked by them.
+
+### `code_check` on a checkout with modules
+
+No change to `code_check` is required. `vendor` is in
+`FileSizeConstants.DEFAULT_EXCLUDES`, and the `rubycritic`, `js_complexity` and
+`php_complexity` default excludes are built from that list, so all four
+subcommands skip directories named `vendor` by default. All four also skip
+untracked git-ignored files by default.
+
+### Updater and release tests
+
+- `tingle update` with a module installed: the module survives, no local edit
+  is reported, and neither vendor folder is pruned.
+- `tingle update --check` with a module installed: no vendor path is mentioned.
+- `scripts/release_cli.sh build` in a checkout with modules installed: no
+  `vendor/` or `commands/vendor/` path is in the zip or the `MANIFEST`.
+
+> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+
+## Documentation to be written
+
+The implementation updates these documents:
+
+| Document | Content |
+|---|---|
+| `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), and the two vendor folders. |
+| `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. |
+| `docs/guides/install.md` and `README.md` | The minimum `jq` version, once #368 settles it. |
+| `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
+
+## Deviations from #364
+
+| # | #364 draft | These specs | Reason |
+|---|---|---|---|
+| 1 | `read_command_map` ends each field with `"\^@"`. | `"\u0000"`. | The program as printed does not compile (`jq` 1.8.1: `Invalid escape`). |
+| 2 | The loader snippet expands `core_files`, `vendor_files` and `command_names` directly, and checks for core maps after sorting. | Expanding an empty array must not abort the hub, and the core map check runs before the sort. | Under `set -u`, bash 3.2 fails with `unbound variable`, which breaks every install without a vendor map. |
+| 3 | The `case` patterns equal the name regexes. | The patterns must match ASCII only in every locale. | On bash 3.2 under `en_US.UTF-8`, `[a-z]` also accepts upper-case and accented letters. |
+| 4 | `--help` and the command list are identical to today with no module. | Identical for the same core maps; the new `module` core command adds one line to `--help`, the "not found" list and completion. | The draft also registers `module` in `commands/shell.json`. |
+| 5 | Core maps keep today's behaviour; only the reading changes. | The reader is stricter: an empty file, an empty array and several JSON documents exit 1, while today they load. A command value that is a string, number or array no longer aborts with a `jq` error; it yields empty fields. Trailing newlines in a field are no longer stripped. | Verified against the current hub. No released core map is affected. |
+| 6 | (not mentioned) | With a broken core map, completion lists nothing. Today it skips that map and completes the others. | The completion now asks the hub, which exits 1. |
+| 7 | An invalid map filename "costs no process at all". | It costs no `jq` process. | The snippet still runs `basename`. |
+| 8 | The one-`jq` reader applies to "both loaders", and `bin/tingle` is "the only reader of the registry". | `bin/tingle` is the only loader. `tingle module` and `install/module.sh` also read command maps. | The completion no longer loads maps; `list` and the install checks must read them. |
+| 9 | The loader iterates `keys_unsorted[]`, and an extra top-level key registers a bogus command. | The reader uses `to_entries`. In a vendor map, an extra top-level key with an invalid name or an unsafe path skips the whole map. | The draft's own loader code. |
+| 10 | `commands/vendor/` is protected by the updater's rule that keeps folders holding user files; the specs issue says neither vendor folder is in the zip allowlist. | `commands/vendor/` is inside the allowlisted `commands` folder and stays out only because it is untracked; the updater leaves both folders alone because they hold no manifest path. | `scripts/release_cli.sh` and `install/update.sh`. |
+| 11 | `tingle install` (or the installer) and `tingle module install` create `vendor/` on demand. | Only `tingle module install` creates `vendor/` and `commands/vendor/`. | Neither `tingle install` nor `install/installer.sh` creates them. |
+| 12 | Install "never leaves a partial installation: either both the code and the map are present, or neither", and never produces a map without code. | A refusal writes nothing, and an interrupted fresh install registers nothing, but it can leave code without a map. An interrupted replacement can leave the old map with a missing folder or missing files. | The draft's own write procedure and edge cases. |
+| 13 | A module installed against one release keeps working after an update. | Only while the new release adds no core command or hub verb with a name that the module defines. | The loader's collision and command name rules. |
+| 14 | `docker_check` has empty default excludes and scans Dockerfiles under `vendor/`. | `docker_check` is not a subcommand and scans nothing. It is the shared base of the Docker-backed checks, each of which overrides its empty default. | `python/code_check/`. |
+| 15 | The version visibility question says `--version` reports the core version. | tingle has no `--version`: the hub reports "command not found". | `bin/tingle`. |
+| 16 | The `list` reasons are "invalid map, invalid or reserved command name, collision, unsafe path". | `list` reports every loader skip reason, including an invalid module name and a map with no commands. | The draft's own loader code. |
+| 17 | "Every core command name passes `command_name_is_valid`" is a `list` and `remove` test. | It is a loader test. | It tests the name rule and the core maps. |
+| 18 | The merge order is left to the specs. | [Merge order](#merge-order), with `install` adding the `tingle module` command. | Added. |
+| 19 | (not stated) | Added clarifications: `install/module.sh` runs on bash 3.2; it refuses every map the loader rejects as invalid, and refuses the install when a core map cannot be read; a refusal reports on stderr and leaves even leftover staging folders untouched; a referenced `path` must be a regular file; the staging copy keeps file permissions; the staged folder is never moved into an existing one; `tingle module` installs into the folder of the running tingle; `list` reports findings even when the registry is empty; `remove` deletes no code when deleting the map fails. | Each is needed for a guarantee or a convention that the draft relies on. |
+| 20 | The sort expands the sorted names unquoted, with globbing on. | Sorting runs with globbing off. | A hand-placed file whose name holds glob characters (for example `a*.json`) lists other maps twice, so a valid module gets a collision warning. |
+| 21 | The test list. | Adds loader tests for deviations 2, 3 and 20, a `list` test for skipped maps and a `remove` test for invalid names. | They cover defects found in the draft's snippets, and behaviour the draft pins without a test. |
+
+## Open questions
+
+Every question below is **unresolved**. A feature spec that depends on one
+marks it inline and does not guess the answer. #368 spawns an issue for each
+entry marked `(no issue yet)`.
+
+### With an issue
+
+| Topic | Question | Issue | Affects |
+|---|---|---|---|
+| Distribution | Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? | [#369](https://github.com/darthjee/tingle/issues/369) | trust model, install guard chain, `install` |
+| Integrity | Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? | [#370](https://github.com/darthjee/tingle/issues/370) | trust model, install guard chain, `install` |
+| Curation | Does the tingle author review modules at all, or is any source accepted? | [#371](https://github.com/darthjee/tingle/issues/371) | trust model |
+| Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
+| Runtime dependencies | May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? | [#373](https://github.com/darthjee/tingle/issues/373) | layout, install guard chain, `install`, `remove` |
+| Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
+| Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
+| Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
+| Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
+| Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list` |
+| Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
+| Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, `tingle module` surface |
+| `tingle module` surface | What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? | [#381](https://github.com/darthjee/tingle/issues/381) | `list`, `install`, `remove`, replacement request |
+| Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
+| Core split | Are the existing core commands ever split into installable modules, and where is the boundary? | [#383](https://github.com/darthjee/tingle/issues/383) | staging, layout, release zip allowlist |
+| Minimum `jq` (a technical check, not a design question) | What is the minimum supported `jq` version? | [#368](https://github.com/darthjee/tingle/issues/368) | map reading contract, documentation |
+
+### Without an issue
+
+| Topic | Question | Marker | Affects |
+|---|---|---|---|
+| Source tree layout | Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | (no issue yet) | install guard chain, `install` |
+| Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | (no issue yet) | install guard chain, `install` |
+| Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | (no issue yet) | install guard chain, `install`, `list` |
+| Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | (no issue yet) | install guard chain, `install` |
+| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | (no issue yet) | install guard chain, `install`, `remove` |
+| Writability | Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? | (no issue yet) | install guard chain, `remove` |
+| Source location | Is a source inside the install root refused? | (no issue yet) | install guard chain, `install` |
+| `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | (no issue yet) | install guard chain, `install` |
+| Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | (no issue yet) | install guard chain |
+| Hub verbs as module names | Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? | (no issue yet) | naming, install guard chain |
+| Exit codes and usage | Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? | (no issue yet) | exit codes, `list`, `install`, `remove` |
+| `tingle module` completion | Does `tingle module` ship a `completion.sh`, and what does it suggest? | (no issue yet) | `list`, `install`, `remove` |
+| NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | (no issue yet) | map reading, loader, install guard chain |
+| Field types | Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? | (no issue yet) | map reading, loader, install guard chain |
+| Sort locale | Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? | (no issue yet) | precedence, loader |
+| Names claimed by skipped maps | Does the install collision check count the names declared by an installed map that the loader skips? | (no issue yet) | install guard chain |
+| Source of skip reasons | How does `list` obtain the loader's skip reason without a second copy of the loader policy? | (no issue yet) | `list`, loader |
+| Invalid-named leftovers | `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? | (no issue yet) | `list`, `remove` |
+| Staging leftovers | Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? | (no issue yet) | `list`, `remove` |
+| Findings with an empty registry | When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? | (no issue yet) | `list` |
+| Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | (no issue yet) | `list`, install guard chain |
+| Symlinks after install | What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? | (no issue yet) | `list`, `remove` |
+| Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | (no issue yet) | layout, release tests |

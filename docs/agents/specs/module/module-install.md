@@ -1,0 +1,165 @@
+# Spec: `tingle module install`
+
+Part of [`tingle module`](README.md) (parent
+[#364](https://github.com/darthjee/tingle/issues/364)).
+
+No implementation sub-issue exists yet:
+[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
+here.
+
+The shared contracts are in [README.md](README.md). This is the third feature
+in the [merge order](README.md#merge-order), after the
+[loader](loader.md) and the [install guard chain](install-guard.md). It is the
+first `tingle module` subcommand to merge, so it also adds the command.
+
+## The `tingle module` command
+
+`tingle module` is a core command with three subcommands:
+
+```
+tingle module list
+tingle module install <source>
+tingle module remove <name>
+```
+
+| Part | Contract |
+|---|---|
+| Registration | a `module` entry in `commands/shell.json`, with `path` `shell/module/main.sh` and `short_help` and `long_help` written in the style of the existing entries |
+| `shell/module/main.sh` | thin dispatcher: reads the flow verb and forwards the rest of the arguments |
+| `shell/module/executor.sh` | runs the subcommand, for `run` |
+| `shell/module/completion.sh` | argument completion, for `complete`, if the command has any |
+| `README.md` table | the new command is listed |
+
+- The tree follows the entrypoint convention of
+  [`architecture.md`](../../architecture.md#command-entrypoint-convention):
+  `<language>/<command>/main.<extension>`, with the `run` and `complete` verbs.
+- It is written in shell, so that the guard chain has exactly one
+  implementation, in `install/module.sh`, in the same language as the installer
+  that can source it.
+- Because `module` is a core command, a vendor map that defines it is skipped,
+  and a module named `module` is refused.
+
+> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (no issue yet, see README.md#open-questions)
+
+Without a `completion.sh`, the completion hub offers its native file and folder
+completion for every argument.
+
+> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+
+## Usage
+
+```
+tingle module install <source>
+```
+
+`<source>` is a local directory containing the module tree. A remote source
+(a git URL, a zip, a registry) is not accepted.
+
+The module is installed into the folder of the running tingle.
+
+> **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
+
+> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Is a source inside the install root refused? (no issue yet, see README.md#open-questions)
+
+## Behaviour
+
+1. The subcommand sources `install/module.sh`.
+2. That helper runs the [guard chain](install-guard.md#guard-chain). Any failed
+   check refuses the install and writes nothing.
+3. It then runs the [write procedure](install-guard.md#write-procedure): code
+   first, the map last.
+
+The subcommand adds no check and no write of its own, so that
+`install/module.sh` stays the only implementation.
+
+After a successful install, the module's commands show up in dispatch, in
+`tingle --help` under `Modules:`, in `tingle <TAB>` and in `tingle <cmd> <TAB>`
+on the next invocation, with no further step and no command-specific code.
+
+Installing a module means trusting it fully. See the
+[trust model](README.md#trust-model).
+
+> **Open question:** Does the tingle author review modules at all, or is any source accepted? (#371, see README.md#open-questions)
+
+> **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
+
+> **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
+
+> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+
+> **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
+
+## Replacement
+
+Installing a module name that is already installed is refused unless a
+replacement was explicitly requested. With a replacement request:
+
+- the collision check does not count the commands of the module being replaced;
+- the old code is moved to `vendor/.<name>.tingle-old/`, and deleted only after
+  the new map is written.
+
+An interrupted replacement can leave the old map pointing at missing or
+different files. See the
+[interruption guarantee](install-guard.md#interruption-guarantee).
+
+> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+
+That question decides how a replacement is requested.
+
+> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (no issue yet, see README.md#open-questions)
+
+> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (no issue yet, see README.md#open-questions)
+
+## Messages
+
+- A refusal prints a message on stderr.
+- A reserved module name is refused with a message naming the collision.
+- A command name collision is refused with a message naming the command and its
+  owner.
+
+> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+
+That question decides the other message texts, including the success message.
+
+## Exit codes
+
+| Result | Status |
+|---|---|
+| Module installed | 0 |
+| Any guard check fails | non-zero, nothing written |
+
+See [Exit codes](README.md#exit-codes).
+
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+
+> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (no issue yet, see README.md#open-questions)
+
+## Edge cases
+
+Every case of the [install guard chain](install-guard.md#edge-cases) applies.
+At command level:
+
+| Case | Behaviour |
+|---|---|
+| `<source>` is a remote location | Refused: only a local directory is accepted. |
+| `vendor/` or `commands/vendor/` absent | Created on demand, after every check passed. |
+| Fresh install interrupted | No command is registered. See the [interruption guarantee](install-guard.md#interruption-guarantee). |
+| Reinstall without a replacement request | Refused. |
+| Install on a git checkout | The module files are untracked and git-ignored. |
+
+> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (no issue yet, see README.md#open-questions)
+
+## Tests
+
+> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+
+- Every case of the [install guard chain tests](install-guard.md#tests) holds
+  when run through `tingle module install`.
+- A valid module: exit 0, code and map both present, and its commands
+  registered on the next invocation.
+- A refused install: non-zero exit, nothing written.
+- A module name that collides with a core command, and a map whose command
+  names collide with a core command or another module's command, are refused,
+  using sets derived at runtime.
