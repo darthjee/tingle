@@ -48,13 +48,28 @@ For each module, `list` reports:
 
 - the module name;
 - the commands it registers;
-- the metadata found in `vendor/<name>/module.json`, when that file is present.
+- the metadata found in `vendor/<name>/module.json`, when that file is present;
+- its [origin](README.md#curation): `default`, `<source name>` or `path`.
+
+The origin is read from the record that tingle wrote at install, never from the
+catalog. It is shown as that plain value, with no "official" or "verified"
+badge. A module whose origin record is missing shows `unknown`; tingle never
+guesses or backfills it. Where and how the record is stored belongs to
+[#391](https://github.com/darthjee/tingle/issues/391) (Metadata) and
+[#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
+meaning of "installed"), and the layout of the output belongs to
+[#381](https://github.com/darthjee/tingle/issues/381).
 
 ### Metadata
 
 `vendor/<name>/module.json` is optional. Its absence is not a finding. It is
-the only place for module-level metadata (version, source, description), which
-never appears as a top-level key of the command map.
+the only place for the module author's module-level metadata (version, source,
+description), which never appears as a top-level key of the command map.
+
+Because the module's author writes this file, a `source` field in it is
+self-declared: it is never used as the module's origin, so a module cannot forge
+the origin that `list` shows. tingle's own origin record is kept apart from the
+file ([#391](https://github.com/darthjee/tingle/issues/391)).
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
@@ -145,3 +160,7 @@ See [Exit codes](README.md#exit-codes).
   leftover staging folders are each flagged.
 - A map the loader skips is flagged with the loader's reason (added by these
   specs).
+- The recorded origin of a module is shown.
+- A `source` field in `module.json` claiming `default` is ignored: the recorded
+  origin is shown.
+- A module with no origin record shows `unknown`.
