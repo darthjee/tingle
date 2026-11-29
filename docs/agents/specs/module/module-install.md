@@ -16,9 +16,12 @@ first `tingle module` subcommand to merge, so it also adds the command.
 
 ```
 tingle module list
-tingle module install <source>
+tingle module install --path <dir>
 tingle module remove <name>
 ```
+
+The forms that install a module by name are described in
+[catalog.md](catalog.md#install-argument).
 
 | Part | Contract |
 |---|---|
@@ -47,17 +50,20 @@ completion for every argument.
 ## Usage
 
 ```
-tingle module install <source>
+tingle module install --path <dir>          # local directory
+tingle module install <name>                # by name: added by catalog.md
+tingle module install <source>/<name>       # by name: added by catalog.md
 ```
 
-`<source>` is a local directory containing the module tree. A remote source
-(a git URL, a zip, a registry) is not accepted.
+In this feature's first version, `--path <dir>` is the only accepted form.
+`<dir>` is a local directory containing the module tree. A bare argument is
+refused with "install by name is not supported yet".
+[catalog.md](catalog.md#install-argument) adds install by name later, without
+changing `--path`.
 
 The module is installed into the folder of the running tingle.
 
-> **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
-
-> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
+> **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
 > **Open question:** Is a source inside the install root refused? (#385, see README.md#open-questions)
 
@@ -141,7 +147,8 @@ At command level:
 
 | Case | Behaviour |
 |---|---|
-| `<source>` is a remote location | Refused: only a local directory is accepted. |
+| A bare argument (without `--path`), until [catalog.md](catalog.md) is implemented | Refused with "install by name is not supported yet". |
+| The argument is a URL (`https://`, `http://`, `git@` or another URL scheme) | Refused, with a message pointing to sources (see [catalog.md](catalog.md#install-argument)). |
 | `vendor/` or `commands/vendor/` absent | Created on demand, after every check passed. |
 | Fresh install interrupted | No command is registered. See the [interruption guarantee](install-guard.md#interruption-guarantee). |
 | Reinstall without a replacement request | Refused. |

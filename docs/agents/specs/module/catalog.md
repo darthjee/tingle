@@ -1,0 +1,368 @@
+# Spec: catalog and install by name
+
+Part of [`tingle module`](README.md) (parent
+[#364](https://github.com/darthjee/tingle/issues/364)).
+
+Implementation sub-issue: [#401](https://github.com/darthjee/tingle/issues/401).
+
+The shared contracts are in [README.md](README.md). This feature comes after
+[`tingle module install`](module-install.md) in the
+[merge order](README.md#merge-order). The `tingle module` command itself
+(registration, entrypoint and dispatch) is described in
+[module-install.md](module-install.md#the-tingle-module-command).
+
+## Scope
+
+Tingle uses apt-like **sources** and a **local catalog**. A source is a live
+URL (a server, a raw file in a GitHub repo, and so on) that serves an index of
+modules. Tingle keeps a local catalog built from those indexes, and installs a
+module by name through it.
+
+This spec covers:
+
+- the local catalog;
+- `tingle module refresh`;
+- install by name;
+- the fetch step that runs before the
+  [guard chain](install-guard.md#guard-chain).
+
+The format of the sources, the format of the index, tingle's default source and
+`tingle module source list|add|remove` belong to
+[#400](https://github.com/darthjee/tingle/issues/400).
+
+> **Open question:** What is the format of a source file and of the index a source serves, and what is tingle's default source? (#400, see README.md#open-questions)
+
+### Requirements on #400
+
+The catalog relies on these properties. The format that #400 specifies must
+have them:
+
+- source names follow the [module name pattern](README.md#naming), so they
+  cannot contain `/` or `@`;
+- each index declares a format version (for example a top-level `format: 1`),
+  and an unknown major version rejects the whole index;
+- source URLs carry no credentials;
+- index entries carry `version`, `url` and `sha256`.
+
+### Alternatives
+
+- **Local paths only.** This is the first version. It stays supported through
+  `--path`.
+- **A git URL or a zip URL passed directly to `install`.** Rejected as the main
+  model: the user has to find and paste URLs, and there is no discovery.
+- **apt-like sources.** Chosen.
+
+### Future work
+
+- The `search` and `show` subcommands (no issue yet).
+- `list` flagging updates
+  ([#378](https://github.com/darthjee/tingle/issues/378)).
+
+## Install argument
+
+```
+tingle module install --path <dir>                # local directory
+tingle module install <name>                      # catalog lookup
+tingle module install <source>/<name>             # catalog lookup, one source only
+tingle module install <name>@<version>            # reserved: pinning
+```
+
+- A local directory needs `--path`. A bare argument is always a catalog name,
+  never a folder, so what gets installed never depends on the current
+  directory.
+- `--path` works without any configured source. It skips the sources, the
+  catalog, the download and the `sha256` check.
+- Direct URLs are refused. An argument starting with `https://`, `http://`,
+  `git@` or another URL scheme is refused with a clear message pointing to
+  sources. The syntax stays free for a future version.
+- `@version` is reserved. `<name>@<version>` and `<source>/<name>@<version>`
+  are reserved for pinning. Until #400 decides whether an index lists several
+  versions, an argument holding `@` is refused with a clear message.
+- Source names follow the module name pattern, so
+  `<source>/<name>@<version>` parses unambiguously.
+
+> **Open question:** Does an index list one version of a module or several, and what does `<name>@<version>` then select? (#400, see README.md#open-questions)
+
+> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
+
+The first version of `install`
+([#395](https://github.com/darthjee/tingle/issues/395)) accepts only `--path`.
+It refuses a bare argument with "install by name is not supported yet". When
+install by name ships, a bare `install <name>` starts working and no existing
+usage changes.
+
+Rejected alternatives:
+
+- Telling a path apart by its prefix (`/`, `./`, `../`, `~`), as
+  `apt install ./foo.deb` does.
+- Installing from a folder whenever one of that name exists. The behaviour would
+  depend on the current directory, and a stray folder could take the place of a
+  catalog module.
+
+## Catalog
+
+### Refresh
+
+```
+tingle module refresh [<source>]
+```
+
+- `refresh` fetches every source's index, or a single source's, and stores it
+  locally.
+- It is named `refresh` and not `update` so that it is not confused with
+  `tingle update`, which updates tingle itself.
+- Sources are fetched one after another, which keeps output and failure
+  reporting simple.
+
+### Storage
+
+- There is one cached file per source, `sources/cache/<source>.json`. It holds
+  the fetched index plus `fetched_at` and `url`.
+- The files are merged when the catalog is read.
+- A source that fails to refresh keeps its previous copy.
+- Removing a source deletes its file.
+- Each file is written atomically: temporary file, check, rename.
+- The cache lives in the install root, is git-ignored and is kept out of the
+  release zip.
+- A cache file that a release cannot read is treated as corrupt (see
+  [Edge cases](#edge-cases)), so the cache heals itself after a refresh.
+
+### Reading the catalog
+
+- If no catalog exists when `install <name>` runs, it refreshes once
+  automatically.
+- Otherwise `install` uses the cached catalog, however old, and never reaches
+  the network to refresh it without being asked.
+- `install <name>` resolves the name through the catalog and runs the
+  [fetch step](#fetch-step-contract).
+
+## Fetch step contract
+
+The fetch step only turns `<name>` into a local folder. From then on the
+install is exactly `install --path <folder>`, and the
+[guard chain](install-guard.md#guard-chain) does not change. The step reuses
+the installer's existing tools and patterns
+([`install/bootstrap.sh`](../../../../install/bootstrap.sh),
+[`install/update.sh`](../../../../install/update.sh), and `tingle_sha256` in
+[`install/manifest.sh`](../../../../install/manifest.sh)).
+
+| # | Step | On failure |
+|---|---|---|
+| 1 | Check the required tools: `curl`, `unzip`, `jq`, and `sha256sum` or `shasum`. That is the installer's own list, with no `wget` fallback. | refuse, nothing written |
+| 2 | Look the name up in the catalog to get its source, version, zip URL and `sha256`. If no catalog exists, refresh once first. | not found: refuse and suggest `tingle module refresh`; ambiguous: the rule from #400 |
+| 3 | Create a work folder with `mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX"`, outside the install root. An EXIT/INT/TERM trap removes it on success, failure or signal. | — |
+| 4 | Download with `curl -q -fsSL --proto =https --proto-redir =https --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o <work>/module.zip <url>`. Only HTTPS is used, including redirects, and the user's `~/.curlrc` is ignored. | refuse |
+| 5 | Check the file with `tingle_sha256` against the catalog's `sha256`. | refuse, saying the catalog may be stale; no automatic retry or refresh |
+| 6 | Check the zip's contents before unpacking: list the entries (`unzip -Z`) and refuse an absolute path, a `..` component, or a symlink. | refuse |
+| 7 | Unpack into `<work>/tree/`. | refuse |
+| 8 | Hand the module tree to the guard chain, as `--path` would. | the guard chain's own rules |
+
+- A partial download never reaches `vendor/`. The
+  [write procedure](install-guard.md#write-procedure)'s staging
+  (`.tingle-new` and `.tingle-old`) still covers the write itself.
+- A `sha256` mismatch is always fatal: tingle cannot tell a stale catalog from
+  a tampered file.
+- There is no size cap for now. Modules come from sources the user chose to
+  trust; a cap can be added later.
+
+> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
+
+### Timeouts
+
+The timeouts are fixed, with no override setting.
+
+| Fetch | `curl` limits |
+|---|---|
+| every fetch | `--connect-timeout 10` |
+| index | `--max-time 30` |
+| zip | no total limit; aborted only if it stalls (`--speed-limit 1024 --speed-time 30`) |
+
+The index fetch uses `curl -q` and the same HTTPS-only options as the zip
+download (`--proto =https --proto-redir =https`).
+
+## Edge cases
+
+### Refresh edge cases
+
+| Case | Behaviour |
+|---|---|
+| A source cannot be reached (offline, DNS failure, HTTP error) | That source keeps its previous cache file and the failure is reported. The other sources still refresh. |
+| Refresh interrupted | The atomic rename leaves the old copy in place. A leftover temporary file is removed by the next refresh. |
+| Index is not valid JSON, or has the wrong top-level shape | The whole index is rejected and the previous copy is kept. |
+| Index holds any invalid entry (invalid module name, missing or malformed `sha256`, a non-HTTPS URL) | **The whole index is rejected** and the previous copy is kept. This is the same all-or-nothing rule the loader applies to a vendor map. |
+| Index declares an unknown major `format` version | The whole index is rejected and the previous copy is kept. |
+| Some sources succeed and some fail | The successful sources are updated, and `refresh` **exits non-zero** so that scripts notice. |
+| A cache file has no matching source file (the source was removed by hand) | It is ignored when the catalog is read, and deleted by the next `refresh`. |
+
+### Install by name edge cases
+
+| Case | Behaviour |
+|---|---|
+| Offline with no catalog | The automatic refresh fails and the install is refused with the network error. No empty cache file is written. |
+| Offline with a catalog | The lookup works, then the download fails: refused with "could not download". |
+| A local cache file is corrupt | That source is ignored with a warning that suggests `refresh`. A corrupt file does not count as "no catalog", so it does not trigger the automatic refresh. |
+| The automatic refresh partly fails but the name is found | The install goes ahead. |
+| Zip URL no longer valid, or `sha256` mismatch | Refused, suggesting `refresh`. Tingle never refreshes automatically in this case. |
+| Interrupted, disk full, or `TMPDIR` not writable | The trap removes the work folder; nothing reaches `vendor/`. |
+| The zip holds no valid module tree | The guard chain refuses it, as it would with `--path`. |
+| The module name in the downloaded tree differs from the catalog name | **Refused.** The names must match, so a source cannot install something under another name. |
+| The name is already installed and no replacement was requested | **Refused before downloading.** The guard chain still checks again as the final authority. How a replacement is requested is #381's question (see [Deferred](#deferred)). |
+
+## Trust and hardening
+
+### Trust
+
+- Adding a source means trusting it to run code as the user. The index picks
+  both the zip URL and its `sha256`, so a malicious source passes every check.
+- The `sha256` only pins the zip. It protects against a tampered or swapped zip
+  (a compromised mirror, CDN or release host), not against the source itself.
+- The zip may therefore be hosted somewhere other than the index (GitHub
+  releases, a CDN). The index's hash pins it, so the security of the index is
+  what matters.
+- `sources/vendor/` and `sources/cache/` are as sensitive as `vendor/`: whoever
+  can write them decides what `install <name>` downloads. The shared-install
+  warning of the [trust model](README.md#trust-model) extends to both folders.
+- An ambiguity rule that refuses a bare name unless it is written
+  `<source>/<name>` (#400) also stops an added source from silently taking the
+  place of a module in the default source.
+- Known limitations, left to
+  [#372](https://github.com/darthjee/tingle/issues/372) (signing): a source
+  that serves an old or frozen index (a rollback or freeze attack) cannot be
+  detected, and an index is only as trustworthy as the HTTPS connection it came
+  over.
+
+### Hardening
+
+- Module and source names are checked against the
+  [module name pattern](README.md#naming) before they are used in any path,
+  including cache file names.
+- A URL must start with `https://` before it reaches `curl`, so it can never be
+  read as an option.
+- Index values are never passed through `eval` or the shell.
+- Every fetch runs `curl -q`, ignoring the user's `~/.curlrc`, which could add
+  `--insecure` or relax the protocol limits. Proxy environment variables still
+  apply.
+- A source URL that contains credentials (`https://user:token@…`) is refused,
+  so no secret is stored in a source file or shown by `source list`.
+  Authentication to private sources is left to #400.
+
+> **Open question:** How does tingle authenticate to a private source? (#400, see README.md#open-questions)
+
+## Performance
+
+- The loader, `--help` and completion never read `sources/` or the cache, so
+  tingle's startup is not affected. Only `tingle module …` subcommands read the
+  catalog.
+- There is no network access in everyday use: the only automatic refresh happens
+  when no catalog exists.
+- Conditional requests (ETag, `If-Modified-Since`) are left for later.
+
+## Layout
+
+| Path | Content | Comes from |
+|---|---|---|
+| `sources/default.json` | tingle's default sources (format: #400) | the release |
+| `sources/vendor/<name>.json` | a source the user added (format: #400) | the user |
+| `sources/cache/<source>.json` | the cached index of one source, written by `refresh` | the user |
+
+- `sources/` is a new top-level folder, owned by the `shell` agent, which owns
+  the installer-side code that reads and writes it. The implementation sub-issue
+  adds `sources/` to the list of allowed non-code folders in `AGENTS.md` and to
+  the `shell` agent's scope.
+- `sources/default.json` ships in the release zip and is replaced by
+  `tingle update`.
+- `sources/vendor/` and `sources/cache/` belong to the user: git-ignored,
+  outside the update manifest, never hashed or pruned, the same as `vendor/` and
+  `commands/vendor/`. If `sources` joins the release zip allowlist, those
+  `.gitignore` entries are load-bearing.
+- The release guard
+  ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
+  folders too.
+- Modules on disk look the same whether installed by name or with `--path`, so
+  there is no migration. Once #378 and #391 record a module's origin, modules
+  installed earlier report "origin unknown".
+- Downgrading to a release without catalog support prunes
+  `sources/default.json` and leaves `sources/vendor/`, `sources/cache/` and
+  installed modules untouched. Updating forward again restores everything.
+
+## Tests
+
+> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+
+### Strategy
+
+- **No network, and no test hook in tingle's code.** Tests put a fake `curl`
+  ahead of the real one on `PATH`. It serves fixture files for known URLs, logs
+  every call and its arguments, and fails on demand (404, timeout, HTTP error).
+  HTTPS-only therefore stays truly enforced; there is no environment variable
+  that allows `file://`.
+- **The call log** lets tests check that
+  `--proto =https --proto-redir =https` is always passed, that an install with
+  an existing catalog does not refresh, and that an already-installed name fails
+  before anything is downloaded.
+- **A few real-TLS tests** run against a local HTTPS server with a self-signed
+  certificate, trusted through `CURL_CA_BUNDLE`, to cover redirects (HTTPS to
+  HTTP is refused) wherever the #382 harness can provide `openssl` and
+  `python3`.
+- **Fixtures are generated when the tests run** by a small `python3` script
+  using `zipfile`, so no binary files are committed. It builds valid modules and
+  malicious zips (`../` entries, absolute paths, symlinks). Hashes are computed
+  when the fixtures are generated, and a wrong-hash fixture is derived from
+  them.
+
+### Refresh tests
+
+- Success writes one cache file per source.
+- An unreachable source keeps its previous copy.
+- Invalid JSON, a single bad entry, and an unknown `format` major version each
+  reject the whole index and keep the previous copy.
+- A partial failure exits non-zero, and the successful sources are updated.
+- A cache file with no matching source is deleted.
+- A leftover temporary file from an interrupted refresh is removed.
+
+### Install by name tests
+
+- With no catalog, install refreshes once; with an existing catalog, it does not
+  refresh (checked in the call log).
+- A name that is not found is refused with a message suggesting `refresh`; an
+  ambiguous name follows #400's rule.
+- A 404 and a `sha256` mismatch are each refused, with nothing written.
+- A zip with a `..` entry, an absolute path or a symlink is refused before
+  unpacking.
+- A module whose name differs from the catalog entry is refused.
+- An already-installed name fails before downloading (checked in the call log).
+- The work folder is gone after success, after each failure, and after
+  SIGINT/SIGTERM.
+
+### Argument tests
+
+- `https://…`, `git@…` and `name@1.0` are refused, each with its message.
+- `--path` passes every existing
+  [guard chain test](install-guard.md#tests) unchanged.
+- A bare argument without catalog support (the first #395 version) gives
+  "install by name is not supported yet".
+
+## Deferred
+
+Which folder inside the unpacked zip is the module tree (the zip root, or a
+single top-level folder as in GitHub archives) follows the source tree layout.
+
+> **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
+
+Recording an installed module's source and version is left to
+[#378](https://github.com/darthjee/tingle/issues/378) (version visibility) and
+[#391](https://github.com/darthjee/tingle/issues/391) (metadata).
+
+> **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
+
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
+
+Locking against concurrent `install`, `remove` and `tingle update` is left to
+[#386](https://github.com/darthjee/tingle/issues/386).
+
+> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
+
+How a replacement is requested is left to
+[#381](https://github.com/darthjee/tingle/issues/381).
+
+> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)

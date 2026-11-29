@@ -33,7 +33,8 @@ This work is the groundwork only:
 - the two-loop loader in `bin/tingle`, with completion asking the hub;
 - the install-time guard chain in `install/module.sh`;
 - the `tingle module` management command, with `list`, `install` (from a local
-  directory only) and `remove`.
+  directory, with `--path`) and `remove`;
+- afterwards, the local catalog, `tingle module refresh` and install by name.
 
 Tingle keeps shipping every current command in the release. Splitting the
 existing commands into installable modules is a later step and is not part of
@@ -41,8 +42,13 @@ these specs.
 
 > **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
 
-Also out of scope: acquiring a module from a remote source, integrity,
-curation, signing, runtime dependency management, and enabling or disabling a
+Distribution is answered by [catalog.md](catalog.md)
+([#369](https://github.com/darthjee/tingle/issues/369)): apt-like sources and a
+local catalog. The format of the sources and of their index belongs to
+[#400](https://github.com/darthjee/tingle/issues/400).
+
+Out of scope: integrity beyond the index `sha256` (#370), curation (#371),
+signing (#372), runtime dependency management, and enabling or disabling a
 module without removing it.
 
 ## Feature specs
@@ -52,8 +58,9 @@ module without removing it.
 | [loader.md](loader.md) | Loader | [#393](https://github.com/darthjee/tingle/issues/393) | `register_core_map`, `register_vendor_map` (all or nothing), `read_command_map`, the hidden `commands` verb, the `Modules:` help section and completion asking the hub. |
 | [install-guard.md](install-guard.md) | Install guard chain | [#394](https://github.com/darthjee/tingle/issues/394) | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, writability check. |
 | [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules, their commands and metadata, and the inconsistencies it flags. |
-| [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory, and the `tingle module` command registration. |
+| [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory (`--path`), and the `tingle module` command registration. |
 | [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |
+| [catalog.md](catalog.md) | Local catalog and install by name | [#401](https://github.com/darthjee/tingle/issues/401) | `tingle module refresh`, the cached catalog, install by name and the fetch step. |
 
 ## Merge order
 
@@ -72,8 +79,15 @@ The implementation sub-issues merge in this order, one per feature:
 5. [`tingle module remove`](module-remove.md)
    ([#397](https://github.com/darthjee/tingle/issues/397)).
 
+The [catalog](catalog.md) implementation
+([#401](https://github.com/darthjee/tingle/issues/401)) merges after
+[`tingle module install`](module-install.md)
+([#395](https://github.com/darthjee/tingle/issues/395)). It stands outside the
+numbered chain: it needs neither `list` nor `remove`, and they do not need it.
+
 The cleanup sub-issue
-([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth.
+([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth
+and after the catalog implementation.
 
 ### Shared work
 
@@ -90,8 +104,12 @@ spec owns goes to the first sub-issue that needs it:
 | `docs/agents/architecture.md`: trust model | 3. `tingle module install` |
 | [Minimum `jq` version](#minimum-jq-version) in `README.md` and `docs/guides/install.md` | 1. Loader |
 | `README.md`: how a module declares its command map, and the reserved module names | 1. Loader |
-| `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list` and 5. `remove` |
-| Cleanup: remove `docs/agents/specs/module/` and its row in `docs/agents/specs.md`, after checking that the guide and the code cover every normative point | cleanup sub-issue, after 5 |
+| `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list`, 5. `remove` and the catalog |
+| `.gitignore` entries `/sources/vendor/` and `/sources/cache/` ([version control](#version-control)) | Catalog |
+| [Updater and release tests](#updater-and-release-tests) for `sources/` | Catalog |
+| `docs/agents/folder-structure.md`: `sources/` | Catalog |
+| `AGENTS.md`: `sources/` in the list of allowed non-code folders and in the `shell` agent's scope | Catalog |
+| Cleanup: remove `docs/agents/specs/module/` and its row in `docs/agents/specs.md`, after checking that the guide and the code cover every normative point | cleanup sub-issue, after 5 and the catalog |
 
 ### Dependencies
 
@@ -100,9 +118,10 @@ question blocks a sub-issue if its answer could change that sub-issue's
 behaviour or tests. A question whose answer only adds a feature later does not
 block: the specs already describe a working first version, and the question's
 own issue spawns an implementation issue if the answer needs code. Each
-sub-issue also depends on the one before it in the merge order. Every feature
-sub-issue depends on [#382](https://github.com/darthjee/tingle/issues/382),
-because every test list depends on it.
+sub-issue of the numbered [merge order](#merge-order) also depends on the one
+before it. Every feature sub-issue depends on
+[#382](https://github.com/darthjee/tingle/issues/382), because every test list
+depends on it.
 
 | Sub-issue | Depends on |
 |---|---|
@@ -111,11 +130,12 @@ because every test list depends on it.
 | 3. `tingle module install` (#395) | #394; #382; #381; Install source and the meaning of "installed" (#385); CLI surface details (#389) |
 | 4. `tingle module list` (#396) | #395; #382; #381; #378; Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
 | 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
-| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397) |
+| Catalog (#401) | #395; #382; sources list and index format (#400, spec and implementation) |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401) |
 
 Non-blocking, each additive over the first version (local-directory install
-only): #369, #370, #371, #372, #373, #374, #375, #376, #377, #379, #380, #383
-and Release guard (#392). #373 is non-blocking because the whole module tree,
+only): #370, #371, #372, #373, #374, #375, #376, #377, #379, #380, #383 and
+Release guard (#392). #373 is non-blocking because the whole module tree,
 including any venv or `node_modules`, lives in `vendor/<name>/` and is staged,
 replaced and removed as one unit. If its answer puts dependencies outside that
 folder, it becomes a blocker of the install guard chain and of `install`.
@@ -136,6 +156,12 @@ tingle/                        install root
 │   └── vendor/                vendor registry (user)
 │       └── <name>.json
 ├── shell/  python/  node/     core code (release)
+├── sources/
+│   ├── default.json           default sources (release)
+│   ├── vendor/                added sources (user)
+│   │   └── <name>.json
+│   └── cache/                 cached indexes (user)
+│       └── <source>.json
 └── vendor/                    vendor code (user)
     └── <name>/
         ├── main.sh
@@ -148,6 +174,9 @@ tingle/                        install root
 | Core registry | `commands/*.json` | the release |
 | Vendor registry | `commands/vendor/<name>.json` | the user |
 | Vendor code | `vendor/<name>/` | the user |
+| Default sources | `sources/default.json` | the release |
+| Added sources | `sources/vendor/<name>.json` | the user |
+| Catalog cache | `sources/cache/<source>.json` | the user |
 
 - The user-facing term is "module". `vendor` is the on-disk name for both
   halves. `module` stays free as the name of the management command.
@@ -169,6 +198,9 @@ tingle/                        install root
   `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/` and
   `commands/vendor/.<name>.json.tingle-new` (see
   [install-guard.md](install-guard.md)).
+- `sources/` is owned by the `shell` agent. In its paths, `<name>` and
+  `<source>` are source names, not module names. See
+  [catalog.md](catalog.md#layout).
 
 > **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
 
@@ -180,12 +212,11 @@ tingle/                        install root
 
 - The core glob `commands/*.json` is not recursive, so it never sees
   `commands/vendor/`.
-- The release zip allowlist (`INCLUDES` in
-  [`scripts/release_cli.sh`](../../../../scripts/release_cli.sh)) does not
-  change. `vendor/` is not in it. `commands/vendor/` **is** inside the
-  allowlisted `commands` folder: it stays out of the zip only because the
-  script packages the files listed by `git ls-files`, and nothing under
-  `commands/vendor/` is tracked. The `/commands/vendor/` entry in
+- Module files need no change to the release zip allowlist (`INCLUDES` in
+  [`scripts/release_cli.sh`](../../../../scripts/release_cli.sh)). `vendor/` is
+  not in it. `commands/vendor/` **is** inside the allowlisted `commands` folder:
+  it stays out of the zip only because the script packages the files listed by
+  `git ls-files`, and nothing under `commands/vendor/` is tracked. The `/commands/vendor/` entry in
   `.gitignore` is therefore load-bearing: it keeps a module file from being
   committed by mistake, shipped, listed in the `MANIFEST` and then hashed and
   pruned by `tingle update`.
@@ -196,6 +227,10 @@ tingle/                        install root
   installer hashes the paths of the old manifest, replaces those of the new
   one, prunes only paths of the old one, and keeps every directory that still
   holds user-added files.
+- `sources/default.json` ships in the release zip. If `sources` joins the
+  allowlist, the `/sources/vendor/` and `/sources/cache/` entries in
+  `.gitignore` are load-bearing in the same way (see
+  [Version control](#version-control)).
 - A core command is never shipped under `vendor/`. Shipping one would require
   `vendor/` in `INCLUDES`, and the reasoning above would have to be revisited.
 
@@ -557,11 +592,34 @@ Two consequences, to be stated in
 - Install a module only from a source you would trust to run a script on your
   machine.
 - Whoever can write to the install root's `commands/vendor/` and `vendor/` can
-  run code as every user of that install. On a shared install, those folders
-  must be writable only by the users who are trusted to install modules for
-  everyone.
+  run code as every user of that install. `sources/vendor/` and
+  `sources/cache/` are as sensitive: whoever can write them decides what
+  `install <name>` downloads. On a shared install, all these folders must be
+  writable only by the users who are trusted to install modules for everyone.
 
-> **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
+Sources, which [install by name](catalog.md) relies on, are trusted as well:
+
+- Adding a [source](catalog.md#scope) means trusting it to run code as the user.
+  The index picks both the zip URL and its `sha256`, so a malicious source
+  passes every check.
+- The index `sha256` pins only the zip. It protects against a tampered or
+  swapped zip (a compromised mirror, CDN or release host), not against the
+  source itself.
+- The zip may therefore be hosted somewhere other than the index (GitHub
+  releases, a CDN). The index's hash pins it, so the security of the index is
+  what matters.
+- An ambiguity rule that refuses a bare name unless it is written
+  `<source>/<name>` (#400) also stops an added source from silently taking the
+  place of a module in the default source.
+- Known limitations, left to
+  [#372](https://github.com/darthjee/tingle/issues/372) (signing): a source
+  that serves an old or frozen index (a rollback or freeze attack) cannot be
+  detected, and an index is only as trustworthy as the HTTPS connection it came
+  over.
+
+See [Trust and hardening](catalog.md#trust-and-hardening).
+
+> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
 > **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
 
@@ -602,6 +660,10 @@ are handled differently.
 - `tingle update` with a module installed neither hashes nor prunes anything
   under `vendor/` or `commands/vendor/`, and reports no local edit for them.
 - `tingle update --check` reports nothing about vendor files.
+- `sources/default.json` ships in the release and is replaced by
+  `tingle update`.
+- `sources/vendor/` and `sources/cache/` are outside the update manifest:
+  `tingle update` never hashes or prunes them.
 - `tingle uninstall` only removes the `~/.bashrc` block. It removes no module.
 
 ### Downgrading
@@ -612,19 +674,25 @@ from dispatch, `--help` and completion, and `tingle module` is absent. Module
 files are left untouched, since they are in no manifest. Updating forward again
 restores the commands with no action. `docs/guides/module.md` states this.
 
+A release without catalog support prunes `sources/default.json` and leaves
+`sources/vendor/`, `sources/cache/` and installed modules untouched. Updating
+forward again restores everything.
+
 ### Version control
 
-`.gitignore` gains two root-anchored entries:
+`.gitignore` gains four root-anchored entries:
 
 ```gitignore
 /vendor/
 /commands/vendor/
+/sources/vendor/
+/sources/cache/
 ```
 
-Anchoring ignores only the two top-level folders of this design, never a nested
-`vendor/` such as a test or `code_check` fixture. On a git checkout, the module
-files are untracked and ignored, so `tingle update` (`git pull --ff-only`) is
-not blocked by them.
+Anchoring ignores only these folders of this design, never a nested `vendor/`
+such as a test or `code_check` fixture. On a git checkout, the module, source
+and cache files are untracked and ignored, so `tingle update`
+(`git pull --ff-only`) is not blocked by them.
 
 ### `code_check` on a checkout with modules
 
@@ -641,6 +709,11 @@ untracked git-ignored files by default.
 - `tingle update --check` with a module installed: no vendor path is mentioned.
 - `scripts/release_cli.sh build` in a checkout with modules installed: no
   `vendor/` or `commands/vendor/` path is in the zip or the `MANIFEST`.
+- `scripts/release_cli.sh build` in a checkout with added sources and a cache:
+  no `sources/vendor/` or `sources/cache/` path is in the zip or the
+  `MANIFEST`. The release guard
+  ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
+  folders too.
 
 > **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
 
@@ -651,11 +724,12 @@ the sub-issue that owns each change.
 
 | Document | Content |
 |---|---|
-| `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), and the two vendor folders. |
+| `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. The catalog adds install by name, `refresh`, `--path` and the source trust warning. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
+| `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
 
 ## Technical checks (#368)
 
@@ -713,15 +787,15 @@ In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
 
 ## Open questions
 
-Every question below is **unresolved**. A feature spec that depends on one
-marks it inline and does not guess the answer. Related questions may share
-one issue: the Issue column then names their group after the link.
+Every question under [With an issue](#with-an-issue) is **unresolved**. A
+feature spec that depends on one marks it inline and does not guess the answer.
+Related questions may share one issue: the Issue column then names their group
+after the link. Answered questions are listed under [Resolved](#resolved).
 
 ### With an issue
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Distribution | Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? | [#369](https://github.com/darthjee/tingle/issues/369) | trust model, install guard chain, `install` |
 | Integrity | Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? | [#370](https://github.com/darthjee/tingle/issues/370) | trust model, install guard chain, `install` |
 | Curation | Does the tingle author review modules at all, or is any source accepted? | [#371](https://github.com/darthjee/tingle/issues/371) | trust model |
 | Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
@@ -730,18 +804,18 @@ one issue: the Issue column then names their group after the link.
 | Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
-| Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list` |
+| Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, `tingle module` surface |
-| `tingle module` surface | What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? | [#381](https://github.com/darthjee/tingle/issues/381) | `list`, `install`, `remove`, replacement request |
+| `tingle module` surface | What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? | [#381](https://github.com/darthjee/tingle/issues/381) | `list`, `install`, `remove`, replacement request, catalog |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
 | Core split | Are the existing core commands ever split into installable modules, and where is the boundary? | [#383](https://github.com/darthjee/tingle/issues/383) | staging, layout, release zip allowlist |
-| Source tree layout | Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
+| Source tree layout | Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install`, catalog |
 | Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
 | Source location | Is a source inside the install root refused? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
 | Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `list` |
 | Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install` |
-| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `remove` |
+| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `remove`, catalog |
 | Writability | Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `remove` |
 | `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
 | Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain |
@@ -759,5 +833,15 @@ one issue: the Issue column then names their group after the link.
 | Staging leftovers | Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
 | Findings with an empty registry | When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list` |
 | Symlinks after install | What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
-| Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) | `list`, install guard chain |
+| Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) | `list`, install guard chain, catalog |
 | Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | [#392](https://github.com/darthjee/tingle/issues/392) (Release guard) | layout, release tests |
+| Source and index format | What is the format of a source file and of the index a source serves, and what is tingle's default source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
+| Index versions | Does an index list one version of a module or several, and what does `<name>@<version>` then select? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, `install` |
+| Ambiguous names | Is `<source>/<name>` required or optional when two sources offer the same module name? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, trust model, `install` |
+| Private sources | How does tingle authenticate to a private source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
+
+### Resolved
+
+| Topic | Outcome | Issue |
+|---|---|---|
+| Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
