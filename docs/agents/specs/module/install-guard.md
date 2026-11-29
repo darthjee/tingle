@@ -1,0 +1,250 @@
+# Spec: install guard chain
+
+Part of [`tingle module`](README.md) (parent
+[#364](https://github.com/darthjee/tingle/issues/364)).
+
+No implementation sub-issue exists yet:
+[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
+here.
+
+The shared contracts are in [README.md](README.md). This spec covers
+`install/module.sh`: the checks that run before a module is installed, and the
+procedure that writes it. The command that calls it is in
+[module-install.md](module-install.md). This is the second feature in the
+[merge order](README.md#merge-order).
+
+## Scope
+
+`install/module.sh` is a new sourced helper library, next to
+[`install/manifest.sh`](../../../../install/manifest.sh) and
+[`install/update.sh`](../../../../install/update.sh). It runs on bash 3.2.
+
+- `tingle module install` sources it, and `install/installer.sh` sources it if
+  the installer ever needs it. The guard chain therefore has exactly one
+  implementation.
+- It holds its own copies of `module_name_is_valid`, `command_name_is_valid`
+  and `command_path_is_safe`, which behave exactly as the hub's. See
+  [Naming](README.md#naming) and [The `path` rule](README.md#the-path-rule).
+- It ships in the release zip, because `install` is in the allowlist.
+
+> **Open question:** Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? (no issue yet, see README.md#open-questions)
+
+## Inputs
+
+| Input | Meaning |
+|---|---|
+| module source tree | the local directory tree that becomes `vendor/<name>/` |
+| command map | the module's map, installed as `commands/vendor/<name>.json` |
+| module name | `<name>` |
+| install root | the tingle folder being installed into |
+| replacement request | whether an installed module of the same name may be replaced |
+
+A `path` of `vendor/<name>/<file>` refers to `<file>` in the module source
+tree.
+
+> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
+
+Any fetch step comes before the guard chain. Until #369 says otherwise, the
+only source is a local directory.
+
+> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+
+That question decides how a replacement is requested. This spec only fixes what
+a replacement does.
+
+## Guard chain
+
+The policy is **fail closed**. All checks run before anything is written, in
+this order. The first failure stops the chain.
+
+| # | Check | Refused when |
+|---|---|---|
+| 1 | The command map | it does not parse, is not a single JSON object, declares no command, or a command has an empty or missing `path` or `short_help` |
+| 2 | Names | the module name does not match `^[a-z][a-z0-9-]*$`, or a command name fails `command_name_is_valid` (malformed, or a hub verb) |
+| 3 | Reserved module name | the module name is a core command name |
+| 4 | Already installed | the module is already installed and no replacement was requested |
+| 5 | Free command names | a command name is a core command name, or is registered by another installed module |
+| 6 | The `path` rule | a `path` fails `command_path_is_safe "<name>" "<path>"` |
+| 7 | Referenced files | a referenced file does not exist, is not a regular file, or is not executable |
+| 8 | Symlinks | the module source tree contains a symlink, anywhere |
+| 9 | Writability | the install root is not writable |
+
+A refusal exits with a non-zero status, prints a message on stderr and
+**writes nothing**: nothing is created, changed or removed, including the
+vendor folders and any leftover staging folder.
+
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+
+### Check details
+
+**1. The command map.** The check refuses every map that the loader would
+reject as `not a valid command map` (see the
+[map reading contract](README.md#map-reading-contract)). It is stricter than
+the loader about `short_help`, which the loader would replace with
+`(no description)`.
+
+> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (no issue yet, see README.md#open-questions)
+
+**2. Names.** Every top-level key of the map is a command name, so an extra
+top-level key such as a version string is refused unless it is a valid command
+with a valid entry. Module metadata belongs in `module.json`, at the root of
+the module source tree.
+
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (no issue yet, see README.md#open-questions)
+
+**3. Reserved module name.** The reserved set is the set of command names that
+the core maps register. It is derived at runtime from the keys of
+`commands/*.json`, never from a written-out list: a written list ages, and
+would miss commands such as `code_check` and `kube`, which do not live in
+`shell.json`. If a core map cannot be read, the install is refused. The message
+names the collision.
+
+> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (no issue yet, see README.md#open-questions)
+
+**4. Already installed.** Replacing is never implicit.
+
+> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (no issue yet, see README.md#open-questions)
+
+**5. Free command names.** This is the install-time twin of the loader's
+all-or-nothing collision rule. Without it, a module named `foo` that registers
+`update` would pass every other check, only for the loader to skip it on every
+invocation. The core set is the same runtime-derived set as in check 3. When a
+replacement was requested, the commands of the module being replaced do not
+count. The message names the command and its owner.
+
+> **Open question:** Does the install collision check count the names declared by an installed map that the loader skips? (no issue yet, see README.md#open-questions)
+
+> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+
+**7. Referenced files.** The hub `exec`s the file directly, so a `main.sh`
+without the execute bit is refused.
+
+**8. Symlinks.** The `path` rule only looks at the text of the path, so a
+`vendor/<name>/main.sh` that links to a file outside the install root would
+pass it. Install is the only point where this can be enforced, because the
+loader never looks at files on disk.
+
+**9. Writability.** An install root that is not writable is refused before
+anything is written.
+
+> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Is a source inside the install root refused? (no issue yet, see README.md#open-questions)
+
+### Guards that depend on open questions
+
+No guard exists for the topics below. Each answer may add one.
+
+> **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
+
+> **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
+
+> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+
+> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
+
+> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+
+## Write procedure
+
+It runs only after every check passed. `vendor/` and `commands/vendor/` are
+created if absent.
+
+Rule S2 of [`install/installer.sh`](../../../../install/installer.sh) makes a
+single file atomic: write `<dir>/.<name>.tingle-new`, then rename it over the
+target, never copy in place. A module is a folder, so the same idea covers the
+whole tree: stage it next to the target, then rename.
+
+| Step | Action |
+|---|---|
+| 1 | Remove any leftover `vendor/.<name>.tingle-new/` and `vendor/.<name>.tingle-old/` from an earlier interrupted run. |
+| 2 | Copy the module source tree into `vendor/.<name>.tingle-new/`, keeping file permissions. |
+| 3 | When replacing, rename `vendor/<name>/` to `vendor/.<name>.tingle-old/`. |
+| 4 | Rename `vendor/.<name>.tingle-new/` to `vendor/<name>/`. |
+| 5 | Write the map with rule S2: stage it as `commands/vendor/.<name>.json.tingle-new`, then rename it to `commands/vendor/<name>.json`. |
+| 6 | Delete `vendor/.<name>.tingle-old/`. |
+
+- **The map is written last.** No map is written before its code is in place.
+- The old code is kept as `.tingle-old` until the new map is written.
+- Step 4 never moves the staged folder *into* an existing `vendor/<name>/`.
+- Staging names start with `.`, so no module name can name them, and the
+  loader's `commands/vendor/*.json` glob never matches the staged map.
+
+> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (no issue yet, see README.md#open-questions)
+
+> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (no issue yet, see README.md#open-questions)
+
+> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+
+A replacement swaps the whole folder: nothing that was added inside the old
+`vendor/<name>/` is carried over.
+
+## Interruption guarantee
+
+State left by a run that is cut off:
+
+| Cut off | Fresh install | Replacement |
+|---|---|---|
+| before or during step 2 | Nothing registered. A partial `.tingle-new` may remain. | The old module works. A partial `.tingle-new` may remain. |
+| between steps 3 and 4 | (no step 3) | The old map is registered but `vendor/<name>/` is missing: its commands fail to run. `.tingle-old` and `.tingle-new` remain. |
+| between steps 4 and 5 | Nothing registered. `vendor/<name>/` is an orphan folder. | The old map is registered over the new code: a command whose file the new code lacks fails to run. `.tingle-old` remains. |
+| between steps 5 and 6 | The module is installed. | The new module is installed. `.tingle-old` remains. |
+
+What is guaranteed:
+
+- A **fresh** install cut off before step 5 completes leaves no map, so the
+  loader registers nothing. Code without a map is invisible and harmless.
+- A fresh install never leaves a map whose code is missing.
+- A **replacement** is not atomic across the folder and the map. It can leave
+  the old map pointing at missing or different files. Every such `path` still
+  stays inside `vendor/<name>/`.
+- The next install of the same name removes the leftover staging folders.
+
+> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (no issue yet, see README.md#open-questions)
+
+## Edge cases
+
+| Case | Behaviour |
+|---|---|
+| Module name equals a core command name | Refused, with a message naming the collision. |
+| Module name does not match `^[a-z][a-z0-9-]*$` | Refused. |
+| Command name owned by a core command or another installed module | Refused, with a message naming the command and its owner. |
+| Map registers `help`, `resolve`, `commands`, `--help`, an upper-case name or a name with spaces | Refused. |
+| Installed module name installed again without a replacement request | Refused. |
+| Valid map, but `main.sh` lacks the execute bit | Refused. |
+| Symlink anywhere in the module source tree | Refused, nothing written. |
+| Install root not writable | Refused before anything is written. |
+| Interrupted while copying | Only `.tingle-new` is left; nothing is registered; the next install removes it first. |
+| Replacement interrupted after the old folder is moved aside | The old map stays, [`tingle module list`](module-list.md) reports the interrupted install, and the next install completes the cleanup. |
+
+## Tests
+
+> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+
+- Valid module: code and map both present, the map written last.
+- Invalid JSON: nothing written.
+- Reserved module name: refused, the message names the collision, nothing
+  written.
+- Module name failing the pattern: refused.
+- Already installed without a replacement request: refused.
+- Command name owned by a core command: refused, nothing written.
+- Command name owned by another installed module: refused, nothing written;
+  allowed when replacing that same module.
+- `path` outside `vendor/<name>/`: refused.
+- Referenced file missing: refused.
+- Referenced file not executable: refused.
+- Command name invalid, or a hub verb: refused.
+- Symlink anywhere in the source tree: refused, nothing written.
+- Leftover `.tingle-new` or `.tingle-old` folders from an earlier run: removed
+  before staging.
+- Replacement: the old code is kept as `.tingle-old` until the new map is
+  written, then deleted.
+- Install root not writable: refused.
+- Interruption between the code copy and the map write of a fresh install: no
+  command registered on the next load.
