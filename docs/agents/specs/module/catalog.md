@@ -44,6 +44,16 @@ have them:
 - source URLs carry no credentials;
 - index entries carry `version`, `url` and `sha256`.
 
+[Curation](README.md#curation), decided by
+[#371](https://github.com/darthjee/tingle/issues/371), adds two requirements:
+
+- the default source is a file in the tingle repository, not in a separate
+  repository, because the default-source modules live there. #400 keeps the
+  format, the exact path or URL, and how it is served;
+- `tingle module source add` prints the
+  [`source add` trust notice](README.md#trust-notices) once, on stderr, when a
+  source is added.
+
 ### Alternatives
 
 - **Local paths only.** This is the first version. It stays supported through
@@ -139,9 +149,10 @@ tingle module refresh [<source>]
 ## Fetch step contract
 
 The fetch step only turns `<name>` into a local folder. From then on the
-install is exactly `install --path <folder>`, and the
-[guard chain](install-guard.md#guard-chain) does not change. The step reuses
-the installer's existing tools and patterns
+install is exactly `install --path <folder>`, except for the
+[origin it records and the notice it does not print](#origin-and-trust-notice),
+and the [guard chain](install-guard.md#guard-chain) does not change. The step
+reuses the installer's existing tools and patterns
 ([`install/bootstrap.sh`](../../../../install/bootstrap.sh),
 [`install/update.sh`](../../../../install/update.sh), and `tingle_sha256` in
 [`install/manifest.sh`](../../../../install/manifest.sh)).
@@ -166,6 +177,19 @@ the installer's existing tools and patterns
   trust; a cap can be added later.
 
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
+
+### Origin and trust notice
+
+- An install by name records the module's [origin](README.md#curation) as
+  `default`, for the default source, or as `<source name>`, for an added source;
+  never as `path`. tingle writes the record and keeps it apart from the
+  author-written `module.json`. Where and how it is stored belongs to
+  [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) and
+  [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
+  meaning of "installed").
+- Installing from the default source, or from a source the user already added,
+  prints no [trust notice](README.md#trust-notices): the consent step for an
+  added source was `tingle module source add`.
 
 ### Timeouts
 
@@ -230,6 +254,20 @@ download (`--proto =https --proto-redir =https`).
   that serves an old or frozen index (a rollback or freeze attack) cannot be
   detected, and an index is only as trustworthy as the HTTPS connection it came
   over.
+- The **default source** is the tingle repository and is curated as described in
+  [Curation](README.md#curation): it lists only modules written and maintained
+  by the tingle author. Modules from any other source carry no promise from
+  tingle; their source operator's own policy, if any, applies, and trusting them
+  is the user's choice.
+- **Retiring a module** drops it from the default index in a release. After
+  `tingle update` and `refresh`, `install <name>` no longer finds it in the
+  default source. Installed copies are left alone: tingle never removes,
+  disables or warns about an installed module because it left the catalog.
+- There is **no revocation channel** for installed copies. A broken or harmful
+  version of a default-source module is fixed by a new release that pins a
+  corrected version in the default index.
+- The default source **never reuses a retired module name** for a different
+  module.
 
 ### Hardening
 
@@ -278,9 +316,11 @@ download (`--proto =https --proto-redir =https`).
 - The release guard
   ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
   folders too.
-- Modules on disk look the same whether installed by name or with `--path`, so
-  there is no migration. Once #378 and #391 record a module's origin, modules
-  installed earlier report "origin unknown".
+- A module's code and command map look the same on disk whether it was installed
+  by name or with `--path`, so there is no migration; only its
+  [origin record](README.md#curation) differs. A module installed before origin
+  recording exists has no record, and `list` shows it as `unknown`. Tingle never
+  backfills an origin.
 - Downgrading to a release without catalog support prunes
   `sources/default.json` and leaves `sources/vendor/`, `sources/cache/` and
   installed modules untouched. Updating forward again restores everything.
@@ -333,6 +373,15 @@ download (`--proto =https --proto-redir =https`).
 - An already-installed name fails before downloading (checked in the call log).
 - The work folder is gone after success, after each failure, and after
   SIGINT/SIGTERM.
+- An install from the default source records the origin `default`, and one from
+  an added source records `<source name>`.
+- An install from the default source or from an added source prints no
+  [trust notice](README.md#trust-notices).
+
+`tingle module source add` belongs to
+[#400](https://github.com/darthjee/tingle/issues/400), which adds its test: the
+`source add` notice is printed on stderr once, when the source is added, and
+later installs from that source print nothing.
 
 ### Argument tests
 
@@ -349,9 +398,12 @@ single top-level folder as in GitHub archives) follows the source tree layout.
 
 > **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
-Recording an installed module's source and version is left to
+Recording an installed module's version is left to
 [#378](https://github.com/darthjee/tingle/issues/378) (version visibility) and
-[#391](https://github.com/darthjee/tingle/issues/391) (metadata).
+[#391](https://github.com/darthjee/tingle/issues/391) (metadata). Its
+[origin](#origin-and-trust-notice) must be recorded; only where and how it is
+stored is left to #391 and
+[#385](https://github.com/darthjee/tingle/issues/385).
 
 > **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 
@@ -366,3 +418,12 @@ How a replacement is requested is left to
 [#381](https://github.com/darthjee/tingle/issues/381).
 
 > **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+
+Two parts of [curation](README.md#curation) are explicitly deferred
+([#371](https://github.com/darthjee/tingle/issues/371)):
+
+- a "yanked"/advisory flag in the index, and a `list` warning built on it
+  (they overlap with [#378](https://github.com/darthjee/tingle/issues/378),
+  version visibility, and
+  [#372](https://github.com/darthjee/tingle/issues/372), signing);
+- opening the default source to outside modules.
