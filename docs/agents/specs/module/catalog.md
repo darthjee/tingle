@@ -347,7 +347,7 @@ download (`--proto =https --proto-redir =https`).
 Which folder inside the unpacked zip is the module tree (the zip root, or a
 single top-level folder as in GitHub archives) follows the source tree layout.
 
-> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
+> **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
 Recording an installed module's source and version is left to
 [#378](https://github.com/darthjee/tingle/issues/378) (version visibility) and

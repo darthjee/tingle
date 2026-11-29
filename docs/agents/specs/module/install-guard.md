@@ -42,12 +42,11 @@ procedure that writes it. The command that calls it is in
 A `path` of `vendor/<name>/<file>` refers to `<file>` in the module source
 tree.
 
-> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
+> **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
-> **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
-
-Any fetch step comes before the guard chain. Until #369 says otherwise, the
-only source is a local directory.
+Install by name runs the [fetch step](catalog.md#fetch-step-contract) first and
+hands the guard chain a local tree exactly as `--path` would, so the guard chain
+itself does not change.
 
 > **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
 
