@@ -3,9 +3,7 @@
 Part of [`tingle module`](README.md) (parent
 [#364](https://github.com/darthjee/tingle/issues/364)).
 
-No implementation sub-issue exists yet:
-[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
-here.
+Implementation sub-issue: [#394](https://github.com/darthjee/tingle/issues/394).
 
 The shared contracts are in [README.md](README.md). This spec covers
 `install/module.sh`: the checks that run before a module is installed, and the
@@ -27,9 +25,9 @@ procedure that writes it. The command that calls it is in
   [Naming](README.md#naming) and [The `path` rule](README.md#the-path-rule).
 - It ships in the release zip, because `install` is in the allowlist.
 
-> **Open question:** Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? (no issue yet, see README.md#open-questions)
+> **Open question:** Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? (#387, see README.md#open-questions)
 
-> **Open question:** Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? (no issue yet, see README.md#open-questions)
+> **Open question:** Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? (#387, see README.md#open-questions)
 
 ## Inputs
 
@@ -44,7 +42,7 @@ procedure that writes it. The command that calls it is in
 A `path` of `vendor/<name>/<file>` refers to `<file>` in the module source
 tree.
 
-> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (no issue yet, see README.md#open-questions)
+> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
 > **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
 
@@ -77,7 +75,7 @@ A refusal exits with a non-zero status, prints a message on stderr and
 **writes nothing**: nothing is created, changed or removed, including the
 vendor folders and any leftover staging folder.
 
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
 ### Check details
 
@@ -87,16 +85,18 @@ reject as `not a valid command map` (see the
 the loader about `short_help`, which the loader replaces with
 `(no description)`.
 
-> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)
+> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
 
-> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? (#388, see README.md#open-questions)
+
+> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
 **2. Names.** Every top-level key of the map is a command name, so an extra
 top-level key such as a version string is refused unless it is a valid command
 with a valid entry. Module metadata belongs in `module.json`, at the root of
 the module source tree.
 
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (no issue yet, see README.md#open-questions)
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
 **3. Reserved module name.** The reserved set is the set of command names that
 the core maps register. It is derived at runtime from the keys of
@@ -105,11 +105,11 @@ would miss commands such as `code_check` and `kube`, which do not live in
 `shell.json`. If a core map cannot be read, the install is refused. The message
 names the collision.
 
-> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
 **4. Already installed.** Replacing is never implicit.
 
-> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (#385, see README.md#open-questions)
 
 **5. Free command names.** This is the install-time twin of the loader's
 all-or-nothing collision rule. Without it, a module named `foo` that registers
@@ -118,7 +118,7 @@ invocation. The core set is the same runtime-derived set as in check 3. When a
 replacement was requested, the commands of the module being replaced do not
 count. The message names the command and its owner.
 
-> **Open question:** Does the install collision check count the names declared by an installed map that the loader skips? (no issue yet, see README.md#open-questions)
+> **Open question:** Does the install collision check count the names declared by an installed map that the loader skips? (#390, see README.md#open-questions)
 
 > **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
 
@@ -133,9 +133,9 @@ loader never looks at files on disk.
 **9. Writability.** An install root that is not writable is refused before
 anything is written.
 
-> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (no issue yet, see README.md#open-questions)
+> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (#386, see README.md#open-questions)
 
-> **Open question:** Is a source inside the install root refused? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a source inside the install root refused? (#385, see README.md#open-questions)
 
 ### Guards that depend on open questions
 
@@ -176,9 +176,9 @@ whole tree: stage it next to the target, then rename.
 - Staging names start with `.`, so no module name can name them, and the
   loader's `commands/vendor/*.json` glob never matches the staged map.
 
-> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (no issue yet, see README.md#open-questions)
+> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (#386, see README.md#open-questions)
 
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (no issue yet, see README.md#open-questions)
+> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
 > **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
 
@@ -206,7 +206,7 @@ What is guaranteed:
   stays inside `vendor/<name>/`.
 - The next install of the same name removes the leftover staging folders.
 
-> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (no issue yet, see README.md#open-questions)
+> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
 
 ## Edge cases
 

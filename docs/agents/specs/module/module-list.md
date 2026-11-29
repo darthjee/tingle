@@ -3,9 +3,7 @@
 Part of [`tingle module`](README.md) (parent
 [#364](https://github.com/darthjee/tingle/issues/364)).
 
-No implementation sub-issue exists yet:
-[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
-here.
+Implementation sub-issue: [#396](https://github.com/darthjee/tingle/issues/396).
 
 The shared contracts are in [README.md](README.md). This is the fourth feature
 in the [merge order](README.md#merge-order). The `tingle module` command itself
@@ -42,7 +40,7 @@ installed" message and exits 0.
 Inconsistencies are still reported: a leftover or orphan folder can exist while
 the registry is empty.
 
-> **Open question:** When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? (no issue yet, see README.md#open-questions)
+> **Open question:** When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? (#390, see README.md#open-questions)
 
 ## Installed modules
 
@@ -58,7 +56,7 @@ For each module, `list` reports:
 the only place for module-level metadata (version, source, description), which
 never appears as a top-level key of the command map.
 
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (no issue yet, see README.md#open-questions)
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
 > **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 
@@ -95,15 +93,15 @@ tingle has no `--version` option today.
 - `list` runs through the hub, so the loader's own warnings also appear on
   stderr in the same invocation.
 
-> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (no issue yet, see README.md#open-questions)
+> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (#390, see README.md#open-questions)
 
-> **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (no issue yet, see README.md#open-questions)
+> **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
 
-> **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (no issue yet, see README.md#open-questions)
+> **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (#390, see README.md#open-questions)
 
-> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (no issue yet, see README.md#open-questions)
+> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
 
-> **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (no issue yet, see README.md#open-questions)
+> **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
 
 > **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
 
@@ -116,13 +114,13 @@ tingle has no `--version` option today.
 
 See [Exit codes](README.md#exit-codes).
 
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
 ## Completion
 
 `list` takes no argument in this spec.
 
-> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (no issue yet, see README.md#open-questions)
+> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
 
 ## Edge cases
 

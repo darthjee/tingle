@@ -3,9 +3,7 @@
 Part of [`tingle module`](README.md) (parent
 [#364](https://github.com/darthjee/tingle/issues/364)).
 
-No implementation sub-issue exists yet:
-[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
-here.
+Implementation sub-issue: [#395](https://github.com/darthjee/tingle/issues/395).
 
 The shared contracts are in [README.md](README.md). This is the third feature
 in the [merge order](README.md#merge-order), after the
@@ -39,7 +37,7 @@ tingle module remove <name>
 - Because `module` is a core command, a vendor map that defines it is skipped,
   and a module named `module` is refused.
 
-> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (no issue yet, see README.md#open-questions)
+> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
 
 Without a `completion.sh`, the completion hub offers its native file and folder
 completion for every argument.
@@ -59,9 +57,9 @@ The module is installed into the folder of the running tingle.
 
 > **Open question:** Where does a module come from: a git URL, a zip with a checksum, a central registry, or local paths only? (#369, see README.md#open-questions)
 
-> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (no issue yet, see README.md#open-questions)
+> **Open question:** Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
-> **Open question:** Is a source inside the install root refused? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a source inside the install root refused? (#385, see README.md#open-questions)
 
 ## Behaviour
 
@@ -108,9 +106,9 @@ different files. See the
 
 That question decides how a replacement is requested.
 
-> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (#385, see README.md#open-questions)
 
-> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (no issue yet, see README.md#open-questions)
+> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
 
 ## Messages
 
@@ -132,9 +130,9 @@ That question decides the other message texts, including the success message.
 
 See [Exit codes](README.md#exit-codes).
 
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
-> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (no issue yet, see README.md#open-questions)
+> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (#386, see README.md#open-questions)
 
 ## Edge cases
 
@@ -149,7 +147,7 @@ At command level:
 | Reinstall without a replacement request | Refused. |
 | Install on a git checkout | The module files are untracked and git-ignored. |
 
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (no issue yet, see README.md#open-questions)
+> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
 ## Tests
 
