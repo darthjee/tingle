@@ -47,10 +47,9 @@ Distribution is answered by [catalog.md](catalog.md)
 local catalog. The format of the sources and of their index belongs to
 [#400](https://github.com/darthjee/tingle/issues/400).
 
-Out of scope: integrity beyond the index `sha256` (#370), signing (#372),
-runtime dependency management, and enabling or disabling a module without
-removing it. Curation covers only tingle's default source (see
-[Curation](#curation)).
+Out of scope: signing (#372), runtime dependency management, and enabling or
+disabling a module without removing it. Curation covers only tingle's default
+source (see [Curation](#curation)).
 
 ## Feature specs
 
@@ -127,17 +126,21 @@ depends on it.
 | Sub-issue | Depends on |
 |---|---|
 | 1. Loader (#393) | #382; Map reading edge cases (#388) |
-| 2. Install guard chain (#394) | #393; #382; Install source and the meaning of "installed" (#385); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
-| 3. `tingle module install` (#395) | #394; #382; #381; Install source and the meaning of "installed" (#385); CLI surface details (#389) |
-| 4. `tingle module list` (#396) | #395; #382; #381; #378; Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
+| 2. Install guard chain (#394) | #393; #382; Integrity (#370); Install source and the meaning of "installed" (#385); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
+| 3. `tingle module install` (#395) | #394; #382; #381; Integrity (#370); Install source and the meaning of "installed" (#385); CLI surface details (#389) |
+| 4. `tingle module list` (#396) | #395; #382; #381; #378; Integrity (#370); Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
 | 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
 | Catalog (#401) | #395; #382; sources list and index format (#400, spec and implementation) |
 | Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401) |
 
+[Integrity](#integrity) (#370) is resolved and is an input of sub-issues 2 to 4:
+the integrity record must ship with the first `install` (#395), so that
+"Missing integrity record" is never raised for a legitimately installed module.
+
 Non-blocking, each additive over the first version (local-directory install
-only): #370, #371, #372, #374, #375, #376, #377, #379, #380, #383, #403 and
-Release guard (#392). Runtime dependencies (#373) are resolved and add no work:
-the module tree is staged, replaced and removed as one unit.
+only): #371, #372, #374, #375, #376, #377, #379, #380, #383, #403 and Release
+guard (#392). Runtime dependencies (#373) are resolved and add no work: the
+module tree is staged, replaced and removed as one unit.
 
 The loader can start first, as soon as #382 and Map reading edge cases (#388)
 are resolved. The install guard chain has the most blockers and in practice sets
@@ -165,7 +168,9 @@ tingle/                        install root
     └── <name>/
         ├── main.sh
         ├── completion.sh      optional
-        └── module.json        optional metadata
+        ├── module.json        optional metadata
+        └── .tingle-integrity.json
+                               integrity record, written by tingle
 ```
 
 | Part | Path | Comes from |
@@ -684,6 +689,144 @@ Sources, which [install by name](catalog.md) relies on, are trusted as well:
 
 See [Trust and hardening](catalog.md#trust-and-hardening).
 
+### Integrity
+
+Module integrity covers three things: what is checked on download, which
+versions may exist, and what tingle records about an installed module
+([#370](https://github.com/darthjee/tingle/issues/370)). None of it makes a
+module trustworthy.
+
+#### Download integrity
+
+- The index `sha256` is the only integrity check of a downloaded module zip, and
+  a mismatch is always fatal (see the
+  [fetch step](catalog.md#fetch-step-contract)).
+- A `.sha256` sidecar next to a module zip is optional for authors and ignored
+  by tingle.
+- There is no module `MANIFEST`. A `MANIFEST` or sidecar file inside a module is
+  an ordinary module file: tingle neither reads it nor gives it any meaning.
+- A `--path` install has no reference hash, so nothing is checked against one.
+
+#### No mutable versions
+
+- An index `version` must be an exact version. The pattern that excludes
+  non-versions is [required of #400](catalog.md#requirements-on-400).
+- `latest`, in any casing, is never valid, neither as a version nor as a version
+  pin, and `@latest` is not a reserved syntax. "Newest" means whatever the
+  current index lists.
+- An entry's URL must point to immutable content. This is a rule for source
+  authors: tingle does not try to detect a mutable URL. When the target moves,
+  the hash mismatch shows it.
+
+#### Integrity record
+
+Install writes `vendor/<name>/.tingle-integrity.json`, which says where a module
+came from and which files were installed.
+
+- Its purpose is **drift detection, not tamper resistance**. It shows that
+  installed files changed after the install, for example through a stray edit or
+  a partial copy. Anyone who can write `vendor/` can rewrite the record too, and
+  can already run code as the user.
+- tingle computes it over the tree that the guard chain accepted. It is never
+  taken from the module: every top-level entry of a module source tree whose
+  name starts with `.tingle-` is reserved, and a tree that holds one is refused.
+- It is written inside the staged folder (see the
+  [write procedure](install-guard.md#write-procedure)), so the code and its
+  record are installed, replaced and removed as one unit.
+
+```json
+{
+  "format": 1,
+  "source": "default | <source name> | path",
+  "version": "<index version> | null",
+  "zip_sha256": "<64-hex> | null",
+  "files": [
+    {"path": "main.sh", "sha256": "<64-hex>"}
+  ]
+}
+```
+
+| Field | Content |
+|---|---|
+| `format` | The record format, an integer. Required. |
+| `source` | The module's [origin](#curation): `default`, `<source name>` or `path`. |
+| `version` | The index version that was installed. `null` when `source` is `path`. |
+| `zip_sha256` | The index `sha256` of the installed zip, in lowercase. `null` when `source` is `path`. |
+| `files` | One entry for every regular file of the accepted tree. |
+
+The field names are internal to tingle and are not part of the index format of
+#400. The rules for `files`:
+
+- `path` is relative to `vendor/<name>/` and JSON-escaped;
+- entries are sorted with `LC_ALL=C`;
+- `sha256` is the full SHA-256 of the file's contents, in lowercase hex,
+  computed with `tingle_sha256`;
+- the record does not list itself;
+- only file contents are hashed: execute bits and other mode changes are not
+  recorded.
+
+Versioning:
+
+- Fields may be added within the same `format`, and readers ignore unknown
+  fields. Removing a field or changing its meaning bumps `format`.
+- A reader treats an unknown `format` as a corrupt record. The recovery is to
+  install the module again as a replacement, which also covers an older tingle
+  that reads a newer record after a downgrade.
+- `format: 1` fixes SHA-256, and there is no algorithm negotiation. Changing the
+  algorithm bumps the record `format` and the major `format` of the index
+  (#400).
+
+Who reads it:
+
+- [`list`](module-list.md#findings) reads it. It never re-hashes a file.
+- An explicit check, whose command line belongs to
+  [#381](https://github.com/darthjee/tingle/issues/381), re-hashes the files and
+  compares them with the record. It reports changed and missing recorded files,
+  and lists extra files separately, as information only, since a module may write
+  run-time files into its folder. The record itself is never an extra file.
+- The loader, `--help` and completion never read or hash it.
+- [`remove`](module-remove.md) does not read it; the record is deleted with the
+  folder.
+
+#### Threats
+
+Covered:
+
+- a tampered or swapped zip on a mirror, CDN or release host (the index
+  `sha256`);
+- a truncated or corrupted download (the same check);
+- a mutable target silently replaced after the index was written (exact versions
+  and the fatal mismatch);
+- an accidental local change to `vendor/<name>/`, which can be detected on demand
+  through the integrity record.
+
+Not covered:
+
+- a malicious or compromised source, whose index picks both the URL and the
+  hash ([#372](https://github.com/darthjee/tingle/issues/372));
+- an index rollback or freeze
+  ([#372](https://github.com/darthjee/tingle/issues/372));
+- a deliberate local attacker with write access to `vendor/`, who can rewrite
+  the record too;
+- a `--path` source: there is no reference hash, and whoever supplied the folder
+  is trusted.
+
+#### Rejected integrity alternatives
+
+- **A mandatory `.sha256` sidecar on top of the index hash:** an extra request
+  and failure mode with no added trust, since the sidecar comes from the same
+  host as the zip and the index already carries the hash.
+- **A sidecar instead of the index hash** (the release zip's model): whoever
+  controls the zip host controls both files.
+- **No record of the installed files:** tingle could never tell that a module's
+  files were changed by hand.
+- **A `MANIFEST` supplied by the author in the zip:** redundant with the zip hash
+  for an install by name, and with `--path` the author's list is no more
+  trustworthy than the files it lists.
+- **The loader re-hashing on every invocation:** it breaks the rule that the
+  loader stays lightweight, and whoever can edit `vendor/` can edit the record
+  too.
+
 ### Curation
 
 **Curation** is the policy governing which modules appear in tingle's
@@ -746,8 +889,8 @@ boundary.
 **Released with tingle.** Default-source modules follow tingle's release
 process: when the author publishes, their zips are built and pinned by `sha256`
 in the default index. The mechanism belongs to
-[#400](https://github.com/darthjee/tingle/issues/400) (index format) and
-[#370](https://github.com/darthjee/tingle/issues/370) (integrity).
+[#400](https://github.com/darthjee/tingle/issues/400) (index format); what the
+pinned hash guarantees is set under [Integrity](#integrity).
 
 Curation does not depend on signing, but until
 [#372](https://github.com/darthjee/tingle/issues/372) is answered, the curation
@@ -755,8 +898,10 @@ promise is only as strong as the HTTPS connection to the tingle repository (the
 known limitation listed above).
 
 **Edge cases.** An installed module does not track its source after install (its
-origin record only says where it came from), and `list` reads the installed
-state, never the catalog.
+origin record only says where it came from). [`list`](module-list.md) never
+fetches or refreshes the catalog; it reads the local cache only to compare an
+installed module's recorded zip hash (see [Integrity](#integrity)). A module
+missing from the cache still produces no finding.
 
 - **Retiring a module.** The author drops it from the default index in a
   release. After `tingle update` and `refresh`, `install <name>` no longer finds
@@ -790,13 +935,15 @@ a curation matter: the ambiguity rule of
 [#400](https://github.com/darthjee/tingle/issues/400) owns it.
 
 **Origin record.** Tingle records each module's origin at install: `default`,
-`<source name>` or `path`. The record is written by tingle and kept apart from
-the author-written `module.json`, so that a module cannot forge its origin; a
-`source` field in `module.json` is self-declared and is never used for it.
-[`list`](module-list.md) shows the recorded origin. Where and how the record is
-stored belongs to [#391](https://github.com/darthjee/tingle/issues/391)
-(Metadata) and [#385](https://github.com/darthjee/tingle/issues/385) (Install
-source and the meaning of "installed"); only the requirement is set here.
+`<source name>` or `path`. The origin is stored as the `source` field of the
+[integrity record](#integrity-record), which is written by tingle and kept apart
+from the author-written `module.json`, so that a module cannot ship a forged
+origin; a `source` field in `module.json` is self-declared and is never used for
+it. [`list`](module-list.md) shows the recorded origin. The schema of
+`module.json` belongs to [#391](https://github.com/darthjee/tingle/issues/391)
+(Metadata), and the meaning of "installed" to
+[#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
+meaning of "installed").
 
 #### Trust notices
 
@@ -816,8 +963,6 @@ prints no extra notice. Warning on every non-default install was rejected
 relies on the guide alone).
 
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
-
-> **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
@@ -850,9 +995,12 @@ are handled differently.
   `tingle update` until the module is installed. It is a breaking change: it
   needs release notes and the matching version bump (see
   [Curation](#curation)).
-- A module installed before the [origin record](#curation) exists has none.
-  `list` shows its origin as `unknown`; tingle never guesses or backfills an
-  origin. Reinstalling the module records it.
+- A module with no readable [integrity record](#integrity-record), such as one
+  placed by hand, has no [recorded origin](#curation). `list` shows its origin
+  as `unknown`; tingle never guesses or backfills an origin. Reinstalling the
+  module records it.
+- A module may not ship a top-level entry whose name starts with `.tingle-`:
+  tingle reserves those names (see [Integrity](#integrity)).
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
 
@@ -997,7 +1145,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Integrity | Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? | [#370](https://github.com/darthjee/tingle/issues/370) | trust model, install guard chain, `install` |
 | Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
 | Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
 | Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
@@ -1047,3 +1194,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
 | Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
 | Curation | Only the default source (the tingle repository, author-only) is curated; other sources and `--path` are the user's trust decision. See [Curation](#curation). | [#371](https://github.com/darthjee/tingle/issues/371) |
+| Integrity | Index `sha256` only, no mutable versions, and a tingle-computed integrity record for drift detection. See [Integrity](#integrity). | [#370](https://github.com/darthjee/tingle/issues/370) |
