@@ -85,7 +85,19 @@ on the next invocation, with no further step and no command-specific code.
 Installing a module means trusting it fully. See the
 [trust model](README.md#trust-model).
 
-> **Open question:** Does the tingle author review modules at all, or is any source accepted? (#371, see README.md#open-questions)
+A module installed with `--path` is never [curated](README.md#curation) by
+tingle, and there is no earlier step at which the user consented to it. So
+`install --path` prints the [`--path` trust notice](README.md#trust-notices) on
+stderr on every run. It is a notice, never a prompt, and it changes neither
+stdout nor the exit status.
+
+The install records the module's [origin](README.md#curation) as `path`. This
+is a requirement: tingle writes the record and keeps it apart from the
+author-written `module.json`, so that a module cannot forge its origin. Where
+and how it is stored belongs to
+[#391](https://github.com/darthjee/tingle/issues/391) (Metadata) and
+[#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
+meaning of "installed").
 
 > **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
 
@@ -123,6 +135,8 @@ That question decides how a replacement is requested.
 - A reserved module name is refused with a message naming the collision.
 - A command name collision is refused with a message naming the command and its
   owner.
+- `install --path` prints the trust notice on stderr on every run. Its exact
+  text is in the [trust notices](README.md#trust-notices) table.
 
 > **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
 
@@ -169,3 +183,7 @@ At command level:
 - A module name that collides with a core command, and a map whose command
   names collide with a core command or another module's command, are refused,
   using sets derived at runtime.
+- `install --path`: the [trust notice](README.md#trust-notices) goes to stderr,
+  stdout and the exit status are unaffected, and there is no prompt, even
+  without a TTY.
+- `install --path` records the origin `path`.
