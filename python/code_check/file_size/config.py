@@ -1,8 +1,7 @@
 """config.py — Validate the file_size section of ~/.tingle/code_check/config.json.
 
-The file is read by the generic `code_check.config.load_sections`; `SCHEMA`
-and `validate` hold the rules for the `file_size` section (the deprecated
-`check_file_size` section follows the same rules). The validators come from
+The file is read by the generic `code_check.config.load_section`; `SCHEMA` and
+`validate` hold the rules for the `file_size` section. The validators come from
 `code_check.validators`.
 `ConfigError` is re-exported from `code_check.config`.
 
