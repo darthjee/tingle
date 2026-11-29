@@ -80,7 +80,6 @@ tingle/
 | Script | Language | Description |
 | --- | --- | --- |
 | [`code_check`](docs/guides/code_check.md) | Python | Code evaluation checks, run as `tingle code_check <subcommand>`. Subcommands: [`file_size`](docs/guides/code_check/file_size.md), token efficiency triage that lists source files by line count against configurable warn/error/critical thresholds; [`rubycritic`](docs/guides/code_check/rubycritic.md), Ruby code complexity via RubyCritic (Docker); [`js_complexity`](docs/guides/code_check/js_complexity.md), JavaScript/TypeScript code complexity via FTA (Docker); [`php_complexity`](docs/guides/code_check/php_complexity.md), PHP code complexity via PDepend (Docker). |
-| [`check_file_size`](docs/guides/check_file_size.md) | Python | Deprecated: moved to `code_check file_size`. Still works as an alias, but prints a deprecation warning on stderr. |
 | `kube` | Python | Kubernetes (EKS) helper with a scoped alias layer for switching contexts, listing namespaces/pods, and shelling into pods. |
 | `tingle` | Shell | CLI hub — dispatches `tingle <command> [args...]` to the matching script under `python/`, `node/`, or `shell/` via `commands/*.json` mappings. |
 | [`install`](docs/guides/install.md) | Shell | Adds `tingle` to `PATH` and installs bash completion, by idempotently appending a marker block to `~/.bashrc` (rewritten in place if the tingle folder moved). Bash only. |
