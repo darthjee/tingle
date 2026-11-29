@@ -52,9 +52,8 @@ dispatches to.
 - Completion is opt-in per command. The completion hub (see `completions/`
   below) detects support by checking whether `completion.<ext>` exists next
   to a command's `main.<ext>` — it never invokes `main.<ext> complete` to
-  probe for support. Commands without a `completion.<ext>` (e.g. the
-  `check_file_size` alias, `install`) get the hub's generic native
-  file/folder completion fallback instead.
+  probe for support. Commands without a `completion.<ext>` (e.g. `install`)
+  get the hub's generic native file/folder completion fallback instead.
 - A completion handler's stdout is the list of suggestions, which the hub
   filters with `compgen -W "<output>" -- "$cur"`. Empty output means no
   suggestions. If the whole output, with surrounding whitespace trimmed, is
@@ -414,14 +413,15 @@ subcommand in its own sub-package. `python/code_check/` is the reference:
   a helper up to the parent package (or to `python/common/`) only once a
   second consumer needs it. The one current exception is `FileCollector`,
   shared by `file_size` and `docker_check` (see above).
-- When an existing command becomes a subcommand, its old entry point stays
-  as a thin shim so existing callers keep working. `python/check_file_size/`
-  (`__init__.py`, `main.py`) is that shim: it forwards to
-  `code_check/file_size` and prints
-  `Warning: 'tingle check_file_size' is deprecated; use 'tingle code_check file_size'.`
-  on stderr. Stdout and exit codes are unchanged. Its `commands/python.json`
-  entry still points at `python/check_file_size/main.py`. The shim is kept
-  until a future issue removes the alias.
+- When an existing command becomes a subcommand, its old entry point may stay
+  as a temporary, deprecated shim so existing callers keep working: a thin
+  `<old>/main.<ext>` registered under the old name that prints a deprecation
+  warning on stderr and forwards to the new subcommand, leaving stdout and
+  exit codes unchanged. A renamed config section may be read the same way,
+  with a deprecation warning. Both are removed later in a dedicated issue.
+  After that, the old name falls through to the hub's generic "command not
+  found" error (exit 1), and the old config key is simply ignored, because
+  each subcommand reads only its own section.
 
 #### kube AWS credentials
 
