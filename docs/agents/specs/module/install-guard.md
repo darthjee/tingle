@@ -84,7 +84,7 @@ vendor folders and any leftover staging folder.
 **1. The command map.** The check refuses every map that the loader would
 reject as `not a valid command map` (see the
 [map reading contract](README.md#map-reading-contract)). It is stricter than
-the loader about `short_help`, which the loader would replace with
+the loader about `short_help`, which the loader replaces with
 `(no description)`.
 
 > **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)

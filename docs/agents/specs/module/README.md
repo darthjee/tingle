@@ -125,6 +125,10 @@ tingle/                        install root
 
 > **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
 
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (no issue yet, see README.md#open-questions)
+
+> **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
+
 ### Separation from the core
 
 - The core glob `commands/*.json` is not recursive, so it never sees
@@ -141,8 +145,9 @@ tingle/                        install root
 - No path under `vendor/` or `commands/vendor/` ever appears in a release zip
   or its `MANIFEST`.
 - Because no such path is a manifest path, `tingle update` never hashes,
-  overwrites or prunes anything under either folder. The installer only touches
-  the paths of the old and new manifests, and keeps every directory that still
+  overwrites or prunes anything under either folder. In update mode the
+  installer hashes the paths of the old manifest, replaces those of the new
+  one, prunes only paths of the old one, and keeps every directory that still
   holds user-added files.
 - A core command is never shipped under `vendor/`. Shipping one would require
   `vendor/` in `INCLUDES`, and the reasoning above would have to be revisited.
@@ -595,16 +600,16 @@ entry marked `(no issue yet)`.
 | Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
 | Runtime dependencies | May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? | [#373](https://github.com/darthjee/tingle/issues/373) | layout, install guard chain, `install`, `remove` |
 | Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
-| Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, metadata |
+| Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list` |
-| Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader |
+| Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, `tingle module` surface |
 | `tingle module` surface | What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? | [#381](https://github.com/darthjee/tingle/issues/381) | `list`, `install`, `remove`, replacement request |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
 | Core split | Are the existing core commands ever split into installable modules, and where is the boundary? | [#383](https://github.com/darthjee/tingle/issues/383) | staging, layout, release zip allowlist |
-| Minimum `jq` | What is the minimum supported `jq` version? (a technical check, not a design question) | [#368](https://github.com/darthjee/tingle/issues/368) | map reading contract, documentation |
+| Minimum `jq` (a technical check, not a design question) | What is the minimum supported `jq` version? | [#368](https://github.com/darthjee/tingle/issues/368) | map reading contract, documentation |
 
 ### Without an issue
 
@@ -614,7 +619,7 @@ entry marked `(no issue yet)`.
 | Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | (no issue yet) | install guard chain, `install` |
 | Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | (no issue yet) | install guard chain, `install`, `list` |
 | Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | (no issue yet) | install guard chain, `install` |
-| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | (no issue yet) | install guard chain, `remove` |
+| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | (no issue yet) | install guard chain, `install`, `remove` |
 | Writability | Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? | (no issue yet) | install guard chain, `remove` |
 | Source location | Is a source inside the install root refused? | (no issue yet) | install guard chain, `install` |
 | `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | (no issue yet) | install guard chain, `install` |
