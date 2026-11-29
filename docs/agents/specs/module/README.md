@@ -16,9 +16,10 @@ a draft. Every place where they change it is listed in
 inline with `> **Open question:**` and listed in
 [Open questions](#open-questions). The specs do not answer those questions.
 
-The specs are temporary. A cleanup sub-issue removes this folder and its row
-in [`specs.md`](../../specs.md) once `docs/guides/module.md` and the code
-cover everything.
+The specs are temporary. The cleanup sub-issue,
+[#398](https://github.com/darthjee/tingle/issues/398), removes this folder
+and its row in [`specs.md`](../../specs.md) once `docs/guides/module.md` and
+the code cover everything.
 
 ## Overview and staging
 
@@ -46,36 +47,82 @@ module without removing it.
 
 ## Feature specs
 
-| Spec | Feature | Summary |
-|---|---|---|
-| [loader.md](loader.md) | Loader | `register_core_map`, `register_vendor_map` (all or nothing), `read_command_map`, the hidden `commands` verb, the `Modules:` help section and completion asking the hub. |
-| [install-guard.md](install-guard.md) | Install guard chain | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, writability check. |
-| [module-list.md](module-list.md) | `tingle module list` | The installed modules, their commands and metadata, and the inconsistencies it flags. |
-| [module-install.md](module-install.md) | `tingle module install` | Installing a module from a local directory, and the `tingle module` command registration. |
-| [module-remove.md](module-remove.md) | `tingle module remove` | Removing a module, map first, including orphan halves. |
-
-No implementation sub-issue exists yet:
-[#368](https://github.com/darthjee/tingle/issues/368) spawns one per feature
-spec, plus the cleanup sub-issue, and links each spec to its sub-issue.
+| Spec | Feature | Sub-issue | Summary |
+|---|---|---|---|
+| [loader.md](loader.md) | Loader | [#393](https://github.com/darthjee/tingle/issues/393) | `register_core_map`, `register_vendor_map` (all or nothing), `read_command_map`, the hidden `commands` verb, the `Modules:` help section and completion asking the hub. |
+| [install-guard.md](install-guard.md) | Install guard chain | [#394](https://github.com/darthjee/tingle/issues/394) | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, writability check. |
+| [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules, their commands and metadata, and the inconsistencies it flags. |
+| [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory, and the `tingle module` command registration. |
+| [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |
 
 ## Merge order
 
 The implementation sub-issues merge in this order, one per feature:
 
-1. [Loader](loader.md), including completion asking the hub.
-2. [Install guard chain](install-guard.md).
-3. [`tingle module install`](module-install.md). It is the first `tingle
-   module` subcommand to merge, so it also adds the command itself
+1. [Loader](loader.md), including completion asking the hub
+   ([#393](https://github.com/darthjee/tingle/issues/393)).
+2. [Install guard chain](install-guard.md)
+   ([#394](https://github.com/darthjee/tingle/issues/394)).
+3. [`tingle module install`](module-install.md)
+   ([#395](https://github.com/darthjee/tingle/issues/395)). It is the first
+   `tingle module` subcommand to merge, so it also adds the command itself
    (`commands/shell.json` entry and `shell/module/`).
-4. [`tingle module list`](module-list.md).
-5. [`tingle module remove`](module-remove.md).
+4. [`tingle module list`](module-list.md)
+   ([#396](https://github.com/darthjee/tingle/issues/396)).
+5. [`tingle module remove`](module-remove.md)
+   ([#397](https://github.com/darthjee/tingle/issues/397)).
 
-Implementation starts only after
-[#382](https://github.com/darthjee/tingle/issues/382) is resolved, because
-every test list depends on it. #368 also assigns the work that no single
-feature spec owns (the `.gitignore` entries, the
-[updater and release tests](#updater-and-release-tests) and the
-[documentation](#documentation-to-be-written)) to the sub-issues.
+The cleanup sub-issue
+([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth.
+
+### Shared work
+
+Each sub-issue documents and tests what it ships. Work that no single feature
+spec owns goes to the first sub-issue that needs it:
+
+| Work | Owner |
+|---|---|
+| `.gitignore` entries `/vendor/` and `/commands/vendor/` ([version control](#version-control)); a hand-placed vendor map is live from the loader on | 1. Loader |
+| [Updater and release tests](#updater-and-release-tests): `tingle update`, `tingle update --check` and `scripts/release_cli.sh build` with hand-placed module files | 1. Loader |
+| `docs/agents/folder-structure.md`: `commands/` and the vendor folders | 1. Loader |
+| `docs/agents/folder-structure.md`: `install/` and `install/module.sh` | 2. Install guard chain |
+| `docs/agents/architecture.md`: registries, precedence, the `path` rule, the frozen `run` and `complete` contract, completion asking the hub | 1. Loader |
+| `docs/agents/architecture.md`: trust model | 3. `tingle module install` |
+| [Minimum `jq` version](#minimum-jq-version) in `README.md` and `docs/guides/install.md` | 1. Loader |
+| `README.md`: how a module declares its command map, and the reserved module names | 1. Loader |
+| `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list` and 5. `remove` |
+| Cleanup: remove `docs/agents/specs/module/` and its row in `docs/agents/specs.md`, after checking that the guide and the code cover every normative point | cleanup sub-issue, after 5 |
+
+### Dependencies
+
+Implementation of a sub-issue starts only once its dependencies are resolved. A
+question blocks a sub-issue if its answer could change that sub-issue's
+behaviour or tests. A question whose answer only adds a feature later does not
+block: the specs already describe a working first version, and the question's
+own issue spawns an implementation issue if the answer needs code. Each
+sub-issue also depends on the one before it in the merge order. Every feature
+sub-issue depends on [#382](https://github.com/darthjee/tingle/issues/382),
+because every test list depends on it.
+
+| Sub-issue | Depends on |
+|---|---|
+| 1. Loader (#393) | #382; Map reading edge cases (#388) |
+| 2. Install guard chain (#394) | #393; #382; Install source and the meaning of "installed" (#385); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
+| 3. `tingle module install` (#395) | #394; #382; #381; Install source and the meaning of "installed" (#385); CLI surface details (#389) |
+| 4. `tingle module list` (#396) | #395; #382; #381; #378; Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
+| 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397) |
+
+Non-blocking, each additive over the first version (local-directory install
+only): #369, #370, #371, #372, #373, #374, #375, #376, #377, #379, #380, #383
+and Release guard (#392). #373 is non-blocking because the whole module tree,
+including any venv or `node_modules`, lives in `vendor/<name>/` and is staged,
+replaced and removed as one unit. If its answer puts dependencies outside that
+folder, it becomes a blocker of the install guard chain and of `install`.
+
+The loader can start first, as soon as #382 and Map reading edge cases (#388)
+are resolved. The install guard chain has the most blockers and in practice sets
+the pace for the rest.
 
 ## Layout
 
@@ -599,7 +646,8 @@ untracked git-ignored files by default.
 
 ## Documentation to be written
 
-The implementation updates these documents:
+The implementation updates these documents. [Shared work](#shared-work) names
+the sub-issue that owns each change.
 
 | Document | Content |
 |---|---|

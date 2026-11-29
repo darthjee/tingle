@@ -3,9 +3,7 @@
 Part of [`tingle module`](README.md) (parent
 [#364](https://github.com/darthjee/tingle/issues/364)).
 
-No implementation sub-issue exists yet:
-[#368](https://github.com/darthjee/tingle/issues/368) spawns it and links it
-here.
+Implementation sub-issue: [#394](https://github.com/darthjee/tingle/issues/394).
 
 The shared contracts are in [README.md](README.md). This spec covers
 `install/module.sh`: the checks that run before a module is installed, and the
