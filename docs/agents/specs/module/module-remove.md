@@ -39,7 +39,7 @@ check runs first, so a name such as `../x` never reaches a path.
   removed like any other.
 - A refusal exits non-zero and deletes nothing.
 
-> **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (no issue yet, see README.md#open-questions)
+> **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
 
 ## Removal order
 
@@ -57,13 +57,13 @@ check runs first, so a name such as `../x` never reaches a path.
 uninstall` only removes the `~/.bashrc` block, and `tingle update` never
 touches a path outside its manifest.
 
-> **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (no issue yet, see README.md#open-questions)
+> **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (#390, see README.md#open-questions)
 
-> **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (no issue yet, see README.md#open-questions)
+> **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
 
-> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (no issue yet, see README.md#open-questions)
+> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (#386, see README.md#open-questions)
 
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (no issue yet, see README.md#open-questions)
+> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
 > **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
 
@@ -79,11 +79,11 @@ touches a path outside its manifest.
 
 See [Exit codes](README.md#exit-codes).
 
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
 ## Completion
 
-> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (no issue yet, see README.md#open-questions)
+> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
 
 ## Edge cases
 

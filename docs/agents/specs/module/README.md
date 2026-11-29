@@ -125,7 +125,7 @@ tingle/                        install root
 
 > **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
 
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (no issue yet, see README.md#open-questions)
+> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
 > **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 
@@ -154,7 +154,7 @@ tingle/                        install root
 
 > **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
 
-> **Open question:** Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? (no issue yet, see README.md#open-questions)
+> **Open question:** Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? (#392, see README.md#open-questions)
 
 ## Precedence
 
@@ -178,7 +178,7 @@ glob again.
 - When two vendor maps define the same name, the map that sorts first keeps it
   and the second map is skipped whole.
 
-> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (no issue yet, see README.md#open-questions)
+> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (#388, see README.md#open-questions)
 
 ## Naming
 
@@ -194,7 +194,7 @@ Reserved names:
   command name (the loader's collision rule). The set is derived at runtime
   from the keys of `commands/*.json`. It is never a written-out list.
 
-> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (no issue yet, see README.md#open-questions)
+> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
 > **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
 
@@ -356,9 +356,9 @@ read_command_map() {
   of commands: three for the core, plus one per installed module with a valid
   name. A test counts processes, never time.
 
-> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)
+> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
 
-> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (no issue yet, see README.md#open-questions)
+> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
 ### Minimum `jq` version
 
@@ -440,7 +440,7 @@ Modules:
 | `tingle module remove`: module or orphan half removed | 0 |
 | `tingle module remove`: unknown or invalid name | non-zero, nothing deleted |
 
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (no issue yet, see README.md#open-questions)
+> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
 ## Trust model
 
@@ -587,8 +587,8 @@ The implementation updates these documents:
 ## Open questions
 
 Every question below is **unresolved**. A feature spec that depends on one
-marks it inline and does not guess the answer. #368 spawns an issue for each
-entry marked `(no issue yet)`.
+marks it inline and does not guess the answer. Related questions may share
+one issue: the Issue column then names their group after the link.
 
 ### With an issue
 
@@ -609,32 +609,27 @@ entry marked `(no issue yet)`.
 | `tingle module` surface | What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? | [#381](https://github.com/darthjee/tingle/issues/381) | `list`, `install`, `remove`, replacement request |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
 | Core split | Are the existing core commands ever split into installable modules, and where is the boundary? | [#383](https://github.com/darthjee/tingle/issues/383) | staging, layout, release zip allowlist |
+| Source tree layout | Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
+| Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
+| Source location | Is a source inside the install root refused? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
+| Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `list` |
+| Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install` |
+| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `remove` |
+| Writability | Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `remove` |
+| `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
+| Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain |
+| NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
+| Field types | Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
+| Sort locale | Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | precedence, loader |
+| Hub verbs as module names | Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | naming, install guard chain |
+| Exit codes and usage | Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | exit codes, `list`, `install`, `remove` |
+| `tingle module` completion | Does `tingle module` ship a `completion.sh`, and what does it suggest? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | `list`, `install`, `remove` |
+| Names claimed by skipped maps | Does the install collision check count the names declared by an installed map that the loader skips? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | install guard chain |
+| Source of skip reasons | How does `list` obtain the loader's skip reason without a second copy of the loader policy? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, loader |
+| Invalid-named leftovers | `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
+| Staging leftovers | Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
+| Findings with an empty registry | When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list` |
+| Symlinks after install | What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
+| Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) | `list`, install guard chain |
+| Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | [#392](https://github.com/darthjee/tingle/issues/392) (Release guard) | layout, release tests |
 | Minimum `jq` (a technical check, not a design question) | What is the minimum supported `jq` version? | [#368](https://github.com/darthjee/tingle/issues/368) | map reading contract, documentation |
-
-### Without an issue
-
-| Topic | Question | Marker | Affects |
-|---|---|---|---|
-| Source tree layout | Where is the command map inside `<source>`, what is the module name derived from, is `<source>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | (no issue yet) | install guard chain, `install` |
-| Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | (no issue yet) | install guard chain, `install` |
-| Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | (no issue yet) | install guard chain, `install`, `list` |
-| Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | (no issue yet) | install guard chain, `install` |
-| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | (no issue yet) | install guard chain, `install`, `remove` |
-| Writability | Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? | (no issue yet) | install guard chain, `remove` |
-| Source location | Is a source inside the install root refused? | (no issue yet) | install guard chain, `install` |
-| `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | (no issue yet) | install guard chain, `install` |
-| Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | (no issue yet) | install guard chain |
-| Hub verbs as module names | Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? | (no issue yet) | naming, install guard chain |
-| Exit codes and usage | Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? | (no issue yet) | exit codes, `list`, `install`, `remove` |
-| `tingle module` completion | Does `tingle module` ship a `completion.sh`, and what does it suggest? | (no issue yet) | `list`, `install`, `remove` |
-| NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | (no issue yet) | map reading, loader, install guard chain |
-| Field types | Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? | (no issue yet) | map reading, loader, install guard chain |
-| Sort locale | Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? | (no issue yet) | precedence, loader |
-| Names claimed by skipped maps | Does the install collision check count the names declared by an installed map that the loader skips? | (no issue yet) | install guard chain |
-| Source of skip reasons | How does `list` obtain the loader's skip reason without a second copy of the loader policy? | (no issue yet) | `list`, loader |
-| Invalid-named leftovers | `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? | (no issue yet) | `list`, `remove` |
-| Staging leftovers | Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? | (no issue yet) | `list`, `remove` |
-| Findings with an empty registry | When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? | (no issue yet) | `list` |
-| Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | (no issue yet) | `list`, install guard chain |
-| Symlinks after install | What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? | (no issue yet) | `list`, `remove` |
-| Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | (no issue yet) | layout, release tests |

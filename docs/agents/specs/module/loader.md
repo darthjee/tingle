@@ -83,7 +83,7 @@ done
   and neither glob matches a name that starts with `.`, so a staged
   `.<name>.json.tingle-new` is never loaded.
 
-> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (no issue yet, see README.md#open-questions)
+> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (#388, see README.md#open-questions)
 
 > **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
 
@@ -104,7 +104,7 @@ The loader replaces `jq empty`, `keys_unsorted[]` and the per-field `jq` calls
 with it. It runs at most one `jq` process per map file, whatever the number of
 commands.
 
-> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (no issue yet, see README.md#open-questions)
+> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
 
 > **Open question:** What is the minimum supported `jq` version? (#368, see README.md#open-questions)
 
@@ -157,7 +157,7 @@ The reader is stricter than today's: an empty file, a top-level array and a
 file with several JSON documents are all fatal. See
 [deviation 5](README.md#deviations-from-364).
 
-> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (no issue yet, see README.md#open-questions)
+> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
 ## `register_vendor_map`
 
@@ -260,7 +260,7 @@ Rules that follow:
 
 > **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
 
-> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (no issue yet, see README.md#open-questions)
+> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (#390, see README.md#open-questions)
 
 ## The `commands` verb
 
