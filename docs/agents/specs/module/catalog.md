@@ -152,8 +152,7 @@ The fetch step only turns `<name>` into a local folder. From then on the
 install is exactly `install --path <folder>`, except for the
 [origin it records and the notice it does not print](#origin-and-trust-notice),
 and the [guard chain](install-guard.md#guard-chain) does not change. The step
-reuses
-the installer's existing tools and patterns
+reuses the installer's existing tools and patterns
 ([`install/bootstrap.sh`](../../../../install/bootstrap.sh),
 [`install/update.sh`](../../../../install/update.sh), and `tingle_sha256` in
 [`install/manifest.sh`](../../../../install/manifest.sh)).
@@ -177,6 +176,8 @@ the installer's existing tools and patterns
 - There is no size cap for now. Modules come from sources the user chose to
   trust; a cap can be added later.
 
+> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
+
 ### Origin and trust notice
 
 - An install by name records the module's [origin](README.md#curation) as
@@ -189,8 +190,6 @@ the installer's existing tools and patterns
 - Installing from the default source, or from a source the user already added,
   prints no [trust notice](README.md#trust-notices): the consent step for an
   added source was `tingle module source add`.
-
-> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
 ### Timeouts
 
@@ -406,14 +405,6 @@ Recording an installed module's version is left to
 stored is left to #391 and
 [#385](https://github.com/darthjee/tingle/issues/385).
 
-Two parts of [curation](README.md#curation) are explicitly deferred
-([#371](https://github.com/darthjee/tingle/issues/371)):
-
-- a "yanked"/advisory flag in the index, and a `list` warning built on it
-  (they overlap with [#378](https://github.com/darthjee/tingle/issues/378) and
-  [#372](https://github.com/darthjee/tingle/issues/372), signing);
-- opening the default source to outside modules.
-
 > **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
@@ -427,3 +418,12 @@ How a replacement is requested is left to
 [#381](https://github.com/darthjee/tingle/issues/381).
 
 > **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+
+Two parts of [curation](README.md#curation) are explicitly deferred
+([#371](https://github.com/darthjee/tingle/issues/371)):
+
+- a "yanked"/advisory flag in the index, and a `list` warning built on it
+  (they overlap with [#378](https://github.com/darthjee/tingle/issues/378),
+  version visibility, and
+  [#372](https://github.com/darthjee/tingle/issues/372), signing);
+- opening the default source to outside modules.

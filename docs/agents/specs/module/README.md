@@ -185,8 +185,9 @@ tingle/                        install root
   top-level keys are command names, each value an object with `path`,
   `short_help` and `long_help`. `path` is relative to the install root.
 - Every top-level key of a map is a command name. Extra keys inside a command
-  object are ignored. Module-level metadata (version, source, description)
-  lives in `vendor/<name>/module.json`, never in a top-level key of the map.
+  object are ignored. The author's module-level metadata (version, source,
+  description) lives in `vendor/<name>/module.json`, never in a top-level key of
+  the map. tingle's [origin record](#curation) is kept apart from it.
 - File names such as `main.sh` and `completion.sh` above follow the entrypoint
   convention of [`architecture.md`](../../architecture.md): the map's `path`
   names the entrypoint, which receives the `run` or `complete` flow verb.
@@ -774,9 +775,10 @@ state, never the catalog.
   sees an unrelated module under the same name.
 - **Core command or default-source module.** Both are the author's code, so where
   a utility lives is a curation decision, and moving it either way is allowed.
-  Promotion to core is safe: core-wins [precedence](#precedence) shadows an
-  installed vendor copy of the same name (its map is skipped whole, with the
-  loader's warning), and the user can `remove` it. Demotion to a module is a
+  Promotion to core keeps the command working: core-wins
+  [precedence](#precedence) shadows an installed vendor copy of the same name
+  (its map is skipped whole, with the loader's warning), and the user can
+  `remove` it. Demotion to a module is a
   [breaking change](#module-commands-across-releases): the command disappears on
   `tingle update` until the user installs the module, so it goes in the release
   notes and needs the matching version bump.

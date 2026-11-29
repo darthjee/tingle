@@ -52,9 +52,9 @@ For each module, `list` reports:
 - its [origin](README.md#curation): `default`, `<source name>` or `path`.
 
 The origin is read from the record that tingle wrote at install, never from the
-catalog. It is shown as that plain value, with no "official" or "verified"
-badge. A module whose origin record is missing shows `unknown`; tingle never
-guesses or backfills it. Where and how the record is stored belongs to
+catalog. It is shown as that plain value, with no badge or other mark of
+endorsement. A module whose origin record is missing shows `unknown`; tingle
+never guesses or backfills it. Where and how the record is stored belongs to
 [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) and
 [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
 meaning of "installed"), and the layout of the output belongs to
