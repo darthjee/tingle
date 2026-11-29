@@ -89,6 +89,8 @@ the loader about `short_help`, which the loader replaces with
 
 > **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
 
+> **Open question:** Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? (#388, see README.md#open-questions)
+
 > **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
 **2. Names.** Every top-level key of the map is a command name, so an extra

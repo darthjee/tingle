@@ -19,7 +19,8 @@ for the command names. This is the first feature in the
   of every map. The first file to define a name wins, silently.
 - A map that does not parse aborts the hub with
   `Error: failed to parse '<file>' as JSON.` and status 1.
-- Each map costs two `jq` processes, plus three per command.
+- Each map costs two `jq` processes, plus three per command: 24 per hub
+  invocation with the released maps ([P](technical-checks.md#p-process-count)).
 - `completions/bash/tingle.sh` repeats the glob, the sort and the first-wins
   rule itself, and skips a map that does not parse.
 
@@ -34,7 +35,8 @@ for the command names. This is the first feature in the
 `bin/tingle` keeps parallel arrays (`command_names`, `command_paths`,
 `command_short_helps`, `command_long_helps`), with no associative array, and
 runs on bash 3.2. With `set -u`, bash 3.2 fails on the expansion of an empty
-array, so no expansion of a possibly empty array may abort the hub.
+array ([D2](technical-checks.md#d2-set--u-and-empty-arrays)), so no expansion
+of a possibly empty array may abort the hub.
 
 ## The two loops
 
@@ -75,7 +77,10 @@ done
 - No core map is a release bug and stays fatal. No vendor map is not an error:
   no message is printed.
 - Each matched file is read exactly once. An oddly named file never changes how
-  another map is loaded.
+  another map is loaded. The one known exception is a vendor file name that
+  holds a newline: the sort splits it, and the second part, a relative path, is
+  read from the current working directory as a vendor map
+  ([deviation 23](README.md#deviations-from-364)).
 - `core_count` is assigned once, between the two loops. Indices below it are
   core commands; the rest are vendor commands. Only the vendor loop and the
   help output read it.
@@ -83,7 +88,15 @@ done
   and neither glob matches a name that starts with `.`, so a staged
   `.<name>.json.tingle-new` is never loaded.
 
+This block was checked on bash 3.2.57 and 5.2.15: see
+[B](technical-checks.md#b-bash-primitives) (the sort with and without `set -f`),
+[D2](technical-checks.md#d2-set--u-and-empty-arrays) (empty arrays),
+[D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name) (odd file
+names) and [S](technical-checks.md#s-sort-and-glob-order) (sort order).
+
 > **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (#388, see README.md#open-questions)
+
+> **Open question:** How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? (#388, see README.md#open-questions)
 
 > **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
 
@@ -92,21 +105,27 @@ Today every vendor map that is present is loaded. There is no disabled state.
 ## `read_command_map`
 
 Both registration functions read a map only through `read_command_map`. The
-program, its output and the `jq` version are in the README's
-[map reading contract](README.md#map-reading-contract). In short:
+program and its output are in the README's
+[map reading contract](README.md#map-reading-contract). The
+[minimum `jq` version](README.md#minimum-jq-version) is 1.6. In short:
 
 - one `jq -s -j` process per map file;
 - NUL-terminated fields: the header `ok`, then name, `path`, `short_help` and
   `long_help` for each command;
-- no output at all for a file that is not exactly one JSON object.
+- no output at all for a file that is not exactly one JSON object, with one
+  known exception for a raw NUL byte below `jq` 1.8.2
+  ([deviation 22](README.md#deviations-from-364)).
 
 The loader replaces `jq empty`, `keys_unsorted[]` and the per-field `jq` calls
 with it. It runs at most one `jq` process per map file, whatever the number of
-commands.
+commands: 3 per hub invocation with the released maps, against 24 today
+([P](technical-checks.md#p-process-count)). Bash 3.2 reading the stream is
+checked in [B](technical-checks.md#b-bash-primitives), and the reader on several
+`jq` versions in [R](technical-checks.md#r-reader-matrix).
 
 > **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
 
-> **Open question:** What is the minimum supported `jq` version? (#368, see README.md#open-questions)
+> **Open question:** Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? (#388, see README.md#open-questions)
 
 ## `append_command`
 
@@ -153,9 +172,11 @@ register_core_map() {
 The `{ ... } < <(...)` group runs in the current shell, so `exit 1` aborts the
 hub and the arrays stay visible afterwards.
 
-The reader is stricter than today's: an empty file, a top-level array and a
-file with several JSON documents are all fatal. See
-[deviation 5](README.md#deviations-from-364).
+The reader is stricter than today's: an empty file, an empty array, a
+top-level string, number or `null`, and a file with several JSON documents are
+fatal, while today they load. See
+[deviation 5](README.md#deviations-from-364) and
+[D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub).
 
 > **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
@@ -280,6 +301,9 @@ fi
   command lookup.
 - `--help` does not list it. Like `resolve`, it is an internal verb and not a
   command name.
+- With no registered command it prints one empty line
+  ([D2](technical-checks.md#d2-set--u-and-empty-arrays)). A release always has
+  core commands.
 
 The other verbs are in the README's [Hub verbs](README.md#hub-verbs).
 
@@ -330,7 +354,8 @@ command or a module.
   rewritten to say that it delegates to the hub.
 
 The cost is one extra process per `tingle <TAB>`, plus one `jq` process per map
-file.
+file: 3 `jq` calls with the released maps, against 6 today
+([P](technical-checks.md#p-process-count)).
 
 ## Edge cases
 
@@ -385,7 +410,10 @@ Registration:
 - No core map defines `help`, `resolve` or `commands`.
 - The hub runs on bash 3.2 with no `commands/vendor/` (added by these specs).
 - Upper-case and accented names are refused under a UTF-8 locale on bash 3.2
-  (added by these specs).
+  (added by these specs). The defect it guards against reproduces on macOS
+  bash 3.2, not on Alpine bash 3.2
+  ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)), so the test is only
+  meaningful on macOS or a system with a similar collation.
 - A vendor file name holding glob characters does not change how other maps
   load (added by these specs).
 

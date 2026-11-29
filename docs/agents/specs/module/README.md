@@ -166,7 +166,12 @@ priority list anywhere.
    order.
 
 Each matched map is read exactly once: sorting never expands a file name as a
-glob again.
+glob again
+([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The one
+known exception is a vendor file name that holds a newline: the sort splits it
+into two entries, and the second, a relative path, is read from the current
+working directory as a vendor map
+([deviation 23](#deviations-from-364)).
 
 - Between core maps, the first file in sort order to define a name wins,
   silently, as today. A duplicate between core maps is a release bug, caught by
@@ -178,7 +183,16 @@ glob again.
 - When two vendor maps define the same name, the map that sorts first keeps it
   and the second map is skipped whole.
 
+The order observed on each platform and locale is recorded in
+[S](technical-checks.md#s-sort-and-glob-order) and in a
+[comment on #388](https://github.com/darthjee/tingle/issues/388#issuecomment-7257586307).
+Of the platforms checked, only glibc under `en_US.UTF-8` ordered the test names
+differently. This is evidence for the first question below, not an answer to
+it.
+
 > **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (#388, see README.md#open-questions)
+
+> **Open question:** How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? (#388, see README.md#open-questions)
 
 ## Naming
 
@@ -201,8 +215,10 @@ Reserved names:
 Rules:
 
 - Both patterns match ASCII characters only, **whatever the caller's locale**.
-  A `case` range such as `[a-z]` is not enough by itself: on bash 3.2 under a
-  UTF-8 locale it also accepts some upper-case and accented letters.
+  A `case` range such as `[a-z]` is not enough by itself: on macOS bash 3.2
+  under a UTF-8 locale it also accepts some upper-case and accented letters.
+  The reference form below was verified on macOS and Alpine bash 3.2.57 and on
+  Debian bash 5.2.15 ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)).
 - The loader applies the command name rule to vendor maps only. Core maps are
   not checked at load. A test checks that every core command name passes
   `command_name_is_valid`.
@@ -342,34 +358,69 @@ read_command_map() {
 
 - The output is a stream of NUL-terminated fields: the header `ok`, then four
   fields per command (name, `path`, `short_help`, `long_help`), in the map's
-  key order. Bash reads it with `read -r -d ''`, which bash 3.2 supports.
-- `-s` makes `jq` read the whole file before evaluating anything. A file that
-  does not parse, has trailing garbage, holds several JSON documents, is empty,
-  or is not a single object produces **no output at all**, not even the header.
-  A missing `ok` header means "not a valid command map". No separate
-  `jq empty` call is made, and the exit status of the process substitution is
-  never read.
+  key order. Bash reads it with `read -r -d ''`, which bash 3.2 supports
+  ([B](technical-checks.md#b-bash-primitives)).
+- From [`jq` 1.6](#minimum-jq-version) on, `-s` makes `jq` read the whole file
+  before evaluating anything. A file that does not parse, has trailing garbage,
+  holds several JSON documents, is empty, or is not a single object produces
+  **no output at all**, not even the header. The known exception is a file that
+  holds a raw NUL byte, which `jq` below 1.8.2 can accept
+  ([deviation 22](#deviations-from-364)). A missing `ok` header means "not a
+  valid command map". No separate `jq empty` call is made, and the exit status
+  of the process substitution is never read.
 - An empty object `{}` produces only the header.
 - A command value that is not an object produces three empty fields.
 - Field contents, including newlines and tabs, are passed through unchanged.
+  This is verified for strings. For other types, the reader matrix records what
+  the program prints (cases I01 and I02), which for numbers differs between `jq`
+  versions. How other types are handled is an open question below.
 - The loader runs at most one `jq` process per map file, whatever the number
   of commands: three for the core, plus one per installed module with a valid
-  name. A test counts processes, never time.
+  name ([P](technical-checks.md#p-process-count)). A test counts processes,
+  never time.
+
+These points are reproduced by the [technical checks](#technical-checks-368):
+the reader cases in [R](technical-checks.md#r-reader-matrix), the draft's
+escape in [D1](technical-checks.md#d1-the-drafts--escape) and the comparison
+with today's hub in
+[D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub).
 
 > **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
 
 > **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
+> **Open question:** Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? (#388, see README.md#open-questions)
+
 ### Minimum `jq` version
 
-The program relies on `-s`, `-j`, `tostring` and the `"\u0000"` string escape.
-No minimum version is confirmed yet. The #364 draft reports `jq` 1.8.1 as the
-only version checked, and expects the minimum to be `jq` 1.6. #368 runs the
-program on `jq` 1.6. If it passes, `README.md` and `docs/guides/install.md`
-state `jq` 1.6 or newer. If it does not, the program is adapted before the
-minimum is written down.
+The minimum supported version is **`jq` 1.6**. `README.md` and
+`docs/guides/install.md` state `jq` 1.6 or newer.
 
-> **Open question:** What is the minimum supported `jq` version? (#368, see README.md#open-questions)
+The program relies on `-s`, `-j`, `tostring` and the `"\u0000"` string escape.
+It needs no change for `jq` 1.6. Every planned reader case (R01 to R31) and
+every feature probe (F1 to F6) of the
+[reader matrix](technical-checks.md#r-reader-matrix) passes on:
+
+- `jq` 1.6, 1.7.1, 1.8.1 and 1.8.2 (Linux amd64);
+- `jq` 1.7.1-apple and 1.8.1 (macOS arm64).
+
+That result holds only within the raw NUL limitation below.
+
+`jq` 1.5, a stretch goal, is not supported. It fails R04, R05, R06, R07, R09,
+F1 and F2: its `-s` can run the program on only part of the input, so it accepts
+a map with trailing garbage.
+
+**Known limitation ([deviation 22](#deviations-from-364)).** Below `jq` 1.8.2,
+a raw NUL byte (a zero byte in the file, not the `\u0000` escape) can make `jq`
+accept a file that is not valid JSON:
+
+- on `jq` 1.5 to 1.8.1, the bytes after the NUL are silently dropped when its
+  line has no final newline;
+- on `jq` 1.5 and 1.6, a NUL where a value is expected is read as the number 0.
+
+`jq` 1.8.2 refused all four raw NUL probes (X01 to X04). No change to the
+program was found that fixes this, and the minimum version is not raised for it.
+Whether such a file is accepted or refused is an open question, marked above.
 
 ## Hub verbs
 
@@ -555,18 +606,44 @@ The implementation updates these documents:
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), and the two vendor folders. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. |
 | `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. |
-| `docs/guides/install.md` and `README.md` | The minimum `jq` version, once #368 settles it. |
+| `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
+
+## Technical checks (#368)
+
+#368 reproduced the claims that these specs rely on, before implementation
+relies on them. The [shared setup](technical-checks.md#shared-setup) (host,
+container images and `jq` binaries), the exact commands and the full results
+tables are in [technical-checks.md](technical-checks.md). The check scripts are
+not committed: that file holds them so that a run can be repeated by hand.
+Results for the new loader come from a scratch prototype assembled from the code
+blocks of these specs.
+
+In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
+`debian:bookworm` 12.15 amd64 (bash 5.2.15, emulated) and "Alpine" is the
+`bash:3.2` image (Alpine 3.22.8 amd64, bash 3.2.57, emulated).
+
+| Check | Platforms and versions | Verdict |
+|---|---|---|
+| [R: reader matrix](technical-checks.md#r-reader-matrix) | Debian: `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2. macOS: `jq` 1.7.1-apple, 1.8.1. | DEVIATION: raw NUL bytes only (row 22). Every planned case passes on `jq` 1.6 and later; `jq` 1.5 fails R04-R07, R09, F1 and F2. |
+| [S: sort and glob order](technical-checks.md#s-sort-and-glob-order) | macOS, Debian (glibc 2.36) and Alpine, under `C` and `en_US.UTF-8`. | PASS (report only). Only glibc under `en_US.UTF-8` orders the test names differently. |
+| [P: process count](technical-checks.md#p-process-count) | macOS, `jq` 1.8.1. | PASS: `jq` calls per hub invocation are 24 today and 3 with the new reader (5 with two valid vendor maps and one with an invalid name); completion makes 6 today and 3 new. One run of `--help` took 0.117 s today and 0.035 s new. |
+| [B: bash primitives](technical-checks.md#b-bash-primitives) | macOS (`jq` 1.8.1), Alpine and Debian (`jq` 1.6). | PASS: `read -r -d ''`, `exit 1` inside the group, `set -f` around the sort and the whole prototype loader. |
+| [D1: the `"\^@"` escape](technical-checks.md#d1-the-drafts--escape) | Debian: `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2. macOS: `jq` 1.7.1-apple, 1.8.1. | PASS: that program does not compile. Row 1 is withdrawn all the same: the check's "draft" program is a copy taken from `gh` output, while the stored body of #364 holds `"\u0000"`. |
+| [D2: empty arrays under `set -u`](technical-checks.md#d2-set--u-and-empty-arrays) | macOS, Alpine, Debian. | PASS: reproduced on bash 3.2.57 (macOS and Alpine), not on 5.2.15. |
+| [D3: `[a-z]` under UTF-8](technical-checks.md#d3-a-z-under-a-utf-8-locale) | macOS, Alpine, Debian, under `C` and `en_US.UTF-8`. | PASS: reproduced on macOS bash 3.2.57 only. |
+| [D5: the stricter reader](technical-checks.md#d5-the-stricter-reader-against-todays-hub) | Debian: `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2. macOS: `jq` 1.7.1-apple, 1.8.1. | PASS: row 5 was incomplete and is widened. |
+| [D20: glob characters in a file name](technical-checks.md#d20-glob-characters-in-a-vendor-file-name) | macOS (`jq` 1.8.1), Alpine and Debian (`jq` 1.6). Newline probe: macOS and Debian. | DEVIATION: row 20 is confirmed; a newline in a file name still splits in the sort (row 23). |
 
 ## Deviations from #364
 
 | # | #364 draft | These specs | Reason |
 |---|---|---|---|
-| 1 | `read_command_map` ends each field with `"\^@"`. | `"\u0000"`. | The program as printed does not compile (`jq` 1.8.1: `Invalid escape`). |
-| 2 | The loader snippet expands `core_files`, `vendor_files` and `command_names` directly, and checks for core maps after sorting. | Expanding an empty array must not abort the hub, and the core map check runs before the sort. | Under `set -u`, bash 3.2 fails with `unbound variable`, which breaks every install without a vendor map. |
-| 3 | The `case` patterns equal the name regexes. | The patterns must match ASCII only in every locale. | On bash 3.2 under `en_US.UTF-8`, `[a-z]` also accepts upper-case and accented letters. |
+| 1 | Withdrawn: the draft was reported to end each field with `"\^@"`. | `"\u0000"`, the same as #364. This is not a deviation; the number is kept because rows are referred to by number. | The stored body of #364 holds `"\u0000"`. `"\^@"` appears only in `gh` output, which rewrites control-character escapes when it renders an issue. `"\^@"` does not compile on any tested `jq` (1.5, 1.6, 1.7.1, 1.8.1 and 1.8.2 on Linux amd64; 1.7.1-apple and 1.8.1 on macOS arm64; [D1](technical-checks.md#d1-the-drafts--escape)), so a program copied from `gh` output must be corrected. |
+| 2 | The loader snippet expands `core_files`, `vendor_files` and `command_names` directly, and checks for core maps after sorting. | Expanding an empty array must not abort the hub, and the core map check runs before the sort. | Under `set -u`, bash 3.2 fails with `unbound variable`, which breaks every install without a vendor map. Re-checked: reproduced on bash 3.2.57 (macOS 26.3.1 arm64 and Alpine 3.22.8 amd64), not on bash 5.2.15 (Debian bookworm amd64) ([D2](technical-checks.md#d2-set--u-and-empty-arrays)). |
+| 3 | The `case` patterns equal the name regexes. | The patterns must match ASCII only in every locale. | On macOS bash 3.2 under `en_US.UTF-8`, `[a-z]` also accepts upper-case and accented letters. Re-checked: reproduced on macOS 26.3.1 arm64 bash 3.2.57 only, not on Alpine 3.22.8 amd64 bash 3.2.57 or Debian bookworm amd64 bash 5.2.15, so a test for it is only meaningful on macOS or a system with a similar collation ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)). |
 | 4 | `--help` and the command list are identical to today with no module. | Identical for the same core maps; the new `module` core command adds one line to `--help`, the "not found" list and completion. | The draft also registers `module` in `commands/shell.json`. |
-| 5 | Core maps keep today's behaviour; only the reading changes. | The reader is stricter: an empty file, an empty array and several JSON documents exit 1, while today they load. A command value that is a string, number or array no longer aborts with a `jq` error; it yields empty fields. Trailing newlines in a field are no longer stripped. | Verified against the current hub. No released core map is affected. |
+| 5 | Core maps keep today's behaviour; only the reading changes. | The reader is stricter: an empty file, an empty array, a top-level string, number or `null`, and several JSON documents exit 1, while today they load (a top-level string, number or `null` with a `jq` error line on stderr). A top-level array such as `[1]` is fatal both today and with the new reader, with a different message and status. A command value that is a string, number, array or boolean no longer aborts with a `jq` error; it yields empty fields. A `null` command value loads in both. Trailing newlines in a field are no longer stripped. | Verified against the hub at commit `3a00314` on Debian bookworm amd64 (bash 5.2.15) with `jq` 1.5, 1.6, 1.7.1, 1.8.1 and 1.8.2, and on macOS 26.3.1 arm64 (bash 3.2.57) with `jq` 1.7.1-apple and 1.8.1 ([D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub)). The unsupported `jq` 1.5 accepts trailing garbage with the new reader. No released core map is affected. |
 | 6 | (not mentioned) | With a broken core map, completion lists nothing. Today it skips that map and completes the others. | The completion now asks the hub, which exits 1. |
 | 7 | An invalid map filename "costs no process at all". | It costs no `jq` process. | The snippet still runs `basename`. |
 | 8 | The one-`jq` reader applies to "both loaders", and `bin/tingle` is "the only reader of the registry". | `bin/tingle` is the only loader. `tingle module` and `install/module.sh` also read command maps. | The completion no longer loads maps; `list` and the install checks must read them. |
@@ -581,8 +658,10 @@ The implementation updates these documents:
 | 17 | "Every core command name passes `command_name_is_valid`" is a `list` and `remove` test. | It is a loader test. | It tests the name rule and the core maps. |
 | 18 | The merge order is left to the specs. | [Merge order](#merge-order), with `install` adding the `tingle module` command. | Added. |
 | 19 | (not stated) | Added clarifications: `install/module.sh` runs on bash 3.2; it refuses every map the loader rejects as invalid, and refuses the install when a core map cannot be read; a refusal reports on stderr and leaves even leftover staging folders untouched; a referenced `path` must be a regular file; the staging copy keeps file permissions; the staged folder is never moved into an existing one; `tingle module` installs into the folder of the running tingle; `list` reports findings even when the registry is empty; `remove` deletes no code when deleting the map fails. | Each is needed for a guarantee or a convention that the draft relies on. |
-| 20 | The sort expands the sorted names unquoted, with globbing on. | Sorting runs with globbing off. | A hand-placed file whose name holds glob characters (for example `a*.json`) lists other maps twice, so a valid module gets a collision warning. |
+| 20 | The sort expands the sorted names unquoted, with globbing on. | Sorting runs with globbing off. | A hand-placed file whose name holds glob characters (for example `a*.json`) lists other maps twice, so a valid module gets a collision warning; a name such as `[ab].json` can also drop out of the list. Re-checked: reproduced on macOS 26.3.1 arm64 bash 3.2.57 (`jq` 1.8.1), Alpine 3.22.8 amd64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 (both `jq` 1.6) ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name), [B](technical-checks.md#b-bash-primitives)). |
 | 21 | The test list. | Adds loader tests for deviations 2, 3 and 20, a `list` test for skipped maps and a `remove` test for invalid names. | They cover defects found in the draft's snippets, and behaviour the draft pins without a test. |
+| 22 | A file that does not parse or has trailing garbage produces no output at all (checked on `jq` 1.8.1). | Known limitation: this is not guaranteed below `jq` 1.8.2 for a file that holds a raw NUL byte. `jq` can accept it, silently dropping the bytes after the NUL when its line has no final newline (1.5 to 1.8.1), or reading the NUL as the number 0 (1.5 and 1.6). The program and the minimum version are unchanged; whether to accept or refuse such a file is open (#388). | Observed on Debian bookworm amd64 with `jq` 1.5, 1.6, 1.7.1 and 1.8.1, and on macOS arm64 with `jq` 1.7.1-apple and 1.8.1; `jq` 1.8.2 (Linux amd64) refused every probe ([R](technical-checks.md#r-reader-matrix), [D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub)). No change to the program was found that fixes it. |
+| 23 | The loader sorts the file names by piping them to `sort`, one per line. | Known gap: a vendor file name that holds a newline is split into two entries, and the second, a relative path, is read from the current working directory as a vendor map. The loader snippet is unchanged; how to handle such a name is open (#388). | Reproduced with the sort of these specs on macOS 26.3.1 arm64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The `path` rule still confines what that map registers to `vendor/<name>/`, and only someone who can write to `commands/vendor/` can create such a file name. |
 
 ## Open questions
 
@@ -621,6 +700,8 @@ one issue: the Issue column then names their group after the link.
 | NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
 | Field types | Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
 | Sort locale | Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | precedence, loader |
+| Raw NUL byte | Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
+| Newline in a file name | How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | precedence, loader |
 | Hub verbs as module names | Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | naming, install guard chain |
 | Exit codes and usage | Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | exit codes, `list`, `install`, `remove` |
 | `tingle module` completion | Does `tingle module` ship a `completion.sh`, and what does it suggest? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | `list`, `install`, `remove` |
@@ -632,4 +713,3 @@ one issue: the Issue column then names their group after the link.
 | Symlinks after install | What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
 | Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) | `list`, install guard chain |
 | Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | [#392](https://github.com/darthjee/tingle/issues/392) (Release guard) | layout, release tests |
-| Minimum `jq` (a technical check, not a design question) | What is the minimum supported `jq` version? | [#368](https://github.com/darthjee/tingle/issues/368) | map reading contract, documentation |
