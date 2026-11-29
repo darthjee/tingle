@@ -63,7 +63,9 @@ touches a path outside its manifest.
 
 > **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
-> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+`remove` deletes bundled libraries with the folder and leaves
+`~/.tingle/<name>/` in place
+([Runtime dependencies](README.md#runtime-dependencies)).
 
 > **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
 

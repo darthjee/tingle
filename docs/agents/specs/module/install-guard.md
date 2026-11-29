@@ -144,8 +144,6 @@ No guard exists for the topics below. Each answer may add one.
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
-> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
-
 > **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
@@ -179,10 +177,9 @@ whole tree: stage it next to the target, then rename.
 
 > **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
-> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
-
 A replacement swaps the whole folder: nothing that was added inside the old
-`vendor/<name>/` is carried over.
+`vendor/<name>/`, including bundled libraries and run-time files, is carried
+over.
 
 ## Interruption guarantee
 

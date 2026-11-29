@@ -91,7 +91,8 @@ Installing a module means trusting it fully. See the
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
-> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+`install` never runs a package manager; the module tree is installed as is
+([Runtime dependencies](README.md#runtime-dependencies)).
 
 > **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
 

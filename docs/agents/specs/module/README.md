@@ -134,11 +134,9 @@ depends on it.
 | Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401) |
 
 Non-blocking, each additive over the first version (local-directory install
-only): #370, #371, #372, #373, #374, #375, #376, #377, #379, #380, #383 and
-Release guard (#392). #373 is non-blocking because the whole module tree,
-including any venv or `node_modules`, lives in `vendor/<name>/` and is staged,
-replaced and removed as one unit. If its answer puts dependencies outside that
-folder, it becomes a blocker of the install guard chain and of `install`.
+only): #370, #371, #372, #374, #375, #376, #377, #379, #380, #383, #403 and
+Release guard (#392). Runtime dependencies (#373) are resolved and add no work:
+the module tree is staged, replaced and removed as one unit.
 
 The loader can start first, as soon as #382 and Map reading edge cases (#388)
 are resolved. The install guard chain has the most blockers and in practice sets
@@ -202,7 +200,8 @@ tingle/                        install root
   `<source>` are source names, not module names. See
   [catalog.md](catalog.md#layout).
 
-> **Open question:** May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? (#373, see README.md#open-questions)
+Bundled libraries live inside `vendor/<name>/`; nothing a module needs lives
+outside it (see [Runtime dependencies](#runtime-dependencies)).
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
@@ -237,6 +236,66 @@ tingle/                        install root
 > **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
 
 > **Open question:** Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? (#392, see README.md#open-questions)
+
+## Runtime dependencies
+
+Modules are self-contained
+([#373](https://github.com/darthjee/tingle/issues/373)).
+
+- tingle never runs `pip`, `npm` or any other package manager for a module, at
+  install or at any other time.
+- A module bundles its libraries inside `vendor/<name>/`, pure Python or pure
+  JavaScript only: a flat `lib/` (for example built with
+  `pip install --target lib`) or a bundled `node_modules/`. Nothing a module
+  needs lives outside `vendor/<name>/`, so the tree is still staged, replaced
+  and removed as one unit.
+- Native or per-platform dependencies (C-extension wheels, npm native addons) go
+  through a Docker image
+  ([#375](https://github.com/darthjee/tingle/issues/375)). tingle does not check
+  this.
+- A shipped venv is not supported: it holds absolute paths and symlinks to the
+  build machine's interpreter, and a symlink is refused both in a module zip
+  ([fetch step](catalog.md#fetch-step-contract)) and in a module source tree
+  ([guard chain](install-guard.md#guard-chain)).
+- tingle sets no `PYTHONPATH` or `NODE_PATH`. The module's entry point sets up
+  its own path (for example `sys.path.insert(0, <dir>/lib)`), or relies on
+  Node's normal `node_modules/` lookup next to the script. One module's
+  libraries never leak into another module or into core tingle.
+- A module command runs with the host's `python3` or `node` from `PATH`, exactly
+  as core commands do. A missing or too-old interpreter fails at run time with
+  the shell's or the interpreter's own error. `install` does not check it.
+- A module keeps run-time state in `~/.tingle/<name>/`, as core commands keep
+  theirs in `~/.tingle/<command>/`. `vendor/<name>/` is replaced wholesale when
+  the module is updated and is not a place to keep data.
+  [`tingle module remove`](module-remove.md) leaves `~/.tingle/<name>/` in place
+  (like `apt remove` without `purge`).
+- `__pycache__` inside `vendor/<name>/` is harmless: it is module content for
+  `list` and `remove`, and is discarded when the module is replaced.
+
+> **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
+
+> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
+
+> **Open question:** How does tingle enforce the interpreter and library versions a module needs? (#403, see README.md#open-questions)
+
+### Alternatives considered
+
+- **tingle runs `pip` or `npm` into `vendor/<name>/`** during install, inside
+  the staged folder. **Deferred**, not rejected: it runs unpinned PyPI or npm
+  code at install (`setup.py`, `postinstall`), needs network, compilers and the
+  package managers on the host, adds a guard chain step with its own rollback,
+  rebuilds on every update, and makes the hub run `.venv/bin/python`. A later
+  issue may add it as an opt-in if real modules show that bundling is too
+  painful.
+- **A shared venv or cache outside `vendor/`** (`~/.tingle/deps/…`).
+  **Rejected:** it has all the costs of installing with `pip` or `npm`, breaks
+  the one-unit model, lets modules conflict on versions, needs garbage
+  collection on `remove`, and would make runtime dependencies a blocker of the
+  install guard chain and of `install`.
+- **Docker only** for any dependency outside the standard library. **Rejected as
+  the only route:** it requires Docker for a small pure library. Docker stays the
+  route for native or heavy needs
+  ([#375](https://github.com/darthjee/tingle/issues/375)).
 
 ## Precedence
 
@@ -608,6 +667,10 @@ Sources, which [install by name](catalog.md) relies on, are trusted as well:
 - The zip may therefore be hosted somewhere other than the index (GitHub
   releases, a CDN). The index's hash pins it, so the security of the index is
   what matters.
+- tingle never fetches a module's dependencies (see
+  [Runtime dependencies](#runtime-dependencies)), so the zip `sha256`
+  ([#369](https://github.com/darthjee/tingle/issues/369)) covers every byte a
+  module runs, and no PyPI or npm is in the trust chain.
 - An ambiguity rule that refuses a bare name unless it is written
   `<source>/<name>` (#400) also stops an added source from silently taking the
   place of a module in the default source.
@@ -726,7 +789,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. The catalog adds install by name, `refresh`, `--path` and the source trust warning. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -799,7 +862,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Integrity | Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? | [#370](https://github.com/darthjee/tingle/issues/370) | trust model, install guard chain, `install` |
 | Curation | Does the tingle author review modules at all, or is any source accepted? | [#371](https://github.com/darthjee/tingle/issues/371) | trust model |
 | Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
-| Runtime dependencies | May a module install runtime dependencies (`pip`, `npm`), where does the venv or `node_modules` live, and does it survive module updates? | [#373](https://github.com/darthjee/tingle/issues/373) | layout, install guard chain, `install`, `remove` |
 | Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
 | Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
@@ -839,9 +901,11 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Index versions | Does an index list one version of a module or several, and what does `<name>@<version>` then select? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, `install` |
 | Ambiguous names | Is `<source>/<name>` required or optional when two sources offer the same module name? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, trust model, `install` |
 | Private sources | How does tingle authenticate to a private source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
+| Version enforcement | How does tingle enforce the interpreter and library versions a module needs? | [#403](https://github.com/darthjee/tingle/issues/403) | `install`, `list`, loader, metadata |
 
 ### Resolved
 
 | Topic | Outcome | Issue |
 |---|---|---|
 | Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
+| Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
