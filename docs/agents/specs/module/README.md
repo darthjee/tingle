@@ -47,9 +47,10 @@ Distribution is answered by [catalog.md](catalog.md)
 local catalog. The format of the sources and of their index belongs to
 [#400](https://github.com/darthjee/tingle/issues/400).
 
-Out of scope: integrity beyond the index `sha256` (#370), curation (#371),
-signing (#372), runtime dependency management, and enabling or disabling a
-module without removing it.
+Out of scope: integrity beyond the index `sha256` (#370), signing (#372),
+runtime dependency management, and enabling or disabling a module without
+removing it. Curation covers only tingle's default source (see
+[Curation](#curation)).
 
 ## Feature specs
 
@@ -682,11 +683,139 @@ Sources, which [install by name](catalog.md) relies on, are trusted as well:
 
 See [Trust and hardening](catalog.md#trust-and-hardening).
 
+### Curation
+
+**Curation** is the policy governing which modules appear in tingle's
+**default source**. Modules reached through user-added sources or `--path` are
+never curated by tingle, and the specs say so explicitly
+([#371](https://github.com/darthjee/tingle/issues/371)).
+
+There are two layers of rules:
+
+- **Technical checks** apply to every module, whatever its source (default,
+  user-added or `--path`). The [install guard chain](install-guard.md) enforces
+  them at install time; curation does not.
+- **Human curation** is a review policy that applies only to the default
+  source. Tingle does not and cannot impose it on other sources.
+
+**The default source is author-only.** It is the tingle repository itself
+(`sources/default.json` points at it), and it lists only modules written and
+maintained by the tingle author, living in that repository. Changes to them
+(fixes, improvements) are ordinary contributions that go through normal code
+review, not a separate curation step: they get exactly the review that core
+tingle code gets, with no module-specific checklist (one may be added later if
+needed). Third-party modules go through their own sources, apt-style: anyone
+can publish a source, and a user adds it with `tingle module source add`
+([#400](https://github.com/darthjee/tingle/issues/400)). Each source operator
+sets their own curation policy, and trusting it is the user's choice. The
+source and index formats, the exact path or URL and how the index is served
+belong to #400.
+
+Opening the default source to outside modules is **explicitly deferred**
+([#371](https://github.com/darthjee/tingle/issues/371)), not ruled out. The
+alternatives rejected:
+
+- **Open by PR, with author review** (rejected for now): every module and update
+  needs review, the author inherits maintenance, and "reviewed" starts to read
+  as a guarantee.
+- **Listing only** (third-party repositories, with the zip URL and `sha256`
+  pinned after review): each new version needs a re-review and a re-pin, and the
+  trust boundary blurs.
+- **Tiers** (an "official" default source plus a shipped, less strictly reviewed
+  "community" source): premature, with two policies to maintain.
+
+**What curation promises.** This wording is normative, here and in
+`docs/guides/module.md`:
+
+> Modules in the **default source** are part of tingle: written and maintained
+> by the tingle author, versioned and released like the rest of tingle, and
+> changed only through the repository's normal code review. That is the whole
+> promise. They are **not** independently audited, and they run with the
+> user's full permissions like any other module.
+>
+> Modules from any **other source** or from `--path` carry no promise from
+> tingle. Their source operator's own policy, if any, applies, and trusting
+> them is the user's choice.
+
+**No assurance vocabulary.** The specs and the guide never call default-source
+modules *verified*, *safe*, *approved* or *audited*; they say "maintained by
+the tingle author". Curation does not turn the install checks into a security
+boundary.
+
+**Released with tingle.** Default-source modules follow tingle's release
+process: when the author publishes, their zips are built and pinned by `sha256`
+in the default index. The mechanism belongs to
+[#400](https://github.com/darthjee/tingle/issues/400) (index format) and
+[#370](https://github.com/darthjee/tingle/issues/370) (integrity).
+
+Curation does not depend on signing, but until
+[#372](https://github.com/darthjee/tingle/issues/372) is answered, the curation
+promise is only as strong as the HTTPS connection to the tingle repository (the
+known limitation listed above).
+
+**Edge cases.** An installed module does not track its source after install (its
+origin record only says where it came from), and `list` reads the installed
+state, never the catalog.
+
+- **Retiring a module.** The author drops it from the default index in a
+  release. After `tingle update` and `refresh`, `install <name>` no longer finds
+  it. Installed copies are left alone: tingle never removes, disables or warns
+  about an installed module because it left the catalog. Retirements are noted
+  in the release notes.
+- **A broken or harmful version** is fixed by a new release that pins a
+  corrected version in the default index. Tingle has no revocation channel for
+  installed copies, and the guide says so. A "yanked"/advisory flag in the
+  index, and a `list` warning based on it, are **explicitly deferred**
+  ([#371](https://github.com/darthjee/tingle/issues/371); they overlap with
+  [#378](https://github.com/darthjee/tingle/issues/378), version visibility, and
+  [#372](https://github.com/darthjee/tingle/issues/372), signing).
+- **Retired names are never reused.** The default source never gives a retired
+  module name to a different module, so a user still holding the old one never
+  sees an unrelated module under the same name.
+- **Core command or default-source module.** Both are the author's code, so where
+  a utility lives is a curation decision, and moving it either way is allowed.
+  Promotion to core is safe: core-wins [precedence](#precedence) shadows an
+  installed vendor copy of the same name (its map is skipped whole, with the
+  loader's warning), and the user can `remove` it. Demotion to a module is a
+  [breaking change](#module-commands-across-releases): the command disappears on
+  `tingle update` until the user installs the module, so it goes in the release
+  notes and needs the matching version bump.
+- **Maintainer unavailable.** Nothing special: the default source shares
+  tingle's own fate. A fork can publish its own source.
+
+A user-added source offering a name that the default source also offers is not
+a curation matter: the ambiguity rule of
+[#400](https://github.com/darthjee/tingle/issues/400) owns it.
+
+**Origin record.** Tingle records each module's origin at install: `default`,
+`<source name>` or `path`. The record is written by tingle and kept apart from
+the author-written `module.json`, so that a module cannot forge its origin; a
+`source` field in `module.json` is self-declared and is never used for it.
+[`list`](module-list.md) shows the recorded origin. Where and how the record is
+stored belongs to [#391](https://github.com/darthjee/tingle/issues/391)
+(Metadata) and [#385](https://github.com/darthjee/tingle/issues/385) (Install
+source and the meaning of "installed"); only the requirement is set here.
+
+#### Trust notices
+
+Both notices go to stderr. They are notices, not prompts: they never ask for
+confirmation, so scripts keep working and no `--yes` flag is needed, and they
+change neither stdout nor the exit status. `<source or path>` is the source
+being added, or the `--path` directory.
+
+| When | How often | stderr line |
+|---|---|---|
+| `tingle module source add` ([#400](https://github.com/darthjee/tingle/issues/400)) | once, when the source is added | `<source or path> is not maintained by tingle; installing from it means trusting it to run code as you.` |
+| [`tingle module install --path`](module-install.md) | every run | `<source or path> is not maintained by tingle; installing from it means trusting it to run code as you.` |
+
+Installing from the default source, or from a source the user already added,
+prints no extra notice. Warning on every non-default install was rejected
+(noise that asks again for consent already given), and so was never warning (it
+relies on the guide alone).
+
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
 > **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
-
-> **Open question:** Does the tingle author review modules at all, or is any source accepted? (#371, see README.md#open-questions)
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
@@ -715,6 +844,13 @@ are handled differently.
 - `completions/bash/commands.sh` needs no change: it learns a command's folder
   only from `tingle resolve`, so module commands get argument completion, the
   file and folder fallback and the `__tingle_files__` sentinel unchanged.
+- Demoting a core command to a default-source module removes the command on
+  `tingle update` until the module is installed. It is a breaking change: it
+  needs release notes and the matching version bump (see
+  [Curation](#curation)).
+- A module installed before the [origin record](#curation) exists has none.
+  `list` shows its origin as `unknown`; tingle never guesses or backfills an
+  origin. Reinstalling the module records it.
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
 
@@ -788,8 +924,8 @@ the sub-issue that owns each change.
 | Document | Content |
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
-| `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. |
+| `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -860,7 +996,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
 | Integrity | Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? | [#370](https://github.com/darthjee/tingle/issues/370) | trust model, install guard chain, `install` |
-| Curation | Does the tingle author review modules at all, or is any source accepted? | [#371](https://github.com/darthjee/tingle/issues/371) | trust model |
 | Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
 | Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
 | Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
@@ -909,3 +1044,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 |---|---|---|
 | Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
 | Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
+| Curation | Only the default source (the tingle repository, author-only) is curated; other sources and `--path` are the user's trust decision. See [Curation](#curation). | [#371](https://github.com/darthjee/tingle/issues/371) |
