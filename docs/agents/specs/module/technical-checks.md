@@ -912,6 +912,13 @@ Verdict: PASS
 
 ## D1: the draft's `"\^@"` escape
 
+> **Correction:** the premise of this section is wrong. The stored body of #364
+> holds `"\u0000"`, not `"\^@"`; `"\^@"` appears only in `gh` output, which
+> rewrites control-character escapes. The results below still hold for the
+> `"\^@"` program (it does not compile), but "draft" in this section means the
+> copy taken from `gh` output. See row 1 of
+> [Deviations from #364](README.md#deviations-from-364).
+
 Environment: debian:bookworm 12.15 amd64 (emulated on arm64), `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2. macOS 26.3.1 arm64, `jq` 1.7.1-apple and 1.8.1.
 
 ```bash
