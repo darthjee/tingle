@@ -47,6 +47,9 @@ check runs first, so a name such as `../x` never reaches a path.
 - The map goes first. Cut off between the two steps, the run leaves invisible
   code and never a registered command without its code.
 - If deleting the map fails, `remove` deletes no code and fails.
+- The [integrity record](README.md#integrity-record) lives inside
+  `vendor/<name>/`, so it is deleted with the folder. `remove` never reads it,
+  and no orphan record can be left behind.
 - `remove` deletes nothing else under the install root. Everything a module's
   map can reach is under `vendor/<name>/` (see
   [The `path` rule](README.md#the-path-rule)).
@@ -94,6 +97,7 @@ See [Exit codes](README.md#exit-codes).
 | Map with no folder, or folder with no map | The half that exists is removed. |
 | Interrupted after deleting the map | An orphan folder remains; [`list`](module-list.md) flags it, and `remove <name>` deletes it. |
 | Module removed | Its commands are gone from dispatch, `--help` and completion on the next invocation. |
+| Integrity record missing or corrupt | No effect: `remove` does not read it. |
 
 ## Tests
 
