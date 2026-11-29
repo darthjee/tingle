@@ -314,83 +314,44 @@ def test_header_has_no_config_line_without_section(tmp_path, capsys):
     assert "Config:" not in capsys.readouterr().out
 
 
-# --- legacy check_file_size section -------------------------------------------------
+# --- leftover check_file_size section is ignored ------------------------------------
 
 
-def _deprecation_line(path: Path) -> str:
-    return (
-        f"Warning: {path}: 'check_file_size' section is deprecated; "
-        "rename it to 'file_size'."
-    )
+def test_legacy_only_section_is_not_read(tmp_path, capsys):
+    _write_config({"check_file_size": {"warn": 10, "fail_on": "warn"}})
+
+    # big.js reaches the default warn level, so an applied fail_on would exit 2.
+    CheckFileSize().run([str(_project(tmp_path))])
+
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert (
+        f"Thresholds: warn={Constants.DEFAULT_WARN} | "
+        f"error={Constants.DEFAULT_ERROR} | "
+        f"critical={Constants.DEFAULT_CRITICAL}"
+    ) in captured.out
+    assert "Config:" not in captured.out
 
 
-def test_legacy_section_applies_with_warning(tmp_path, capsys):
-    path = _write_config({"check_file_size": {"warn": 10}})
+@pytest.mark.parametrize("section", ["not an object", [], {"warn": "x"}])
+def test_invalid_legacy_section_is_ignored(tmp_path, capsys, section):
+    _write_config({"check_file_size": section})
 
     CheckFileSize().run([str(_project(tmp_path))])
 
     captured = capsys.readouterr()
-    assert "Thresholds: warn=10 |" in captured.out
-    assert f"Config: {path}" in captured.out
-    assert captured.err == _deprecation_line(path) + "\n"
-
-
-def test_invalid_legacy_section_warns_then_errors(tmp_path, capsys):
-    path = _write_config({"check_file_size": {"warn": -1}})
-
-    with pytest.raises(SystemExit) as exc_info:
-        CheckFileSize().run([str(_project(tmp_path))])
-
-    assert exc_info.value.code == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    warning, error = captured.err.splitlines()
-    assert warning == _deprecation_line(path)
-    assert error.startswith(f"Error: {path}: ")
-    assert "'warn' must be an integer >= 0" in error
-
-
-def test_legacy_section_not_an_object_names_it(tmp_path, capsys):
-    path = _write_config({"check_file_size": []})
-
-    with pytest.raises(SystemExit) as exc_info:
-        CheckFileSize().run([str(_project(tmp_path))])
-
-    assert exc_info.value.code == 1
-    assert capsys.readouterr().err == (
-        f"Error: {path}: 'check_file_size' must be an object\n"
-    )
-
-
-def test_both_sections_is_an_error(tmp_path, capsys):
-    path = _write_config({"file_size": {"warn": 10}, "check_file_size": {"warn": 20}})
-
-    with pytest.raises(SystemExit) as exc_info:
-        CheckFileSize().run([str(_project(tmp_path))])
-
-    assert exc_info.value.code == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == (
-        f"Error: {path}: both 'file_size' and 'check_file_size' sections are set; "
-        "keep only 'file_size'\n"
-    )
-    assert "Warning:" not in captured.err
-
-
-def test_both_sections_with_no_config_runs_normally(tmp_path, capsys):
-    _write_config({"file_size": {"warn": 10}, "check_file_size": {"warn": 20}})
-
-    CheckFileSize().run([str(_project(tmp_path)), "--no-config"])
-
-    captured = capsys.readouterr()
     assert captured.err == ""
+    assert "big.js" in captured.out
     assert "Config:" not in captured.out
-    assert f"warn={Constants.DEFAULT_WARN}" in captured.out
 
 
-def test_file_size_section_with_unrelated_key_has_no_warning(tmp_path, capsys):
-    path = _write_config({"file_size": {"warn": 10}, "other": {"x": 1}})
+@pytest.mark.parametrize(
+    "other",
+    [{"other": {"x": 1}}, {"check_file_size": {"warn": 99}}],
+    ids=["other", "check_file_size"],
+)
+def test_file_size_section_ignores_other_top_level_keys(tmp_path, capsys, other):
+    path = _write_config({"file_size": {"warn": 10}, **other})
 
     CheckFileSize().run([str(_project(tmp_path))])
 
