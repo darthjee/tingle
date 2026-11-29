@@ -113,18 +113,20 @@ Every subcommand uses the same exit codes:
 
 ## Migrating from `check_file_size`
 
-`tingle check_file_size` was renamed to `tingle code_check file_size`. The
-old name is still available as an alias: it takes the same options and
-produces the same output and exit codes, but it is deprecated and prints a
-warning on stderr before running:
+`tingle check_file_size` was renamed to `tingle code_check file_size` in
+0.5.0. The old name and its `check_file_size` config section were deprecated
+since then and removed after 0.9.0.
+
+Calling the old name now fails like any unknown command: tingle prints this
+error on stderr, followed by the list of commands, and exits with status
+`1`:
 
 ```
-Warning: 'tingle check_file_size' is deprecated; use 'tingle code_check file_size'.
+Error: command 'check_file_size' not found.
 ```
 
-The warning goes to stderr only, so stdout and the exit status are not
-affected. The alias will be removed in a future release, so update your
-scripts and CI jobs to call `tingle code_check file_size` instead:
+Update your scripts and CI jobs to call `tingle code_check file_size`
+instead:
 
 ```
 # Before
@@ -134,18 +136,10 @@ tingle check_file_size --fail-on error .
 tingle code_check file_size --fail-on error .
 ```
 
-The configuration file section was renamed too: `file_size` now reads the
-`file_size` section of `~/.tingle/code_check/config.json`. The old
-`check_file_size` section is still read, but it prints a deprecation warning
-on stderr:
-
-```
-Warning: /home/me/.tingle/code_check/config.json: 'check_file_size' section is deprecated; rename it to 'file_size'.
-```
-
-Having both sections in the file is a config error (exit status `1`). To
-migrate, rename the `check_file_size` key to `file_size`. See
-[Legacy `check_file_size` section](code_check/file_size.md#legacy-check_file_size-section)
+In `~/.tingle/code_check/config.json`, a `check_file_size` section is no
+longer read, and nothing is printed about it. Rename the key to `file_size`
+to keep its options. See
+[Leftover `check_file_size` section](code_check/file_size.md#leftover-check_file_size-section)
 for details.
 
 ## Quick help
