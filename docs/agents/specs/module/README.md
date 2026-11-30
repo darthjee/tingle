@@ -1078,6 +1078,20 @@ modules *verified*, *safe*, *approved* or *audited*; they say "maintained by
 the tingle author". Curation does not turn the install checks into a security
 boundary.
 
+**Docker images.** For a default-source module that uses
+[Docker images](#docker-images), that same code review checks the following
+([#375](https://github.com/darthjee/tingle/issues/375)):
+
+- it uses only `darthjee/*` images ([namespace](#namespace));
+- every image reference is [pinned](#tags-and-pins): an explicit, non-moving tag
+  or a digest, never `latest`, an untagged reference or any other moving tag;
+- a module image published by the tingle author is tagged with the module's
+  version;
+- it follows the [hardening profile](#hardening-profile). A deviation is
+  justified in the module's review and documented in its guide.
+
+These are review rules, not install checks: tingle's code checks none of them.
+
 **Released with tingle.** Default-source modules follow tingle's release
 process: when the author publishes, their zips are built and pinned by `sha256`
 in the default index. The mechanism belongs to
@@ -1121,6 +1135,10 @@ missing from the cache still produces no finding.
   notes and needs the matching version bump.
 - **Maintainer unavailable.** Nothing special: the default source shares
   tingle's own fate. A fork can publish its own source.
+- **The Docker image rules change.** If the [namespace](#namespace) or
+  [pinning](#tags-and-pins) rules change later, modules already in the default
+  source are reviewed again, not grandfathered. Nothing needs grandfathering
+  today: the default source holds no modules yet.
 
 A user-added source offering a name that the default source also offers is not
 a curation matter: the ambiguity rule of
@@ -1154,11 +1172,25 @@ prints no extra notice. Warning on every non-default install was rejected
 (noise that asks again for consent already given), and so was never warning (it
 relies on the guide alone).
 
+"Run code as you" already covers Docker images, so neither notice mentions them
+([#375](https://github.com/darthjee/tingle/issues/375)). Any module's code,
+whether it uses an image of its own or not, can call `docker` if the user can,
+and a module can then do anything Docker can. On Linux, membership of the
+`docker` group is root-equivalent. [Docker images](#docker-images) says which
+images a module may use.
+
+- **Adding images to the notice** ("…to run code and Docker images as you") was
+  rejected: tingle does not know whether a module uses images, so it would print
+  for every module, and it would suggest that images are a separate risk tier
+  when they are not.
+- **A conditional notice** for a module that declares an image is deferred until
+  a declaration exists
+  ([#374](https://github.com/darthjee/tingle/issues/374),
+  [#391](https://github.com/darthjee/tingle/issues/391)).
+
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
-
-> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
 
 ## Backward compatibility
 
@@ -1195,6 +1227,23 @@ are handled differently.
   tingle reserves those names (see [Integrity](#integrity)).
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+
+### Core images and trust notices
+
+- Modules change nothing for the core commands that use an image (`linux`, and
+  the `rubycritic`, `js_complexity` and `php_complexity` subcommands of
+  `code_check`). Core still resolves `<repo>:<VERSION>` from
+  `shell/linux/VERSION`, `--image` is unchanged, and core image contents stay
+  free to change between releases: [Core images](#core-images) promises modules
+  nothing about them
+  ([#375](https://github.com/darthjee/tingle/issues/375)).
+- The promise that a published `darthjee/*:<tag>` is never re-pushed or removed
+  covers every tag published from the first release that ships the module system
+  onward. Older tags are kept in practice but not promised. Enforcing the promise
+  belongs to [#409](https://github.com/darthjee/tingle/issues/409).
+- The wording of the [trust notices](#trust-notices) is settled before the module
+  system ships. After that, the stderr lines are stable in meaning, but their
+  exact text is not a machine-readable contract.
 
 ### Updater interaction
 
