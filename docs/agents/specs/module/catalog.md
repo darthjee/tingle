@@ -274,11 +274,12 @@ download (`--proto =https --proto-redir =https`).
 - An ambiguity rule that refuses a bare name unless it is written
   `<source>/<name>` (#400) also stops an added source from silently taking the
   place of a module in the default source.
-- Known limitations, left to
-  [#372](https://github.com/darthjee/tingle/issues/372) (signing): a source
-  that serves an old or frozen index (a rollback or freeze attack) cannot be
-  detected, and an index is only as trustworthy as the HTTPS connection it came
-  over.
+- Accepted limitations while signing is deferred
+  ([#372](https://github.com/darthjee/tingle/issues/372); prerequisite
+  [#412](https://github.com/darthjee/tingle/issues/412); see
+  [Signing](README.md#signing)): a source that serves an old or frozen index (a
+  rollback or freeze attack) cannot be detected, and an index is only as
+  trustworthy as the HTTPS connection it came over.
 - The **default source** is the tingle repository and is curated as described in
   [Curation](README.md#curation): it lists only modules written and maintained
   by the tingle author. Modules from any other source carry no promise from
