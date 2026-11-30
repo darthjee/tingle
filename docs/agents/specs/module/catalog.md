@@ -39,10 +39,26 @@ have them:
 
 - source names follow the [module name pattern](README.md#naming), so they
   cannot contain `/` or `@`;
+- `path` is a reserved source name that no source may use, and `default` is
+  reserved for tingle's default source, so no added source may use it: both are
+  [origin](#origin-and-trust-notice) values, and a source with either name would
+  make a recorded origin ambiguous;
 - each index declares a format version (for example a top-level `format: 1`),
   and an unknown major version rejects the whole index;
 - source URLs carry no credentials;
 - index entries carry `version`, `url` and `sha256`.
+
+[Integrity](README.md#integrity), decided by
+[#370](https://github.com/darthjee/tingle/issues/370), adds these requirements:
+
+- an entry's `version` must match a version pattern: semver-like `X.Y.Z`,
+  optionally with a pre-release or build part. The exact grammar is #400's, but
+  it must exclude non-versions such as `latest` (in any casing), `stable`, `main`
+  or an empty string;
+- an entry's `sha256` is exactly 64 hex characters, accepted in either case and
+  stored in lowercase;
+- the hash is SHA-256, with no algorithm negotiation: another algorithm needs a
+  new major index format version.
 
 [Curation](README.md#curation), decided by
 [#371](https://github.com/darthjee/tingle/issues/371), adds two requirements:
@@ -88,6 +104,8 @@ tingle module install <name>@<version>            # reserved: pinning
 - `@version` is reserved. `<name>@<version>` and `<source>/<name>@<version>`
   are reserved for pinning. Until #400 decides whether an index lists several
   versions, an argument holding `@` is refused with a clear message.
+- Once pinning ships, `latest` is never a valid pin (see
+  [Integrity](README.md#no-mutable-versions)).
 - Source names follow the module name pattern, so
   `<source>/<name>@<version>` parses unambiguously.
 
@@ -150,7 +168,7 @@ tingle module refresh [<source>]
 
 The fetch step only turns `<name>` into a local folder. From then on the
 install is exactly `install --path <folder>`, except for the
-[origin it records and the notice it does not print](#origin-and-trust-notice),
+[origin, version and zip hash it records and the notice it does not print](#origin-and-trust-notice),
 and the [guard chain](install-guard.md#guard-chain) does not change. The step
 reuses the installer's existing tools and patterns
 ([`install/bootstrap.sh`](../../../../install/bootstrap.sh),
@@ -163,11 +181,15 @@ reuses the installer's existing tools and patterns
 | 2 | Look the name up in the catalog to get its source, version, zip URL and `sha256`. If no catalog exists, refresh once first. | not found: refuse and suggest `tingle module refresh`; ambiguous: the rule from #400 |
 | 3 | Create a work folder with `mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX"`, outside the install root. An EXIT/INT/TERM trap removes it on success, failure or signal. | — |
 | 4 | Download with `curl -q -fsSL --proto =https --proto-redir =https --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o <work>/module.zip <url>`. Only HTTPS is used, including redirects, and the user's `~/.curlrc` is ignored. | refuse |
-| 5 | Check the file with `tingle_sha256` against the catalog's `sha256`. | refuse, saying the catalog may be stale; no automatic retry or refresh |
+| 5 | Check the file with `tingle_sha256` against the catalog's `sha256`, comparing the full 64-hex strings in lowercase, never a prefix. | refuse, saying the catalog may be stale; no automatic retry or refresh |
 | 6 | Check the zip's contents before unpacking: list the entries (`unzip -Z`) and refuse an absolute path, a `..` component, or a symlink. | refuse |
 | 7 | Unpack into `<work>/tree/`. | refuse |
-| 8 | Hand the module tree to the guard chain, as `--path` would. | the guard chain's own rules |
+| 8 | Hand the module tree to the guard chain, as `--path` would, together with the entry's source, `version` and `sha256`, which the [write procedure](install-guard.md#write-procedure) stores in the [integrity record](README.md#integrity-record). | the guard chain's own rules |
 
+- The hash is verified (step 5) before `unzip -Z` (step 6) and before unpacking
+  (step 7): nothing from an unverified zip is ever parsed.
+- No `.sha256` sidecar is ever requested. A `MANIFEST` or sidecar file inside the
+  zip is an ordinary module file.
 - A partial download never reaches `vendor/`. The
   [write procedure](install-guard.md#write-procedure)'s staging
   (`.tingle-new` and `.tingle-old`) still covers the write itself.
@@ -182,11 +204,10 @@ reuses the installer's existing tools and patterns
 
 - An install by name records the module's [origin](README.md#curation) as
   `default`, for the default source, or as `<source name>`, for an added source;
-  never as `path`. tingle writes the record and keeps it apart from the
-  author-written `module.json`. Where and how it is stored belongs to
-  [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) and
-  [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
-  meaning of "installed").
+  never as `path`. tingle stores it as the `source` field of the
+  [integrity record](README.md#integrity-record), together with the catalog
+  entry's `version` and `sha256` (as `zip_sha256`). The record is kept apart from
+  the author-written `module.json`.
 - Installing from the default source, or from a source the user already added,
   prints no [trust notice](README.md#trust-notices): the consent step for an
   added source was `tingle module source add`.
@@ -213,7 +234,9 @@ download (`--proto =https --proto-redir =https`).
 | A source cannot be reached (offline, DNS failure, HTTP error) | That source keeps its previous cache file and the failure is reported. The other sources still refresh. |
 | Refresh interrupted | The atomic rename leaves the old copy in place. A leftover temporary file is removed by the next refresh. |
 | Index is not valid JSON, or has the wrong top-level shape | The whole index is rejected and the previous copy is kept. |
-| Index holds any invalid entry (invalid module name, missing or malformed `sha256`, a non-HTTPS URL) | **The whole index is rejected** and the previous copy is kept. This is the same all-or-nothing rule the loader applies to a vendor map. |
+| Index holds any invalid entry (invalid module name, missing or malformed `sha256`, a non-HTTPS URL, a `version` that fails the [version pattern](#requirements-on-400)) | **The whole index is rejected** and the previous copy is kept. This is the same all-or-nothing rule the loader applies to a vendor map. |
+| An entry's `version` is `latest` (in any casing) or another non-version | It fails the version pattern, so the entry is invalid and the whole index is rejected. |
+| An entry's `sha256` is in uppercase hex | Accepted: it is compared case-insensitively and stored in lowercase. A hash that is not exactly 64 hex characters is malformed. |
 | Index declares an unknown major `format` version | The whole index is rejected and the previous copy is kept. |
 | Some sources succeed and some fail | The successful sources are updated, and `refresh` **exits non-zero** so that scripts notice. |
 | A cache file has no matching source file (the source was removed by hand) | It is ignored when the catalog is read, and deleted by the next `refresh`. |
@@ -227,6 +250,8 @@ download (`--proto =https --proto-redir =https`).
 | A local cache file is corrupt | That source is ignored with a warning that suggests `refresh`. A corrupt file does not count as "no catalog", so it does not trigger the automatic refresh. |
 | The automatic refresh partly fails but the name is found | The install goes ahead. |
 | Zip URL no longer valid, or `sha256` mismatch | Refused, suggesting `refresh`. Tingle never refreshes automatically in this case. |
+| The same `version` is republished with a different `sha256` | After a `refresh`, `install` uses the new hash: the index is the authority. [`list`](module-list.md#findings) reports the change for installed copies. |
+| A URL that points to moving content (for example `/releases/latest/`) | Not detected. When the target moves, the `sha256` mismatch shows it and the install is refused. |
 | Interrupted, disk full, or `TMPDIR` not writable | The trap removes the work folder; nothing reaches `vendor/`. |
 | The zip holds no valid module tree | The guard chain refuses it, as it would with `--path`. |
 | The module name in the downloaded tree differs from the catalog name | **Refused.** The names must match, so a source cannot install something under another name. |
@@ -271,6 +296,14 @@ download (`--proto =https --proto-redir =https`).
 
 ### Hardening
 
+What these checks guarantee, and what they do not, is set under
+[Integrity](README.md#integrity).
+
+- The zip is verified against the index `sha256` before anything in it is parsed
+  (see the [fetch step](#fetch-step-contract)).
+- Hashes are compared as full 64-hex strings, never by prefix, and a value that
+  is not exactly 64 hex characters is refused.
+- `.sha256` sidecars are ignored and never requested.
 - Module and source names are checked against the
   [module name pattern](README.md#naming) before they are used in any path,
   including cache file names.
@@ -293,6 +326,9 @@ download (`--proto =https --proto-redir =https`).
   catalog.
 - There is no network access in everyday use: the only automatic refresh happens
   when no catalog exists.
+- Hashing the zip once is negligible next to the download.
+- The loader, `--help` and completion never read the
+  [integrity record](README.md#integrity-record).
 - Conditional requests (ETag, `If-Modified-Since`) are left for later.
 
 ## Layout
@@ -317,10 +353,11 @@ download (`--proto =https --proto-redir =https`).
   ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
   folders too.
 - A module's code and command map look the same on disk whether it was installed
-  by name or with `--path`, so there is no migration; only its
-  [origin record](README.md#curation) differs. A module installed before origin
-  recording exists has no record, and `list` shows it as `unknown`. Tingle never
-  backfills an origin.
+  by name or with `--path`, so there is no migration; only the `source`,
+  `version` and `zip_sha256` of its
+  [integrity record](README.md#integrity-record) differ. A module with no
+  readable record has no [recorded origin](README.md#curation), and `list` shows
+  it as `unknown`. Tingle never backfills an origin.
 - Downgrading to a release without catalog support prunes
   `sources/default.json` and leaves `sources/vendor/`, `sources/cache/` and
   installed modules untouched. Updating forward again restores everything.
@@ -356,6 +393,11 @@ download (`--proto =https --proto-redir =https`).
 - An unreachable source keeps its previous copy.
 - Invalid JSON, a single bad entry, and an unknown `format` major version each
   reject the whole index and keep the previous copy.
+- An entry `version` of `latest`, `LATEST`, `stable` or the empty string rejects
+  the whole index and keeps the previous copy.
+- An uppercase `sha256` is accepted and stored in lowercase.
+- A `sha256` of 63 or 65 characters, or one that is not hex, rejects the whole
+  index.
 - A partial failure exits non-zero, and the successful sources are updated.
 - A cache file with no matching source is deleted.
 - A leftover temporary file from an interrupted refresh is removed.
@@ -367,6 +409,13 @@ download (`--proto =https --proto-redir =https`).
 - A name that is not found is refused with a message suggesting `refresh`; an
   ambiguous name follows #400's rule.
 - A 404 and a `sha256` mismatch are each refused, with nothing written.
+- A mismatch is reported before `unzip -Z` runs: for a zip that would also fail
+  the entry check, the error is the hash error, not the entry error.
+- No `.sha256` sidecar is requested, even when one sits next to the zip URL: the
+  fake `curl`, which stands in for the HTTPS source and records every request
+  (the same stub as the other fetch tests), logs no call for it.
+- The installed [integrity record](README.md#integrity-record) holds the catalog
+  entry's source, `version` and `sha256`.
 - A zip with a `..` entry, an absolute path or a symlink is refused before
   unpacking.
 - A module whose name differs from the catalog entry is refused.
@@ -379,9 +428,12 @@ download (`--proto =https --proto-redir =https`).
   [trust notice](README.md#trust-notices).
 
 `tingle module source add` belongs to
-[#400](https://github.com/darthjee/tingle/issues/400), which adds its test: the
-`source add` notice is printed on stderr once, when the source is added, and
-later installs from that source print nothing.
+[#400](https://github.com/darthjee/tingle/issues/400), which adds its tests:
+
+- The `source add` notice is printed on stderr once, when the source is added,
+  and later installs from that source print nothing.
+- Adding a source named `path` or `default`, both
+  [reserved](#requirements-on-400), is refused.
 
 ### Argument tests
 
@@ -398,12 +450,11 @@ single top-level folder as in GitHub archives) follows the source tree layout.
 
 > **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
 
-Recording an installed module's version is left to
+The [integrity record](README.md#integrity-record) holds an installed module's
+[origin](#origin-and-trust-notice) and index version. How a user learns a
+module's version is left to
 [#378](https://github.com/darthjee/tingle/issues/378) (version visibility) and
-[#391](https://github.com/darthjee/tingle/issues/391) (metadata). Its
-[origin](#origin-and-trust-notice) must be recorded; only where and how it is
-stored is left to #391 and
-[#385](https://github.com/darthjee/tingle/issues/385).
+[#391](https://github.com/darthjee/tingle/issues/391) (metadata).
 
 > **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 

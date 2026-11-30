@@ -92,14 +92,27 @@ stderr on every run. It is a notice, never a prompt, and it changes neither
 stdout nor the exit status.
 
 The install records the module's [origin](README.md#curation) as `path`. This
-is a requirement: tingle writes the record and keeps it apart from the
-author-written `module.json`, so that a module cannot forge its origin. Where
-and how it is stored belongs to
-[#391](https://github.com/darthjee/tingle/issues/391) (Metadata) and
-[#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
-meaning of "installed").
+is a requirement: tingle stores it as the `source` field of the
+[integrity record](README.md#integrity-record), which is kept apart from the
+author-written `module.json`, so that a module cannot ship a forged origin.
 
-> **Open question:** Do modules inherit the release zip's checksum and `.sha256` sidecar convention, and is a `latest` target ever allowed? (#370, see README.md#open-questions)
+[Integrity](README.md#integrity) depends on how the module arrives
+([#370](https://github.com/darthjee/tingle/issues/370)):
+
+- An install by name is pinned by the index `sha256` and an exact version, never
+  `latest`.
+- A `--path` install gets no checksum: whoever supplies the folder is trusted.
+  It still gets an integrity record, with `source` `path` and `version` and
+  `zip_sha256` `null`, so a later change to the installed files can still be
+  detected. `--path` needs no new flag for this.
+- A `--sha256` option that checks a `--path` directory is rejected: a directory
+  has no natural hash, so it would need a new tree hash format for little value,
+  since whoever holds the folder already holds the bytes being checked. A
+  `MANIFEST` required in the tree is rejected too.
+- `--path` accepting a zip, checked with `--sha256`, is **deferred**: what
+  `--path` accepts belongs to
+  [#385](https://github.com/darthjee/tingle/issues/385) and the flags to
+  [#381](https://github.com/darthjee/tingle/issues/381).
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
@@ -115,7 +128,12 @@ replacement was explicitly requested. With a replacement request:
 
 - the collision check does not count the commands of the module being replaced;
 - the old code is moved to `vendor/.<name>.tingle-old/`, and deleted only after
-  the new map is written.
+  the new map is written;
+- the [integrity record](README.md#integrity-record) is replaced together with
+  the code, also when the origin changes between `--path` and install by name.
+
+Installing the same version and zip hash again is no special case: it is refused
+unless a replacement was requested.
 
 An interrupted replacement can leave the old map pointing at missing or
 different files. See the
@@ -166,7 +184,7 @@ At command level:
 | The argument is a URL (`https://`, `http://`, `git@` or another URL scheme) | Refused, with a message pointing to sources (see [catalog.md](catalog.md#install-argument)). |
 | `vendor/` or `commands/vendor/` absent | Created on demand, after every check passed. |
 | Fresh install interrupted | No command is registered. See the [interruption guarantee](install-guard.md#interruption-guarantee). |
-| Reinstall without a replacement request | Refused. |
+| Reinstall without a replacement request | Refused, also for the same version and zip hash. |
 | Install on a git checkout | The module files are untracked and git-ignored. |
 
 > **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
@@ -186,4 +204,6 @@ At command level:
 - `install --path`: the [trust notice](README.md#trust-notices) goes to stderr,
   stdout and the exit status are unaffected, and there is no prompt, even
   without a TTY.
-- `install --path` records the origin `path`.
+- `install --path` writes an
+  [integrity record](README.md#integrity-record) with `source` `path` (the
+  recorded origin), and `version` and `zip_sha256` `null`.

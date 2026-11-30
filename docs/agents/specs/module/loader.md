@@ -36,6 +36,11 @@ runs on bash 3.2. With `set -u`, bash 3.2 fails on the expansion of an empty
 array ([D2](technical-checks.md#d2-set--u-and-empty-arrays)), so no expansion
 of a possibly empty array may abort the hub.
 
+The loader, `--help` and completion **never read or hash** a module's
+[integrity record](README.md#integrity-record),
+`vendor/<name>/.tingle-integrity.json`
+([#370](https://github.com/darthjee/tingle/issues/370)).
+
 ## The two loops
 
 Core maps are read by one loop, vendor maps by a second loop that runs after
@@ -372,6 +377,7 @@ file: 3 `jq` calls with the released maps, against 6 today
 | Vendor `path` missing on disk | Registered; execution fails with the shell's own error. |
 | Vendor command without `completion.<ext>` | Native file and folder completion, unchanged. |
 | Vendor command completion prints `__tingle_files__` | The existing sentinel fallback applies, unchanged. |
+| Integrity record of a module missing or corrupt | No effect: the loader never reads it. |
 | Core map not a valid command map | Exit 1 with the "failed to parse" error. |
 | No core map | Exit 1 with "no command mapping files found". |
 
@@ -435,3 +441,8 @@ Completion:
 - With a vendor map present, its names are completed.
 - A vendor map skipped by the hub is not completed.
 - No loader warning reaches the terminal during completion.
+
+Integrity record:
+
+- Deleting or corrupting a module's `.tingle-integrity.json` changes nothing in
+  dispatch, `--help` or completion.
