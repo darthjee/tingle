@@ -153,7 +153,7 @@ anything is written.
 
 No guard exists for the topics below. Each answer may add one.
 
-> **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
+No signature guard: signing is deferred (see [Signing](README.md#signing)).
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
 

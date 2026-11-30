@@ -114,8 +114,6 @@ author-written `module.json`, so that a module cannot ship a forged origin.
   [#385](https://github.com/darthjee/tingle/issues/385) and the flags to
   [#381](https://github.com/darthjee/tingle/issues/381).
 
-> **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
-
 `install` never runs a package manager; the module tree is installed as is
 ([Runtime dependencies](README.md#runtime-dependencies)).
 
