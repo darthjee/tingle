@@ -41,4 +41,4 @@ folder.
 
 | Topic | Specs | Parent issue | Sub-issues |
 |---|---|---|---|
-| `module` | [specs](specs/module/README.md) | [#364](https://github.com/darthjee/tingle/issues/364) | #367, #368, #369–#383, #385–#398, #400, #401 |
+| `module` | [specs](specs/module/README.md) | [#364](https://github.com/darthjee/tingle/issues/364) | #367, #368, #369–#383, #385–#398, #400, #401, #408, #410 |
