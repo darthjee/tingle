@@ -138,7 +138,7 @@ the integrity record must ship with the first `install` (#395), so that
 "Missing integrity record" is never raised for a legitimately installed module.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #372, #374, #376, #377, #379, #380, #383, #403 and Release
+only): #371, #372, #374, #376, #377, #379, #380, #383, #403, #408 and Release
 guard (#392). Runtime dependencies (#373) are resolved and add no work: the
 module tree is staged, replaced and removed as one unit. Docker dependencies
 (#375) are resolved and add no work, since tingle ignores images.
