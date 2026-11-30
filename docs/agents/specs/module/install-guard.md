@@ -155,9 +155,12 @@ No guard exists for the topics below. Each answer may add one.
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
-> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
-
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+
+No guard exists for [Docker images](README.md#docker-images) either, and this is
+settled ([#375](https://github.com/darthjee/tingle/issues/375)): tingle ignores
+them. A check on declared image references was rejected, because a declaration
+does not bind what the entry point runs.
 
 ## Write procedure
 
