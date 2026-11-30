@@ -47,9 +47,9 @@ Distribution is answered by [catalog.md](catalog.md)
 local catalog. The format of the sources and of their index belongs to
 [#400](https://github.com/darthjee/tingle/issues/400).
 
-Out of scope: signing (#372), runtime dependency management, and enabling or
-disabling a module without removing it. Curation covers only tingle's default
-source (see [Curation](#curation)).
+Out of scope: signing (deferred, #372), runtime dependency management, and
+enabling or disabling a module without removing it. Curation covers only
+tingle's default source (see [Curation](#curation)).
 
 ## Feature specs
 
@@ -138,10 +138,11 @@ the integrity record must ship with the first `install` (#395), so that
 "Missing integrity record" is never raised for a legitimately installed module.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #372, #374, #376, #377, #379, #380, #383, #403, #408 and Release
-guard (#392). Runtime dependencies (#373) are resolved and add no work: the
-module tree is staged, replaced and removed as one unit. Docker dependencies
-(#375) are resolved and add no work, since tingle ignores images.
+only): #371, #374, #376, #377, #379, #380, #383, #403, #408 and Release guard
+(#392). Runtime dependencies (#373) are resolved and add no work: the module
+tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
+resolved and add no work, since tingle ignores images. Signing (#372) is
+deferred and adds no work.
 
 The loader can start first, as soon as #382 and Map reading edge cases (#388)
 are resolved. The install guard chain has the most blockers and in practice sets
@@ -878,11 +879,12 @@ Sources, which [install by name](catalog.md) relies on, are trusted as well:
 - An ambiguity rule that refuses a bare name unless it is written
   `<source>/<name>` (#400) also stops an added source from silently taking the
   place of a module in the default source.
-- Known limitations, left to
-  [#372](https://github.com/darthjee/tingle/issues/372) (signing): a source
-  that serves an old or frozen index (a rollback or freeze attack) cannot be
-  detected, and an index is only as trustworthy as the HTTPS connection it came
-  over.
+- Accepted limitations while signing is deferred
+  ([#372](https://github.com/darthjee/tingle/issues/372); prerequisite
+  [#412](https://github.com/darthjee/tingle/issues/412); see
+  [Signing](#signing)): a source that serves an old or frozen index (a rollback
+  or freeze attack) cannot be detected, and an index is only as trustworthy as
+  the HTTPS connection it came over.
 
 See [Trust and hardening](catalog.md#trust-and-hardening).
 
@@ -1001,9 +1003,9 @@ Covered:
 Not covered:
 
 - a malicious or compromised source, whose index picks both the URL and the
-  hash ([#372](https://github.com/darthjee/tingle/issues/372));
-- an index rollback or freeze
-  ([#372](https://github.com/darthjee/tingle/issues/372));
+  hash (accepted while signing is deferred, see [Signing](#signing));
+- an index rollback or freeze (accepted while signing is deferred, see
+  [Signing](#signing));
 - a deliberate local attacker with write access to `vendor/`, who can rewrite
   the record too;
 - a `--path` source: there is no reference hash, and whoever supplied the folder
@@ -1159,10 +1161,11 @@ in the default index. The mechanism belongs to
 [#400](https://github.com/darthjee/tingle/issues/400) (index format); what the
 pinned hash guarantees is set under [Integrity](#integrity).
 
-Curation does not depend on signing, but until
-[#372](https://github.com/darthjee/tingle/issues/372) is answered, the curation
-promise is only as strong as the HTTPS connection to the tingle repository (the
-known limitation listed above).
+Curation does not depend on signing. While signing is deferred
+([#372](https://github.com/darthjee/tingle/issues/372),
+[#412](https://github.com/darthjee/tingle/issues/412)), the curation promise is
+only as strong as the HTTPS connection to the tingle repository (see
+[Signing](#signing)).
 
 **Edge cases.** An installed module does not track its source after install (its
 origin record only says where it came from). [`list`](module-list.md) never
@@ -1250,8 +1253,6 @@ images a module may use.
   [#391](https://github.com/darthjee/tingle/issues/391)).
 
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
-
-> **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
 
 ## Backward compatibility
 
@@ -1447,7 +1448,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
 | Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
@@ -1498,3 +1498,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Curation | Only the default source (the tingle repository, author-only) is curated; other sources and `--path` are the user's trust decision. See [Curation](#curation). | [#371](https://github.com/darthjee/tingle/issues/371) |
 | Integrity | Index `sha256` only, no mutable versions, and a tingle-computed integrity record for drift detection. See [Integrity](#integrity). | [#370](https://github.com/darthjee/tingle/issues/370) |
 | Docker dependencies | Modules may run Docker images from their entry point and tingle ignores them; the default source uses only pinned `darthjee/*` images and the hardening profile. See [Docker images](#docker-images). | [#375](https://github.com/darthjee/tingle/issues/375) |
+| Signing | Explicitly deferred until tingle's own release is signed ([#412](https://github.com/darthjee/tingle/issues/412)); modules carry no signature. See [Signing](#signing). | [#372](https://github.com/darthjee/tingle/issues/372) |
