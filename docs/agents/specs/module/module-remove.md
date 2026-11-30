@@ -70,6 +70,13 @@ touches a path outside its manifest.
 `~/.tingle/<name>/` in place
 ([Runtime dependencies](README.md#runtime-dependencies)).
 
+`remove` never deletes Docker images from the local cache. Another module, or
+the core, may use the same image, and tingle does not know which images a module
+used. Removing a module's images is explicitly deferred to
+[#410](https://github.com/darthjee/tingle/issues/410) and, if it is added, must
+be opt-in, never the default behaviour (see
+[Images left in the cache](README.md#images-left-in-the-cache)).
+
 > **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
 
 ## Exit codes

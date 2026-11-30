@@ -86,7 +86,14 @@ tingle has no `--version` option today.
 
 > **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
 
-> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
+`list` does not read or show a module's
+[Docker images](README.md#docker-images)
+([#375](https://github.com/darthjee/tingle/issues/375)). Whether a module may
+declare them is decided with
+[#374](https://github.com/darthjee/tingle/issues/374) and
+[#391](https://github.com/darthjee/tingle/issues/391). Any such declaration stays
+optional and informational, and a module without one is never refused for that
+reason.
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
 

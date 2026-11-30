@@ -138,9 +138,10 @@ the integrity record must ship with the first `install` (#395), so that
 "Missing integrity record" is never raised for a legitimately installed module.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #372, #374, #375, #376, #377, #379, #380, #383, #403 and Release
+only): #371, #372, #374, #376, #377, #379, #380, #383, #403, #408 and Release
 guard (#392). Runtime dependencies (#373) are resolved and add no work: the
-module tree is staged, replaced and removed as one unit.
+module tree is staged, replaced and removed as one unit. Docker dependencies
+(#375) are resolved and add no work, since tingle ignores images.
 
 The loader can start first, as soon as #382 and Map reading edge cases (#388)
 are resolved. The install guard chain has the most blockers and in practice sets
@@ -257,7 +258,7 @@ Modules are self-contained
   needs lives outside `vendor/<name>/`, so the tree is still staged, replaced
   and removed as one unit.
 - Native or per-platform dependencies (C-extension wheels, npm native addons) go
-  through a Docker image
+  through a [Docker image](#docker-images)
   ([#375](https://github.com/darthjee/tingle/issues/375)). tingle does not check
   this.
 - A shipped venv is not supported: it holds absolute paths and symlinks to the
@@ -281,9 +282,146 @@ Modules are self-contained
 
 > **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
 
-> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
-
 > **Open question:** How does tingle enforce the interpreter and library versions a module needs? (#403, see README.md#open-questions)
+
+### Docker images
+
+These rules cover the Docker images that a module uses
+([#375](https://github.com/darthjee/tingle/issues/375)).
+
+#### Permission
+
+A module may run one or more Docker images from its entry point, for native,
+per-platform or heavy dependencies. Docker is never required for pure-Python or
+pure-JavaScript libraries: bundling inside `vendor/<name>/` stays the primary
+route.
+
+#### What tingle does
+
+tingle ignores Docker images. At install, `list`, update, `remove` and run time,
+tingle neither knows nor checks which images a module uses. The module's entry
+point owns its Docker preflight, pull and run, and tingle never runs the
+container.
+
+- Whether a module may declare its images, and whether tingle reads that
+  declaration, is decided with
+  [#374](https://github.com/darthjee/tingle/issues/374) (runtime dependencies in
+  general) and [#391](https://github.com/darthjee/tingle/issues/391)
+  (`module.json` schema). Any declaration stays optional and informational, as
+  `module.json` itself is optional: a module without one is never refused for
+  that reason.
+- A check on declared image references was rejected, because a declaration does
+  not bind what the entry point runs.
+
+#### Namespace
+
+The rule is split by the module's [origin](#curation):
+
+- A module in the **default source** uses only `darthjee/*` images: either
+  [core images](#core-images) or module images published by the tingle author.
+  This is a [curation](#curation) rule, checked when the module is reviewed into
+  the default source, not by tingle's code.
+- A module from an **added source** or from `--path` may use images from any
+  registry or namespace. Installing such a module already means trusting it to
+  run code as you (see [Trust notices](#trust-notices)), and an image it pulls
+  is more of that code.
+
+These specs set no release path for publishing module images under `darthjee/`.
+A future default-source module with native needs raises that in its own issue.
+
+#### Tags and pins
+
+This covers the images a module owns and the third-party images it uses.
+[Core images](#core-images) have their own rule.
+
+- **Default source** (curation rules, checked when the module is reviewed in,
+  not by tingle's code):
+  - every image reference is pinned: an explicit, non-moving tag or a digest.
+    `latest`, an untagged reference or any other moving tag is refused in review;
+  - a module image published by the tingle author is tagged with the module's
+    version (`<image>:<module version>`). This carries the core convention (the
+    tag is the release version) to module level: the module and its image move
+    together, and the image's version can be read from the module's version
+    ([#378](https://github.com/darthjee/tingle/issues/378),
+    [#391](https://github.com/darthjee/tingle/issues/391)).
+- **Added sources and `--path`:** pinning is strongly recommended, and pinning
+  by digest for third-party registries. tingle does not check it: the reference
+  lives in the module's entry point, which tingle never reads.
+
+This is consistent with the [no mutable versions](#no-mutable-versions) rule for
+module versions ([#370](https://github.com/darthjee/tingle/issues/370)).
+
+#### Core images
+
+A module may use a core image (`darthjee/tingle`, `darthjee/tingle_rubycritic`,
+`darthjee/tingle_js_complexity` or `darthjee/tingle_php_complexity`) only
+through an explicit, pinned reference: a release tag
+(`darthjee/tingle:1.4.0`) or a digest. It must never use a version derived from
+the installed tingle. The same rule covers using a core image as a base
+(`FROM darthjee/tingle:<tag>`) in a module's own image.
+
+- **tingle promises** that a published `darthjee/*:<tag>` is never re-pushed or
+  removed, and it offers modules no `latest` or other moving tag.
+  [`scripts/release_image.sh`](../../../../scripts/release_image.sh) publishes
+  only `<image>:<tingle version>`, with no `latest`. Which tags the promise
+  covers is set under [Backward compatibility](#backward-compatibility).
+  Enforcing it in the release script is
+  [#409](https://github.com/darthjee/tingle/issues/409).
+- **tingle does not promise** the contents of the next release's image (tool set,
+  user, entrypoint, hardening). Moving to a newer tag is the module author's
+  call. The contents of each tag stay documented in the `tingle-*-image.md`
+  files under [`docs/agents/`](../../).
+- **`shell/linux/VERSION` is not part of the module contract.** Core uses it to
+  resolve its own image; modules must not read it. Whether any other core file or
+  helper is public API for modules is an open question
+  ([#408](https://github.com/darthjee/tingle/issues/408)).
+
+> **Open question:** May a module call core helpers (`docker_run.sh`, `DockerRunner`, …), and does that make them public API? (#408, see README.md#open-questions)
+
+#### Hardening profile
+
+This is the recommended `docker run` profile. It mirrors what core's
+`docker_check` does:
+
+1. `--rm`, with list-form arguments only (never built through a shell string);
+2. an explicit `docker pull` with progress on stderr, then `--pull never` at run
+   time;
+3. `--network none` unless the module truly needs the network;
+4. `--security-opt no-new-privileges`;
+5. `--user <uid>:<gid>` of the calling user;
+6. host paths mounted read-only (`:ro`) unless the module must write, and only
+   the paths it needs;
+7. never `--privileged`, `--network host`, `--pid host`, added capabilities, or
+   a mount of the Docker socket;
+8. a pinned image reference (see [Tags and pins](#tags-and-pins) and
+   [Core images](#core-images)).
+
+Who it binds:
+
+- **Default source:** it is a review requirement. A deviation (for example a
+  module that needs the network) is justified in the module's review and
+  documented in its guide.
+- **Added sources and `--path`:** it is recommended to module authors. tingle
+  does not check it.
+
+#### Images left in the cache
+
+- [`tingle module remove`](module-remove.md) and module update never delete
+  Docker images from the local cache, just as `~/.tingle/<name>/` is left in
+  place. Several modules may pin the same image and share it in the cache, and
+  tingle does not know which images a module used.
+- Removing a module's images (for example through a declared image list and an
+  opt-in `remove` option) is deferred to
+  [#410](https://github.com/darthjee/tingle/issues/410). If it comes, it must be
+  opt-in, never the default behaviour of `tingle module remove`.
+
+#### Docker environment
+
+- There is no Docker-in-Docker, as in core: module images assume the host's
+  `docker`. Without one, for example when tingle itself runs inside a container,
+  the module command fails at run time.
+- A Docker replacement (Podman, a `docker` alias or shim) is not supported or
+  promised. Whatever answers to `docker` on `PATH` is used, as in core.
 
 ### Alternatives considered
 
@@ -303,6 +441,63 @@ Modules are self-contained
   the only route:** it requires Docker for a small pure library. Docker stays the
   route for native or heavy needs
   ([#375](https://github.com/darthjee/tingle/issues/375)).
+
+#### Docker image alternatives
+
+The alternatives considered for [Docker images](#docker-images)
+([#375](https://github.com/darthjee/tingle/issues/375)).
+
+Namespace:
+
+- **Every module image under `darthjee/`.** **Rejected:** it blocks third-party
+  authors from shipping native modules unless the tingle author publishes images
+  for them, and tingle cannot enforce it because it never sees what a module's
+  entry point runs.
+- **Any registry for every module, default source included.** **Rejected:**
+  default-source modules, which are part of tingle, could then run images that
+  the tingle author does not control.
+
+Tags and pins:
+
+- **Unrestricted tags** (the author's call, `latest` included). **Rejected:** a
+  module could change behaviour with no update, and the same module version could
+  run different code on two machines.
+- **Digest only.** **Rejected as the rule:** hard to read and to bump. Its
+  benefit, protection against re-pushed tags on third-party registries, is kept
+  as guidance.
+- **A version-matched tag required for every module.** **Rejected:** tingle
+  cannot check it for third-party modules, and it would force a release
+  discipline on outside authors. It stays the convention for default-source
+  module images.
+
+Core images:
+
+- **Forbidding core images** (modules must ship their own). **Rejected:** it
+  duplicates work for modules that only need the GNU tools core already ships,
+  and tingle cannot enforce it because it never sees what a module's entry point
+  runs.
+- **Tracking the installed tingle's version** (the module resolves the tag from
+  `shell/linux/VERSION`, as core does). **Rejected:** it turns every image's
+  contents into a public API across releases, so any image change in a release
+  can break modules, and it ties modules to a core file path.
+
+What tingle does:
+
+- **An informational declaration now.** **Deferred** to
+  [#374](https://github.com/darthjee/tingle/issues/374) and
+  [#391](https://github.com/darthjee/tingle/issues/391), which own declarations
+  and the `module.json` schema.
+- **Install-time checks on a declaration** (refuse `latest`, warn when Docker is
+  missing). **Rejected:** the pin check proves nothing about what the entry point
+  runs, and a Docker check at install is wrong because the user may install
+  Docker later. tingle does not check interpreters at install either.
+- **Pre-pull at install.** **Rejected:** install would need network and Docker,
+  become slow, and need a new guard chain step with rollback. These are the same
+  reasons that running `pip` and `npm` at install is deferred.
+- **tingle runs the container** (the hub runs `docker run` from a declared image
+  and command, with hardening enforced). **Rejected:** a large new public API in
+  the hub, and it only constrains modules that opt in, since a module can still
+  call `docker` itself.
 
 ## Precedence
 
@@ -886,6 +1081,20 @@ modules *verified*, *safe*, *approved* or *audited*; they say "maintained by
 the tingle author". Curation does not turn the install checks into a security
 boundary.
 
+**Docker images.** For a default-source module that uses
+[Docker images](#docker-images), that same code review checks the following
+([#375](https://github.com/darthjee/tingle/issues/375)):
+
+- it uses only `darthjee/*` images ([namespace](#namespace));
+- every image reference is [pinned](#tags-and-pins): an explicit, non-moving tag
+  or a digest, never `latest`, an untagged reference or any other moving tag;
+- a module image published by the tingle author is tagged with the module's
+  version;
+- it follows the [hardening profile](#hardening-profile). A deviation is
+  justified in the module's review and documented in its guide.
+
+These are review rules, not install checks: tingle's code checks none of them.
+
 **Released with tingle.** Default-source modules follow tingle's release
 process: when the author publishes, their zips are built and pinned by `sha256`
 in the default index. The mechanism belongs to
@@ -929,6 +1138,10 @@ missing from the cache still produces no finding.
   notes and needs the matching version bump.
 - **Maintainer unavailable.** Nothing special: the default source shares
   tingle's own fate. A fork can publish its own source.
+- **The Docker image rules change.** If the [namespace](#namespace) or
+  [pinning](#tags-and-pins) rules change later, modules already in the default
+  source are reviewed again, not grandfathered. Nothing needs grandfathering
+  today: the default source holds no modules yet.
 
 A user-added source offering a name that the default source also offers is not
 a curation matter: the ambiguity rule of
@@ -962,11 +1175,25 @@ prints no extra notice. Warning on every non-default install was rejected
 (noise that asks again for consent already given), and so was never warning (it
 relies on the guide alone).
 
+"Run code as you" already covers Docker images, so neither notice mentions them
+([#375](https://github.com/darthjee/tingle/issues/375)). Any module's code,
+whether it uses an image of its own or not, can call `docker` if the user can,
+and a module can then do anything Docker can. On Linux, membership of the
+`docker` group is root-equivalent. [Docker images](#docker-images) says which
+images a module may use.
+
+- **Adding images to the notice** ("…to run code and Docker images as you") was
+  rejected: tingle does not know whether a module uses images, so it would print
+  for every module, and it would suggest that images are a separate risk tier
+  when they are not.
+- **A conditional notice** for a module that declares an image is deferred until
+  a declaration exists
+  ([#374](https://github.com/darthjee/tingle/issues/374),
+  [#391](https://github.com/darthjee/tingle/issues/391)).
+
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
 > **Open question:** Do modules carry a signature, and who verifies it? (#372, see README.md#open-questions)
-
-> **Open question:** May a module require a Docker image, and must that image sit under the `darthjee/` namespace? (#375, see README.md#open-questions)
 
 ## Backward compatibility
 
@@ -1003,6 +1230,23 @@ are handled differently.
   tingle reserves those names (see [Integrity](#integrity)).
 
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+
+### Core images and trust notices
+
+- Modules change nothing for the core commands that use an image (`linux`, and
+  the `rubycritic`, `js_complexity` and `php_complexity` subcommands of
+  `code_check`). Core still resolves `<repo>:<VERSION>` from
+  `shell/linux/VERSION`, `--image` is unchanged, and core image contents stay
+  free to change between releases: [Core images](#core-images) promises modules
+  nothing about them
+  ([#375](https://github.com/darthjee/tingle/issues/375)).
+- The promise that a published `darthjee/*:<tag>` is never re-pushed or removed
+  covers every tag published from the first release that ships the module system
+  onward. Older tags are kept in practice but not promised. Enforcing the promise
+  belongs to [#409](https://github.com/darthjee/tingle/issues/409).
+- The wording of the [trust notices](#trust-notices) is settled before the module
+  system ships. After that, the stderr lines are stable in meaning, but their
+  exact text is not a machine-readable contract.
 
 ### Updater interaction
 
@@ -1075,7 +1319,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -1147,7 +1391,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 |---|---|---|---|
 | Signing | Do modules carry a signature, and who verifies it? | [#372](https://github.com/darthjee/tingle/issues/372) | trust model, install guard chain |
 | Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
-| Docker dependencies | May a module require a Docker image, and must that image sit under the `darthjee/` namespace? | [#375](https://github.com/darthjee/tingle/issues/375) | trust model, install guard chain, metadata |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
@@ -1186,6 +1429,7 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Ambiguous names | Is `<source>/<name>` required or optional when two sources offer the same module name? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, trust model, `install` |
 | Private sources | How does tingle authenticate to a private source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
 | Version enforcement | How does tingle enforce the interpreter and library versions a module needs? | [#403](https://github.com/darthjee/tingle/issues/403) | `install`, `list`, loader, metadata |
+| Core helpers | May a module call core helpers (`docker_run.sh`, `DockerRunner`, …), and does that make them public API? | [#408](https://github.com/darthjee/tingle/issues/408) | runtime dependencies, backward compatibility |
 
 ### Resolved
 
@@ -1195,3 +1439,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
 | Curation | Only the default source (the tingle repository, author-only) is curated; other sources and `--path` are the user's trust decision. See [Curation](#curation). | [#371](https://github.com/darthjee/tingle/issues/371) |
 | Integrity | Index `sha256` only, no mutable versions, and a tingle-computed integrity record for drift detection. See [Integrity](#integrity). | [#370](https://github.com/darthjee/tingle/issues/370) |
+| Docker dependencies | Modules may run Docker images from their entry point and tingle ignores them; the default source uses only pinned `darthjee/*` images and the hardening profile. See [Docker images](#docker-images). | [#375](https://github.com/darthjee/tingle/issues/375) |
