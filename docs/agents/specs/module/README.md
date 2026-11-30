@@ -56,7 +56,7 @@ source (see [Curation](#curation)).
 | Spec | Feature | Sub-issue | Summary |
 |---|---|---|---|
 | [loader.md](loader.md) | Loader | [#393](https://github.com/darthjee/tingle/issues/393) | `register_core_map`, `register_vendor_map` (all or nothing), `read_command_map`, the hidden `commands` verb, the `Modules:` help section and completion asking the hub. |
-| [install-guard.md](install-guard.md) | Install guard chain | [#394](https://github.com/darthjee/tingle/issues/394) | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, writability check. |
+| [install-guard.md](install-guard.md) | Install guard chain | [#394](https://github.com/darthjee/tingle/issues/394) | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, reserved `.tingle-*` entry refusal, the integrity record, writability check. |
 | [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules, their commands and metadata, and the inconsistencies it flags. |
 | [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory (`--path`), and the `tingle module` command registration. |
 | [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |

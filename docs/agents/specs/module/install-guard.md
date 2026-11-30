@@ -70,7 +70,7 @@ this order. The first failure stops the chain.
 | 6 | The `path` rule | a `path` fails `command_path_is_safe "<name>" "<path>"` |
 | 7 | Referenced files | a referenced file does not exist, is not a regular file, or is not executable |
 | 8 | Symlinks | the module source tree contains a symlink, anywhere |
-| 9 | Reserved entries | a top-level entry of the module source tree has a name starting with `.tingle-`, or the name of any file in the tree holds a newline |
+| 9 | Reserved entries | a top-level entry of the module source tree has a name starting with `.tingle-`, or the name of any file or folder in the tree holds a newline |
 | 10 | Writability | the install root is not writable |
 
 A refusal exits with a non-zero status, prints a message on stderr and
@@ -137,9 +137,10 @@ loader never looks at files on disk.
 whose name starts with `.tingle-`: those names are reserved (see
 [Integrity](README.md#integrity-record)). The refusal names the entry, and
 nothing is overwritten, so a record planted in a source tree is never installed.
-A newline in a file name is refused because the integrity record follows the
-rule of the release `MANIFEST`, whose line format cannot represent such a name.
-Spaces are fine.
+A newline in a file or folder name is refused because the integrity record
+follows the rule of the release `MANIFEST`, whose line format cannot represent
+such a name. A folder's name is part of the recorded path of every file under
+it, so folders are checked too. Spaces are fine.
 
 **10. Writability.** An install root that is not writable is refused before
 anything is written.
@@ -249,7 +250,7 @@ What is guaranteed:
 | Valid map, but `main.sh` lacks the execute bit | Refused. |
 | Symlink anywhere in the module source tree | Refused, nothing written. |
 | Source tree holds `.tingle-integrity.json`, or another top-level `.tingle-*` entry | Refused, nothing written; the message names the entry. |
-| A file name in the module source tree holds a newline | Refused, nothing written. |
+| A file or folder name in the module source tree holds a newline | Refused, nothing written. |
 | The same version and zip hash installed again | The normal rule of check 4: refused unless a replacement was requested. |
 | A replacement switches between `--path` and install by name | The normal replacement rule applies. The new record replaces the old one entirely: no old `source`, `version` or `zip_sha256` survives, and no history is kept. |
 | Install root not writable | Refused before anything is written. |
@@ -292,5 +293,5 @@ What is guaranteed:
   steps 4 and 5 leaves an orphan folder whose record matches its files.
 - A replacement swaps the record together with the folder; no field of the old
   record survives, including when the origin changes.
-- A file name holding a newline is refused; a file name holding spaces is
-  recorded correctly.
+- A file name or a folder name holding a newline is refused; a file name holding
+  spaces is recorded correctly.

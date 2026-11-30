@@ -39,6 +39,10 @@ have them:
 
 - source names follow the [module name pattern](README.md#naming), so they
   cannot contain `/` or `@`;
+- `path` is a reserved source name that no source may use, and `default` is
+  reserved for tingle's default source, so no added source may use it: both are
+  [origin](#origin-and-trust-notice) values, and a source with either name would
+  make a recorded origin ambiguous;
 - each index declares a format version (for example a top-level `format: 1`),
   and an unknown major version rejects the whole index;
 - source URLs carry no credentials;
@@ -424,9 +428,12 @@ What these checks guarantee, and what they do not, is set under
   [trust notice](README.md#trust-notices).
 
 `tingle module source add` belongs to
-[#400](https://github.com/darthjee/tingle/issues/400), which adds its test: the
-`source add` notice is printed on stderr once, when the source is added, and
-later installs from that source print nothing.
+[#400](https://github.com/darthjee/tingle/issues/400), which adds its tests:
+
+- The `source add` notice is printed on stderr once, when the source is added,
+  and later installs from that source print nothing.
+- Adding a source named `path` or `default`, both
+  [reserved](#requirements-on-400), is refused.
 
 ### Argument tests
 
