@@ -847,7 +847,7 @@ precedence keep the layout consistent: they stop a module from hijacking a core
 command or another module by accident or by name. They are **not** a security
 boundary against a malicious module, which can do anything its user can.
 
-Two consequences, to be stated in
+Three consequences, to be stated in
 [`architecture.md`](../../architecture.md) and `docs/guides/module.md`:
 
 - Install a module only from a source you would trust to run a script on your
@@ -857,6 +857,8 @@ Two consequences, to be stated in
   `sources/cache/` are as sensitive: whoever can write them decides what
   `install <name>` downloads. On a shared install, all these folders must be
   writable only by the users who are trusted to install modules for everyone.
+- tingle verifies no signatures, including for the default source (see
+  [Signing](#signing)).
 
 Sources, which [install by name](catalog.md) relies on, are trusted as well:
 
@@ -898,8 +900,9 @@ module trustworthy.
   [fetch step](catalog.md#fetch-step-contract)).
 - A `.sha256` sidecar next to a module zip is optional for authors and ignored
   by tingle.
-- There is no module `MANIFEST`. A `MANIFEST` or sidecar file inside a module is
-  an ordinary module file: tingle neither reads it nor gives it any meaning.
+- There is no module `MANIFEST`. A `MANIFEST`, sidecar or signature file
+  (`*.sig`, `*.asc`, `*.minisig`) inside a module is an ordinary module file:
+  tingle neither reads it nor gives it any meaning (see [Signing](#signing)).
 - A `--path` install has no reference hash, so nothing is checked against one.
 
 #### No mutable versions
@@ -1021,6 +1024,61 @@ Not covered:
 - **The loader re-hashing on every invocation:** it breaks the rule that the
   loader stays lightweight, and whoever can edit `vendor/` can edit the record
   too.
+
+### Signing
+
+Module signing is **explicitly deferred**
+([#372](https://github.com/darthjee/tingle/issues/372)). Modules carry no
+signature and tingle verifies none.
+
+A signature is no more trustworthy than the channel that delivered its key. The
+default source's key would ship in the release zip, which is itself unsigned and
+comes over the same GitHub/HTTPS channel. Module signing therefore follows
+signed tingle releases or trust-on-first-use key pinning, tracked in
+[#412](https://github.com/darthjee/tingle/issues/412), and reuses that key and
+tool.
+
+**Accepted limitations while signing is deferred** (#372; prerequisite #412):
+
+- a malicious or compromised source, whose index picks both the zip URL and its
+  `sha256`;
+- an index rollback or freeze;
+- an index that is only as trustworthy as the HTTPS connection it came over.
+
+Anti-rollback measures without a signature (a monotonic `serial`, an `expires`
+field) are not adopted. Key management and a signed serial belong to #412.
+
+**Signature-like files and fields:**
+
+1. A signature file inside a module tree (`*.sig`, `*.asc`, `*.minisig`, …) is
+   an ordinary module file, which tingle neither reads nor gives any meaning.
+2. A signature file hosted next to a module zip or an index is never fetched and
+   is ignored, like the `.sha256` sidecar.
+3. A `signature` field in an index, top-level or per entry, has no meaning to
+   tingle. Whether it is accepted follows the rule of
+   [#400](https://github.com/darthjee/tingle/issues/400) for unknown fields.
+4. The guide (`docs/guides/module.md`) states that tingle verifies no
+   signatures, including for the default source.
+
+**Forward compatibility.** A future signature is expected to be detached from
+the index (for example `<index>.sig`), so deferring signing constrains neither
+the index format (#400) nor older tingle versions.
+
+**Note (non-normative):** top-level `.tingle-*` names in `vendor/<name>/` are
+already reserved for tingle, so a future tingle-written signature record needs
+no layout change.
+
+#### Rejected signing alternatives
+
+- **Signing the index:** the key would arrive through the unsigned release;
+  revisit after #412.
+- **Signing each zip:** the index `sha256` already pins it, so it adds nothing
+  except for an index-less zip install, deferred under
+  [#385](https://github.com/darthjee/tingle/issues/385).
+- **Keyless signing (sigstore/cosign):** a heavy dependency and online checks,
+  and it still trusts GitHub's identity system.
+- **An optional signature that tingle reads:** not adopted, as items 1 to 3
+  above say.
 
 ### Curation
 
