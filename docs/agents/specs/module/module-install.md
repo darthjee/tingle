@@ -147,9 +147,8 @@ author-written `module.json`, so that a module cannot ship a forged origin.
 - `--path` accepting a zip is **explicitly deferred** by
   [#385](https://github.com/darthjee/tingle/issues/385). In this version,
   `--path` takes only a directory: a regular file, such as a zip, is refused by
-  check 0 with
-  `tingle module install: <dir> is not a directory; unzip it and pass the folder`,
-  and nothing is written. Adding it later breaks nothing, since a directory keeps
+  check 0 with the unzip hint (see [Messages](#messages)), and nothing is
+  written. Adding it later breaks nothing, since a directory keeps
   working the same way. If it is added, the intended shape is: unpack with the
   fetch step's code into a temporary folder outside the install root, apply the
   [zip root rule](catalog.md#fetch-step-contract), and record the local zip's

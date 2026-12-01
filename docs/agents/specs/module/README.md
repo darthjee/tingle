@@ -439,9 +439,10 @@ container.
   declaration, is decided with
   [#374](https://github.com/darthjee/tingle/issues/374) (runtime dependencies in
   general) and [#391](https://github.com/darthjee/tingle/issues/391)
-  (`module.json` schema). Any declaration stays optional and informational, as
-  `module.json` itself is optional: a module without one is never refused for
-  that reason.
+  (`module.json` schema). Any declaration stays optional and informational:
+  `module.json` is required only with a string `name`
+  ([#385](https://github.com/darthjee/tingle/issues/385)), and a module without
+  an image declaration is never refused for that reason.
 - A check on declared image references was rejected, because a declaration does
   not bind what the entry point runs.
 

@@ -90,7 +90,7 @@ Alternatives considered:
 |---|---|
 | `commands/vendor/*.json` | the modules and the commands they register |
 | `vendor/<name>/` | orphan folders and referenced files |
-| `vendor/<name>/module.json` | optional metadata |
+| `vendor/<name>/module.json` | metadata (required at install; may be absent from a hand-placed module) |
 | `vendor/<name>/.tingle-integrity.json` | the [integrity findings](#integrity-findings) and the recorded origin |
 | `sources/cache/` | only to compare an installed module's recorded zip hash; never fetched, never refreshed |
 | `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/` | interrupted installs |
@@ -123,7 +123,9 @@ shows `unknown`; tingle never guesses or backfills it. The layout is set in
 
 ### Metadata
 
-`vendor/<name>/module.json` is optional. Its absence is not a finding. It is
+`tingle module install` requires `vendor/<name>/module.json`, with a string
+`name` ([#385](https://github.com/darthjee/tingle/issues/385)), but a module
+placed by hand may lack it. Its absence is not a finding. It is
 the only place for the module author's module-level metadata (version, source,
 description), which never appears as a top-level key of the command map.
 

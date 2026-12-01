@@ -131,11 +131,14 @@ source:
 
 Check 0 runs first. It looks only at paths and reads nothing in the source, so
 a dangerous source is refused before its map is parsed. It also refuses a
-source that does not exist or is not a directory. The refusals are:
+source that does not exist or is not a directory. It has three refusals,
+whose exact texts are in [module-install.md](module-install.md#messages):
 
-- `tingle module install: <dir> overlaps the install root <root>; use a folder outside it`
-- `tingle module install: <dir> is not a directory` (a missing path, or anything other than a regular file)
-- `tingle module install: <dir> is not a directory; unzip it and pass the folder` (a regular file, such as a zip: zip support for `--path` is [deferred](module-install.md#behaviour))
+- the source overlaps the install root;
+- the source is missing, or is anything other than a directory or a regular
+  file;
+- the source is a regular file, such as a zip: the text adds the unzip hint, as
+  zip support for `--path` is [deferred](module-install.md#behaviour).
 
 For install by name, the fetch step unpacks into a temporary folder outside the
 install root (see the [fetch step contract](catalog.md#fetch-step-contract)),
@@ -152,13 +155,14 @@ Check 0 alternatives considered:
 **Snapshot step.** It runs between check 0 and check 1 and is not a numbered
 check. It walks the source tree once and refuses:
 
-- a special file (FIFO, socket, block or character device):
-  `tingle module install: <entry> is not a regular file or folder`. Reading a
-  FIFO while hashing would hang the install, and none of them belongs in a
-  module;
-- an entry that is not readable, or a folder that cannot be read or entered:
-  `tingle module install: <entry> is not readable; fix its permissions`. The
-  failure is caught before anything is written, not halfway through staging.
+- a special file (FIFO, socket, block or character device). Reading a FIFO
+  while hashing would hang the install, and none of them belongs in a module;
+- an entry that is not readable, or a folder that cannot be read or entered.
+  The failure is caught before anything is written, not halfway through
+  staging.
+
+Both refusals name the entry; their exact texts are in
+[module-install.md](module-install.md#messages).
 
 It then copies the tree with `cp -RP` into a private `mktemp -d` folder outside
 the install root. A copy that fails partway (for example the disk is full, or
@@ -177,8 +181,8 @@ Snapshot alternatives considered:
 | A size limit on the tree | Bundled libraries make any limit arbitrary. Hashing and copying cost time in proportion to the tree's size, which is accepted. Zip bomb limits for sources belong to the [fetch step](catalog.md#fetch-step-contract) (#401). |
 
 **1. The command map.** The map is `commands.json` at the root of the tree; a
-missing `commands.json`, or one that is not a regular file, is refused before
-any parse. The check refuses every map that the loader would
+missing `commands.json` is refused before any parse, and a folder of that name
+does not parse. The lookup is by exact name. The check refuses every map that the loader would
 reject as `not a valid command map` (see the
 [map reading contract](README.md#map-reading-contract)). It is stricter than
 the loader about `short_help`, which the loader replaces with
@@ -191,8 +195,8 @@ the loader about `short_help`, which the loader replaces with
 > **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
 
 **2. Names.** The module name is the `name` key of `module.json`, at the root
-of the tree. A missing `module.json`, one that is not a regular file, or one
-that holds no string `name`, is refused. #385 owns only this constraint; every
+of the tree. A missing `module.json`, one that does not parse (a folder of that
+name, for example), or one that holds no string `name`, is refused. #385 owns only this constraint; every
 other key of `module.json` and the rest of its validation belong to
 [#391](https://github.com/darthjee/tingle/issues/391). The name must then match
 the module name pattern.
@@ -237,11 +241,9 @@ closed: nothing the user did not agree to is overwritten.
 | no | yes | refused: orphan folder |
 | no | no | proceeds |
 
-The refusals are:
-
-- full module: `tingle module install: <name> is already installed; use --replace to replace it`
-- orphan map: `tingle module install: <name> has an orphan map; use --replace to replace it, or tingle module remove <name>`
-- orphan folder: `tingle module install: <name> has an orphan folder vendor/<name>/; use --replace to replace it, or tingle module remove <name>`
+Each row has its own refusal text (already installed, orphan map, orphan
+folder), set in [module-install.md](module-install.md#messages). The orphan
+texts suggest both `--replace` and `tingle module remove <name>`.
 
 Retrying after an interrupted fresh install therefore needs `--replace`, and the
 orphan-folder message says so. With `--replace`, an orphan half goes through
