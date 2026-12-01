@@ -201,7 +201,8 @@ reuses the installer's existing tools and patterns
 | 5 | Check the file with `tingle_sha256` against the catalog's `sha256`, comparing the full 64-hex strings in lowercase, never a prefix. | refuse, saying the catalog may be stale; no automatic retry or refresh |
 | 6 | Check the zip's contents before unpacking: list the entries (`unzip -Z`) and refuse an absolute path, a `..` component, or a symlink. | refuse |
 | 7 | Unpack into `<work>/tree/`. | refuse |
-| 8 | Hand the module tree to the guard chain, as `--path` would, together with the entry's source, `version` and `sha256`, which the [write procedure](install-guard.md#write-procedure) stores in the [integrity record](README.md#integrity-record). | the guard chain's own rules |
+| 8 | Choose the module source tree inside `<work>/tree/` with the [zip root rule](#zip-root-rule). | refuse, nothing written |
+| 9 | Hand the chosen tree to the guard chain, as `--path` would, together with the entry's source, `version` and `sha256`, which the [write procedure](install-guard.md#write-procedure) stores in the [integrity record](README.md#integrity-record). | the guard chain's own rules |
 
 - The hash is verified (step 5) before `unzip -Z` (step 6) and before unpacking
   (step 7): nothing from an unverified zip is ever parsed.
@@ -214,6 +215,47 @@ reuses the installer's existing tools and patterns
   a tampered file.
 - There is no size cap for now. Modules come from sources the user chose to
   trust; a cap can be added later.
+- The work folder lies outside the install root. Otherwise
+  [check 0](install-guard.md#check-details), which refuses any source that
+  overlaps the install root, would refuse tingle's own fetch
+  ([#385](https://github.com/darthjee/tingle/issues/385)).
+- The chosen tree plays the role of the `--path` snapshot: it is a private copy
+  that only tingle controls. From [check 1](install-guard.md#guard-chain)
+  onwards, `--path` and install by name share one pipeline: the same checks, the
+  same integrity hashes and the same staging, all on that tree.
+- The catalog entry's name must equal the `name` in the chosen tree's
+  `module.json`, which is the module name the guard chain uses
+  ([check 2](install-guard.md#check-details)). A mismatch is refused, and nothing
+  is written, so a source cannot install something under another name.
+
+### Zip root rule
+
+After step 7, the module source tree (see [Layout](README.md#layout)) is chosen
+like this ([#385](https://github.com/darthjee/tingle/issues/385)):
+
+1. If the zip root holds `commands.json`, the zip root is the tree.
+2. Otherwise, if the zip has **exactly one** top-level entry, that entry is a
+   folder, and that folder holds `commands.json`, the folder is the tree. This
+   covers GitHub archives (`repo-<sha>/`).
+3. Otherwise the install is refused, and nothing is written:
+   `tingle module install: <name>: no commands.json at the zip root or in its single top-level folder; the source's zip is malformed`.
+
+- The rule is applied once, at the top level. A nested `a/b/commands.json` is
+  never searched for.
+- If both rule 1 and rule 2 could apply, rule 1 (the zip root) wins.
+- Extra top-level entries, including `__MACOSX/`, make rule 2 ambiguous, so the
+  install is refused. Authors are expected to build clean zips.
+- The chosen folder's own name plays no part: the module name still comes from
+  `module.json`'s `name`.
+- The chosen tree is what the guard chain receives, exactly as for `--path`.
+  The [integrity record](README.md#integrity-record)'s paths are relative to it.
+
+Alternatives considered:
+
+| Rejected | Why |
+|---|---|
+| Zip root only | Simplest, but GitHub's auto-generated archives could not be served as is. |
+| A `root` field in the index entry naming the subfolder | Precise, but it adds a field to #400's index schema, and a wrong value only shows up at install. |
 
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
@@ -271,7 +313,8 @@ download (`--proto =https --proto-redir =https`).
 | A URL that points to moving content (for example `/releases/latest/`) | Not detected. When the target moves, the `sha256` mismatch shows it and the install is refused. |
 | Interrupted, disk full, or `TMPDIR` not writable | The trap removes the work folder; nothing reaches `vendor/`. |
 | The zip holds no valid module tree | The guard chain refuses it, as it would with `--path`. |
-| The module name in the downloaded tree differs from the catalog name | **Refused.** The names must match, so a source cannot install something under another name. |
+| The module name in the downloaded tree (`module.json`'s `name`) differs from the catalog name | **Refused.** The names must match, so a source cannot install something under another name. |
+| No `commands.json` at the zip root or in its single top-level folder, or several top-level entries (including `__MACOSX/`) | Refused by the [zip root rule](#zip-root-rule), nothing written. |
 | The name is already installed and no replacement was requested | **Refused before downloading**, with the "already installed" message, which suggests `--replace`. The guard chain still checks again as the final authority. A replacement is requested with `install --replace` (see [Deferred](#deferred)). |
 
 ## Trust and hardening
@@ -437,6 +480,15 @@ What these checks guarantee, and what they do not, is set under
 - A zip with a `..` entry, an absolute path or a symlink is refused before
   unpacking.
 - A module whose name differs from the catalog entry is refused.
+- Zip root rule ([#385](https://github.com/darthjee/tingle/issues/385)), each
+  refusal with its exact text and nothing written under the install root:
+  - the zip root holds `commands.json`: the root is the tree;
+  - a single top-level folder holds `commands.json`: that folder is the tree;
+  - both the root and a single top-level folder hold `commands.json`: the root
+    wins;
+  - two top-level folders, or a `__MACOSX/` entry next to the folder: refused;
+  - `commands.json` nested two levels deep: refused;
+  - the catalog name differs from `module.json`'s `name`: refused.
 - An already-installed name fails before downloading (checked in the call log).
 - `install --check <name>` with no local catalog: refused with the `refresh`
   suggestion, and no refresh happens (checked in the call log).
@@ -470,10 +522,9 @@ What these checks guarantee, and what they do not, is set under
 
 ## Deferred
 
-Which folder inside the unpacked zip is the module tree (the zip root, or a
-single top-level folder as in GitHub archives) follows the source tree layout.
-
-> **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
+Which folder inside the unpacked zip is the module tree is settled by
+[#385](https://github.com/darthjee/tingle/issues/385): see the
+[zip root rule](#zip-root-rule).
 
 The [integrity record](README.md#integrity-record) holds an installed module's
 [origin](#origin-and-trust-notice) and index version. How a user learns a

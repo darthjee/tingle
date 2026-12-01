@@ -164,8 +164,8 @@ reason.
 
 | Finding | Condition | Recovery |
 |---|---|---|
-| Orphan folder | `vendor/<name>/` has no `commands/vendor/<name>.json` | [`tingle module remove <name>`](module-remove.md) deletes the folder |
-| Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map |
+| Orphan folder | `vendor/<name>/` has no `commands/vendor/<name>.json` | [`tingle module remove <name>`](module-remove.md) deletes the folder, or `tingle module install --replace` replaces it (see [check 4](install-guard.md#check-details)) |
+| Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map, or `tingle module install --replace` replaces it |
 | Missing file | a map entry's `path` does not exist or is not executable | remove the module, or replace it with [`tingle module install --replace --force`](module-install.md#replacement) |
 | Skipped map | the loader skips the map | depends on the reason; `list` says what to do |
 | Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-old/` folder is left under `vendor/` | installing the same name again removes it |
