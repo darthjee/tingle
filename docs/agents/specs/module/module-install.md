@@ -76,22 +76,37 @@ after the positional argument, `--` ends option parsing, and there are no short
 forms.
 
 In this feature's first version, `--path <dir>` is the only accepted form.
-`<dir>` is a local directory containing the module tree. A bare argument is
+`<dir>` is a local directory. A bare argument is
 refused with "install by name is not supported yet".
 [catalog.md](catalog.md#install-argument) adds install by name later, without
 changing `--path`.
 
 The module is installed into the folder of the running tingle.
 
-> **Open question:** Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? (#385, see README.md#open-questions)
+`<dir>` is the module source tree
+([#385](https://github.com/darthjee/tingle/issues/385); see
+[Layout](README.md#layout)):
 
-> **Open question:** Is a source inside the install root refused? (#385, see README.md#open-questions)
+- it holds `commands.json` (the command map) and `module.json` (with a string
+  `name`, the module name) at its root;
+- `<dir>` itself becomes `vendor/<name>/`, with no wrapper folder, and is copied
+  as is, `commands.json` included;
+- it is resolved to a physical path with `pwd -P` before any check, so a
+  trailing slash, `./foo`, `foo/../foo`, a relative path or a symlink to a
+  folder all name the same tree;
+- it must be a directory, and must not overlap the install root: it may not
+  equal it, lie inside it, or contain it (see
+  [check 0](install-guard.md#check-details)).
 
 ## Behaviour
 
 1. The subcommand sources `install/module.sh`.
 2. That helper runs the [guard chain](install-guard.md#guard-chain). Any failed
-   check refuses the install and writes nothing.
+   check refuses the install and writes nothing. After check 0, the source is
+   copied into a private snapshot outside the install root
+   ([snapshot step](install-guard.md#inputs)); the rest of the guard chain and
+   the write procedure read only the snapshot, never `<dir>` again. The snapshot
+   is removed on success, on refusal and under `--check`.
 3. It then runs the [write procedure](install-guard.md#write-procedure): code
    first, the map last.
 
@@ -129,10 +144,20 @@ author-written `module.json`, so that a module cannot ship a forged origin.
   has no natural hash, so it would need a new tree hash format for little value,
   since whoever holds the folder already holds the bytes being checked. A
   `MANIFEST` required in the tree is rejected too.
-- `--path` accepting a zip, checked with `--sha256`, is **deferred**: what
-  `--path` accepts belongs to
-  [#385](https://github.com/darthjee/tingle/issues/385). The surface set by
+- `--path` accepting a zip is **explicitly deferred** by
+  [#385](https://github.com/darthjee/tingle/issues/385). In this version,
+  `--path` takes only a directory: a regular file, such as a zip, is refused by
+  check 0 with the unzip hint (see [Messages](#messages)), and nothing is
+  written. Adding it later breaks nothing, since a directory keeps
+  working the same way. If it is added, the intended shape is: unpack with the
+  fetch step's code into a temporary folder outside the install root, apply the
+  [zip root rule](catalog.md#fetch-step-contract), and record the local zip's
+  hash in `zip_sha256` (recorded, never checked). The surface set by
   [#381](https://github.com/darthjee/tingle/issues/381) has no `--sha256` flag.
+  Accepting zips now was rejected (an unpack path and its tests in the first
+  `--path` implementation, for a convenience nobody needs yet), and so was
+  rejecting them for good (it closes off an easy way for authors to test the
+  exact zip a source will serve).
 
 `install` never runs a package manager; the module tree is installed as is
 ([Runtime dependencies](README.md#runtime-dependencies)).
@@ -147,6 +172,16 @@ form, and for an origin change between `--path` and install by name.
 
 - `--replace` on a module that is not installed is a plain install, so scripts
   can use it idempotently.
+- An orphan map or an orphan folder takes the name, like a full module: without
+  `--replace` the install is refused (see
+  [check 4](install-guard.md#check-details),
+  [#385](https://github.com/darthjee/tingle/issues/385)). With `--replace`, an
+  orphan map is replaced and `--force` has no effect on it; an orphan folder goes
+  through the drift guard like a full module's folder, and with no record, or a
+  missing, corrupt or unknown-`format` record, it needs `--force`.
+- Retrying an interrupted fresh install, which leaves an orphan folder, needs
+  `--replace`. Its record matches its files, so the retry passes the drift guard
+  without `--force`, and the orphan-folder message says to use `--replace`.
 - Downgrades are allowed: `--replace` installs whatever version was asked for.
 - Before anything is written, the
   [drift guard](install-guard.md#replacement-and-the-drift-guard) re-hashes the
@@ -173,8 +208,6 @@ same version is the documented way to repair a drifted module.
 An interrupted replacement can leave the old map pointing at missing or
 different files. See the
 [interruption guarantee](install-guard.md#interruption-guarantee).
-
-> **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (#385, see README.md#open-questions)
 
 > **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
 
@@ -207,6 +240,13 @@ Refusals (stderr):
 | command collision | `tingle module install: command '<cmd>' is already provided by <owner>` (`<owner>` is a module name or `core`) |
 | drift guard | `tingle module install: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to replace it anyway` |
 | invalid name | `tingle module install: invalid module name '<name>'` |
+| orphan map | `tingle module install: <name> has an orphan map; use --replace to replace it, or tingle module remove <name>` |
+| orphan folder | `tingle module install: <name> has an orphan folder vendor/<name>/; use --replace to replace it, or tingle module remove <name>` |
+| source overlaps the install root | `tingle module install: <dir> overlaps the install root <root>; use a folder outside it` |
+| source missing, or not a directory | `tingle module install: <dir> is not a directory` |
+| source is a regular file (such as a zip) | `tingle module install: <dir> is not a directory; unzip it and pass the folder` |
+| unreadable entry in the source | `tingle module install: <entry> is not readable; fix its permissions` |
+| special file in the source | `tingle module install: <entry> is not a regular file or folder` |
 
 Other refusals (guard chain steps, the fetch step, the catalog) use the same
 prefix and the `<what>; <what to do>` shape; their wording is set in the spec
@@ -254,6 +294,12 @@ At command level:
 | `--replace` with the same version and zip hash | Proceeds as a reinstall. With `--force`, this is the documented way to repair a drifted module. |
 | `--replace` over a module whose map the loader skips | The drift guard runs on its folder, then the module is replaced (the fix `list` points to). |
 | Install on a git checkout | The module files are untracked and git-ignored. |
+| `--path foo.zip` | Refused with the unzip hint; nothing written. Zip support for `--path` is explicitly deferred. |
+| Orphan map, without `--replace` | Refused with the orphan-map text; nothing written. |
+| Orphan map, with `--replace` | Replaced; `--force` has no effect. |
+| Orphan folder, without `--replace` | Refused with the orphan-folder text; nothing written. |
+| Orphan folder, with `--replace` | The drift guard checks its record: a matching record (from an interrupted fresh install) is replaced; no record or a bad one needs `--force`. |
+| `<dir>` is the install root, lies inside it (including `vendor/<name>/` or a `.tingle-new` leftover) or contains it | Refused with the overlap text; nothing written. |
 
 > **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
@@ -298,4 +344,28 @@ At command level:
   refusal leaves nothing written.
 - An escape sequence in a file name or in `module.json` is printed with `?` in
   place of each control character.
+- Install source and the meaning of "installed"
+  ([#385](https://github.com/darthjee/tingle/issues/385)), each refusal with its
+  exact text and nothing written under the install root:
+  - `commands.json` missing, `module.json` missing, or no string `name`:
+    refused. After install, `commands.json` and `module.json` are in
+    `vendor/<name>/` and in the integrity record, and the registered map is
+    byte-identical to `commands.json`.
+  - Orphan map and orphan folder without `--replace`: refused with their texts.
+    `--replace` over an orphan map: replaced, `--force` has no effect.
+    `--replace` over an orphan folder from an interrupted fresh install:
+    replaced. Orphan folder with no record or a bad record: refused, then
+    replaced with `--force`.
+  - `<dir>` is the install root, inside `vendor/<name>/`, inside a `.tingle-new`
+    leftover, a parent of the install root, or a symlink leading into it:
+    refused with the overlap text. A missing path and `--path ""`: refused as
+    not a directory.
+  - `--path foo.zip`: refused with the unzip hint.
+  - Trailing slash, `.`, relative path, path with spaces, symlinked `<dir>`:
+    accepted.
+  - A FIFO in the tree: refused without hanging. An unreadable file or folder:
+    refused, with the entry named.
+  - A setuid file in the source is installed without the bit.
+  - The temporary snapshot folder is gone after success, after a refusal and
+    after `--check`.
 - No test needs a `/dev/tty`.

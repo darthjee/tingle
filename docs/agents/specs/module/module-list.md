@@ -90,7 +90,7 @@ Alternatives considered:
 |---|---|
 | `commands/vendor/*.json` | the modules and the commands they register |
 | `vendor/<name>/` | orphan folders and referenced files |
-| `vendor/<name>/module.json` | optional metadata |
+| `vendor/<name>/module.json` | metadata (required at install; may be absent from a hand-placed module) |
 | `vendor/<name>/.tingle-integrity.json` | the [integrity findings](#integrity-findings) and the recorded origin |
 | `sources/cache/` | only to compare an installed module's recorded zip hash; never fetched, never refreshed |
 | `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/` | interrupted installs |
@@ -123,7 +123,9 @@ shows `unknown`; tingle never guesses or backfills it. The layout is set in
 
 ### Metadata
 
-`vendor/<name>/module.json` is optional. Its absence is not a finding. It is
+`tingle module install` requires `vendor/<name>/module.json`, with a string
+`name` ([#385](https://github.com/darthjee/tingle/issues/385)), but a module
+placed by hand may lack it. Its absence is not a finding. It is
 the only place for the module author's module-level metadata (version, source,
 description), which never appears as a top-level key of the command map.
 
@@ -164,8 +166,8 @@ reason.
 
 | Finding | Condition | Recovery |
 |---|---|---|
-| Orphan folder | `vendor/<name>/` has no `commands/vendor/<name>.json` | [`tingle module remove <name>`](module-remove.md) deletes the folder |
-| Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map |
+| Orphan folder | `vendor/<name>/` has no `commands/vendor/<name>.json` | [`tingle module remove <name>`](module-remove.md) deletes the folder, or `tingle module install --replace` replaces it (see [check 4](install-guard.md#check-details)) |
+| Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map, or `tingle module install --replace` replaces it |
 | Missing file | a map entry's `path` does not exist or is not executable | remove the module, or replace it with [`tingle module install --replace --force`](module-install.md#replacement) |
 | Skipped map | the loader skips the map | depends on the reason; `list` says what to do |
 | Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-old/` folder is left under `vendor/` | installing the same name again removes it |
