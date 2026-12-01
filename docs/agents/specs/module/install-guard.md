@@ -37,7 +37,9 @@ procedure that writes it. The command that calls it is in
 | command map | the module's map, installed as `commands/vendor/<name>.json` |
 | module name | `<name>` |
 | install root | the tingle folder being installed into |
-| replacement request | whether an installed module of the same name may be replaced |
+| replacement request | `--replace`: an installed module of the same name may be replaced. On a module that is not installed it is a plain install. |
+| force | `--force`: proceed over drift found by the [drift guard](#replacement-and-the-drift-guard). Only with `--replace` |
+| dry run | `--check`: run every check, write nothing (see [Dry run](#dry-run)) |
 | origin | `path`, or, for an install by name, `default` or `<source name>` with the catalog entry's `version` and `sha256`, all stored in the [integrity record](README.md#integrity-record) |
 
 A `path` of `vendor/<name>/<file>` refers to `<file>` in the module source
@@ -50,10 +52,12 @@ hands the guard chain a local tree exactly as `--path` would, so the guard chain
 itself does not change. The fetch step also hands over the origin, `version` and
 `sha256` that the [write procedure](#write-procedure) records.
 
-> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
-
-That question decides how a replacement is requested. This spec only fixes what
-a replacement does.
+The flags are set by [The `tingle module` surface](README.md#the-tingle-module-surface)
+([#381](https://github.com/darthjee/tingle/issues/381)). `--force` without
+`--replace` is refused before the chain runs, with
+`tingle module install: --force requires --replace`, and nothing is written.
+How the flags reach the functions of `install/module.sh` as arguments belongs to
+[#387](https://github.com/darthjee/tingle/issues/387).
 
 ## Guard chain
 
@@ -72,6 +76,7 @@ this order. The first failure stops the chain.
 | 8 | Symlinks | the module source tree contains a symlink, anywhere |
 | 9 | Reserved entries | a top-level entry of the module source tree has a name starting with `.tingle-`, or the name of any file or folder in the tree holds a newline |
 | 10 | Writability | the install root is not writable |
+| 11 | Drift guard | a replacement was requested, the module is installed, its tree has drifted from its integrity record, and `--force` was not given (see [Replacement and the drift guard](#replacement-and-the-drift-guard)) |
 
 A refusal exits with a non-zero status, prints a message on stderr and
 **writes nothing**: nothing is created, changed or removed, including the
@@ -109,7 +114,9 @@ names the collision.
 
 > **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
-**4. Already installed.** Replacing is never implicit.
+**4. Already installed.** Replacing is never implicit: it needs `--replace`.
+The refusal is
+`tingle module install: <name> is already installed; use --replace to replace it`.
 
 > **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (#385, see README.md#open-questions)
 
@@ -148,6 +155,66 @@ anything is written.
 > **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (#386, see README.md#open-questions)
 
 > **Open question:** Is a source inside the install root refused? (#385, see README.md#open-questions)
+
+### Replacement and the drift guard
+
+Check 11 runs only when `--replace` was given and the module is installed. It
+comes after the name and collision checks and before anything is staged, so a
+refusal writes nothing. It is **fail closed**.
+
+- It re-hashes `vendor/<name>/` against its
+  [integrity record](README.md#integrity-record), using the shared re-hash
+  routine. That routine is introduced by
+  [#395](https://github.com/darthjee/tingle/issues/395), which already hashes
+  files to write the record, and is reused by `remove` (#397) and
+  `tingle module check` (#414). Its interface belongs to
+  [#387](https://github.com/darthjee/tingle/issues/387).
+- **Drift** is a recorded file that has changed or is missing. A recorded path
+  that is no longer a regular file (a folder or a symlink), or is unreadable,
+  counts as changed. Symlinks are never followed.
+- A missing, corrupt or unknown-`format` record is drift. A record with an
+  unsafe path (empty, absolute, holding a `..` component, or resolving through a
+  symlinked folder outside `vendor/<name>/`) is corrupt as a whole, and nothing
+  outside `vendor/<name>/` is read.
+- Extra (unrecorded) files are run-time files, not drift.
+- On drift without `--force`, the replacement is refused and the drifted files
+  are listed on stderr:
+
+  ```
+  tingle module install: <name> has local changes:
+    changed: <file>
+    missing: <file>
+  use --force to replace it anyway
+  ```
+
+  A missing or corrupt record is reported in the same shape, naming the record.
+- With `--force`, the replacement proceeds. `--force` with no drift has no
+  effect.
+- `--replace` with the same version and zip hash proceeds as a reinstall. With
+  `--force`, this is the documented way to repair a drifted module.
+- Re-hashing always reads from disk, with no cache and no size limit; files are
+  hashed in one batch per module.
+
+### Dry run
+
+With `--check`, the chain runs to completion, including the
+[fetch step](catalog.md#fetch-step-contract) for an install by name and the
+drift guard when `--replace` is given, but the
+[write procedure](#write-procedure) does not run.
+
+- The fetch step downloads into a `mktemp -d` folder, which is removed
+  afterwards.
+- Nothing is written under the install root: no folder is created, and no
+  leftover staging folder is removed.
+- The catalog is not refreshed.
+- The trust notice is printed exactly as in a real run.
+- The exit status equals the real run's: 0 when it would succeed, non-zero when
+  it would be refused. Without `--force`, drift is reported as a refusal.
+
+`--check` here is a dry run, not the
+[`tingle module check`](README.md#tingle-module-check) integrity check; the two
+share a word, following `tingle update --check`. What `--check` prints is in
+[module-install.md](module-install.md#messages).
 
 ### Guards that depend on open questions
 
@@ -250,11 +317,17 @@ What is guaranteed:
 | Command name owned by a core command or another installed module | Refused, with a message naming the command and its owner. |
 | Map registers `help`, `resolve`, `commands`, `--help`, an upper-case name or a name with spaces | Refused. |
 | Installed module name installed again without a replacement request | Refused. |
+| `--force` with no drift | Accepted; it has no effect. |
+| Repeated flag (`--replace --replace`) | Accepted, idempotent. |
+| `--check` combined with `--force` | Allowed; reports what the forced run would do. |
+| `--check` on an installed module without `--replace` | Reports the "already installed" refusal and exits non-zero. |
+| `--replace` over a module whose map the loader skips | The drift guard runs on its folder, then the module is replaced (the fix `list` points to). |
+| `--force` without `--replace` | Refused, nothing written. |
 | Valid map, but `main.sh` lacks the execute bit | Refused. |
 | Symlink anywhere in the module source tree | Refused, nothing written. |
 | Source tree holds `.tingle-integrity.json`, or another top-level `.tingle-*` entry | Refused, nothing written; the message names the entry. |
 | A file or folder name in the module source tree holds a newline | Refused, nothing written. |
-| The same version and zip hash installed again | The normal rule of check 4: refused unless a replacement was requested. |
+| The same version and zip hash installed again | The normal rule of check 4: refused unless a replacement was requested. With `--replace`, it proceeds as a reinstall; with `--force` too, it repairs a drifted module. |
 | A replacement switches between `--path` and install by name | The normal replacement rule applies. The new record replaces the old one entirely: no old `source`, `version` or `zip_sha256` survives, and no history is kept. |
 | Install root not writable | Refused before anything is written. |
 | Interrupted while copying | Only `.tingle-new` is left; nothing is registered; the next install removes it first. |
@@ -298,3 +371,22 @@ What is guaranteed:
   record survives, including when the origin changes.
 - A file name or a folder name holding a newline is refused; a file name holding
   spaces is recorded correctly.
+- Installed name without `--replace`: refused with the exact text, nothing
+  written.
+- `--replace` on a module that is not installed: a plain install.
+- `--replace` with a changed recorded file: refused, the file listed on stderr
+  with the exact text, nothing written; with `--force`: replaced.
+- `--replace` with a missing recorded file: refused; with `--force`: replaced.
+- `--replace` with a missing or corrupt record, or an unknown `format`: refused;
+  with `--force`: replaced.
+- `--replace` with only an extra run-time file: replaced (not drift).
+- `--replace` over a record with an absolute, `..`, empty or symlinked-folder
+  path: treated as corrupt, and no file outside `vendor/<name>/` is opened.
+- A recorded path that is a symlink or a folder: reported as changed, never
+  followed.
+- `--force` without `--replace`: refused, nothing written.
+- `--replace` with the same version and zip hash: reinstalled.
+- `--check`: exits with the same status as the real run; the install root is
+  byte-identical afterwards; the temp dir is removed; the catalog is not
+  refreshed; the trust notice is printed.
+- No test needs a `/dev/tty`.

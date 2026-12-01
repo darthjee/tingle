@@ -80,9 +80,16 @@ have them:
 
 ### Future work
 
-- The `search` and `show` subcommands (no issue yet).
+- The `search <term>` subcommand (no issue yet). It is explicitly deferred by
+  [#381](https://github.com/darthjee/tingle/issues/381) (see
+  [Deferred](README.md#deferred)).
 - `list` flagging updates
   ([#378](https://github.com/darthjee/tingle/issues/378)).
+
+`show` is no longer future work: [`tingle module show`](README.md#tingle-module-show)
+is specified in the README and implemented by
+[#415](https://github.com/darthjee/tingle/issues/415). An `upgrade [<name>]`
+subcommand was deferred by #381 in favour of `install --replace <name>`.
 
 ## Install argument
 
@@ -92,6 +99,10 @@ tingle module install <name>                      # catalog lookup
 tingle module install <source>/<name>             # catalog lookup, one source only
 tingle module install <name>@<version>            # reserved: pinning
 ```
+
+`--check`, `--replace` and `--force` apply to every form (see
+[The `tingle module` surface](README.md#the-tingle-module-surface)):
+`tingle module install [--check] [--replace [--force]] <form>`.
 
 - A local directory needs `--path`. A bare argument is always a catalog name,
   never a folder, so what gets installed never depends on the current
@@ -163,6 +174,12 @@ tingle module refresh [<source>]
   the network to refresh it without being asked.
 - `install <name>` resolves the name through the catalog and runs the
   [fetch step](#fetch-step-contract).
+- `install --check` never refreshes the catalog, not even the automatic first
+  refresh. With no local catalog, an install by name is refused with the
+  suggestion to run `tingle module refresh`, the same remedy a real run gives
+  when a name is not found. With a catalog, `--check` runs the fetch step into a
+  `mktemp -d` folder, which is removed afterwards (see
+  [Dry run](install-guard.md#dry-run)).
 
 ## Fetch step contract
 
@@ -255,7 +272,7 @@ download (`--proto =https --proto-redir =https`).
 | Interrupted, disk full, or `TMPDIR` not writable | The trap removes the work folder; nothing reaches `vendor/`. |
 | The zip holds no valid module tree | The guard chain refuses it, as it would with `--path`. |
 | The module name in the downloaded tree differs from the catalog name | **Refused.** The names must match, so a source cannot install something under another name. |
-| The name is already installed and no replacement was requested | **Refused before downloading.** The guard chain still checks again as the final authority. How a replacement is requested is #381's question (see [Deferred](#deferred)). |
+| The name is already installed and no replacement was requested | **Refused before downloading**, with the "already installed" message, which suggests `--replace`. The guard chain still checks again as the final authority. A replacement is requested with `install --replace` (see [Deferred](#deferred)). |
 
 ## Trust and hardening
 
@@ -421,6 +438,13 @@ What these checks guarantee, and what they do not, is set under
   unpacking.
 - A module whose name differs from the catalog entry is refused.
 - An already-installed name fails before downloading (checked in the call log).
+- `install --check <name>` with no local catalog: refused with the `refresh`
+  suggestion, and no refresh happens (checked in the call log).
+- `install --check <name>` with a catalog: the work folder is removed, nothing is
+  written under the install root, and the exit status equals the real run's.
+- `install --replace <name>` over a module installed from another source, or
+  with `--path`: replaced, and the record's `source`, `version` and `zip_sha256`
+  are those of the new install.
 - The work folder is gone after success, after each failure, and after
   SIGINT/SIGTERM.
 - An install from the default source records the origin `default`, and one from
@@ -466,10 +490,12 @@ Locking against concurrent `install`, `remove` and `tingle update` is left to
 
 > **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
-How a replacement is requested is left to
-[#381](https://github.com/darthjee/tingle/issues/381).
-
-> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+A replacement is requested with `install --replace`, for `<name>` and
+`<source>/<name>` as for `--path`, and a
+[drift guard](install-guard.md#replacement-and-the-drift-guard) refuses it over
+local changes unless `--force` is given. This is settled by
+[#381](https://github.com/darthjee/tingle/issues/381); see
+[The `tingle module` surface](README.md#the-tingle-module-surface).
 
 Two parts of [curation](README.md#curation) are explicitly deferred
 ([#371](https://github.com/darthjee/tingle/issues/371)):

@@ -18,10 +18,71 @@ tingle module list
 
 `list` reports what is installed and what is inconsistent. It changes nothing.
 
-> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+`list` takes no flag. It never re-hashes a file: the integrity check is
+[`tingle module check`](README.md#tingle-module-check). What is reported is set
+below; how it is printed is set in [Output format](#output-format)
+([#381](https://github.com/darthjee/tingle/issues/381)).
 
-That question decides the output format: layout, order, message texts and
-remedy texts. This spec fixes what is reported.
+## Output format
+
+One block per module, everything on stdout, sorted. There is no `--json` for
+now (see [Deferred](README.md#deferred)).
+
+```
+foo  1.2.0  (default)
+  foo-run     Run the foo thing.
+  foo-lint    Lint with foo.
+
+bar  (path)
+  bar         Bar tool.
+  ! missing file: vendor/bar/main.sh
+    → tingle module install --replace --force --path <dir>
+
+Other findings:
+  ! interrupted install: vendor/.baz.tingle-new/
+    → install baz again to clean it up
+```
+
+- **Block per module**, separated by a blank line:
+  - **Header line:** the module name, then its [origin](README.md#curation) in
+    parentheses (`default`, `<source name>`, `path` or `unknown`), as a plain
+    value with no badge. The version slot between them is filled as
+    [#378](https://github.com/darthjee/tingle/issues/378) decides. Where
+    `module.json` metadata goes, and in what shape, follows
+    [#391](https://github.com/darthjee/tingle/issues/391).
+  - **Commands:** indented two spaces. The name and `short_help` are aligned in
+    columns, in the style of `tingle help`.
+  - **Findings** for the module come after its commands. Each is an indented
+    line `! <finding>: <detail>`, followed by an indented `→ <recovery>` line
+    taken from the [findings table](#findings).
+- **Other findings:** findings that belong to no installed module (orphan
+  folders, orphan maps, interrupted installs, names that fail the pattern) go in
+  a trailing `Other findings:` section, in the same `!`/`→` shape. The section
+  is printed only when it has entries.
+- **Streams:** all of `list`'s report goes to stdout, findings included. stderr
+  carries only the loader's own warnings (printed by the hub in the same
+  invocation) and real errors. The exit status stays 0.
+- **Order:** modules sorted by name, and commands sorted by name within a
+  module, both with `LC_ALL=C`. Other findings are sorted by path.
+- **Untrusted text:** catalog text, `module.json` metadata and file names are
+  printed with every control character (C0, DEL, C1) replaced with `?` (see
+  [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).
+  The text of `short_help` follows
+  [#388](https://github.com/darthjee/tingle/issues/388).
+- **Stability:** this human format is not a stable interface and may change. A
+  machine-readable form, if it comes later, applies to `list`, `show` and
+  `check` together.
+
+Alternatives considered:
+
+- **A compact table** (`NAME VERSION ORIGIN COMMANDS`) with a separate findings
+  section: rejected, because it loses the command help and puts each finding
+  away from its module.
+- **Plain `name: cmd…` lines:** rejected as less readable.
+- **Findings on stderr:** rejected, because findings are part of what `list`
+  reports.
+- **`list --check`** (re-hashing in `list`): rejected, because it would mix
+  `list`'s cheap read with re-hashing; the check is `tingle module check`.
 
 ## What it reads
 
@@ -36,8 +97,8 @@ remedy texts. This spec fixes what is reported.
 
 ## Empty registry
 
-When `commands/vendor/` is absent or empty, `list` prints a plain "no modules
-installed" message and exits 0.
+When `commands/vendor/` is absent or empty, `list` prints the plain
+`no modules installed` message on stdout and exits 0.
 
 Inconsistencies are still reported: a leftover or orphan folder can exist while
 the registry is empty.
@@ -57,8 +118,8 @@ The origin is the `source` field of the
 [integrity record](README.md#integrity-record) that tingle wrote at install,
 never a value taken from the catalog. It is shown as that plain value, with no
 badge or other mark of endorsement. A module whose record is missing or corrupt
-shows `unknown`; tingle never guesses or backfills it. The layout of the output
-belongs to [#381](https://github.com/darthjee/tingle/issues/381).
+shows `unknown`; tingle never guesses or backfills it. The layout is set in
+[Output format](#output-format).
 
 ### Metadata
 
@@ -105,12 +166,18 @@ reason.
 |---|---|---|
 | Orphan folder | `vendor/<name>/` has no `commands/vendor/<name>.json` | [`tingle module remove <name>`](module-remove.md) deletes the folder |
 | Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map |
-| Missing file | a map entry's `path` does not exist or is not executable | remove the module, or [install](module-install.md) it again as a replacement |
+| Missing file | a map entry's `path` does not exist or is not executable | remove the module, or replace it with [`tingle module install --replace --force`](module-install.md#replacement) |
 | Skipped map | the loader skips the map | depends on the reason; `list` says what to do |
 | Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-old/` folder is left under `vendor/` | installing the same name again removes it |
-| Missing integrity record | `vendor/<name>/` has no `.tingle-integrity.json` | [install](module-install.md) it again as a replacement |
-| Corrupt integrity record | the record is not valid JSON, has an unknown `format`, or has the wrong shape | install it again as a replacement |
-| Index changed for an installed version | the record's `source` is a source (not `path`) whose local cache lists the same name and `version` with a different `sha256` | check with the source, then install it again as a replacement |
+| Missing integrity record | `vendor/<name>/` has no `.tingle-integrity.json` | `tingle module install --replace --force <name>` |
+| Corrupt integrity record | the record is not valid JSON, has an unknown `format`, has an unsafe path, or has the wrong shape | `tingle module install --replace --force <name>` |
+| Index changed for an installed version | the record's `source` is a source (not `path`) whose local cache lists the same name and `version` with a different `sha256` | check with the source, then `tingle module install --replace --force <name>` |
+
+A recovery that replaces a module includes `--force`, because the
+[drift guard](install-guard.md#replacement-and-the-drift-guard) treats a missing
+or corrupt record, and a missing file, as drift and would refuse a plain
+`--replace`. For a module whose origin is `path` (or `unknown`), the remedy
+reads `tingle module install --replace --force --path <dir>`.
 
 - Leftover staging folders are reported as interrupted installs, never as
   modules or orphan folders.
@@ -151,8 +218,8 @@ The last three findings come from the
   nothing is reported, since a module that left its index is not an integrity
   problem.
 - `list` reads the record and **never re-hashes** a file, so it does not report
-  changed or extra files. Only the explicit check does, whose command line
-  belongs to [#381](https://github.com/darthjee/tingle/issues/381): it reports
+  changed or extra files. Only the explicit check,
+  [`tingle module check`](README.md#tingle-module-check), does: it reports
   changed and missing recorded files, and extra files as information. The record
   itself never counts as an extra file.
 - The "Missing file" finding still catches a deleted or non-executable command
@@ -186,7 +253,7 @@ See [Exit codes](README.md#exit-codes).
 
 | Case | Behaviour |
 |---|---|
-| No modules | Exit 0 and a plain message. |
+| No modules | Exit 0 and the `no modules installed` message on stdout. |
 | `commands/vendor/` present but empty | Same as absent. |
 | Map with no folder, or folder with no map | Flagged; `remove <name>` cleans it up. |
 | Map entry whose file was deleted by hand | Flagged as missing. |
@@ -217,3 +284,14 @@ See [Exit codes](README.md#exit-codes).
   whose `source` is `path`.
 - `list` never re-hashes: its output is unchanged after a module file is
   edited.
+- Block layout: header line (name and origin in parentheses), commands indented
+  two spaces with aligned `short_help`, then `!` findings, each followed by a
+  `→` remedy line; blocks separated by a blank line.
+- The `Other findings:` section appears only when it has entries.
+- `LC_ALL=C` order of modules, of commands within a module, and of other
+  findings (by path).
+- Findings go to stdout; stderr carries only the loader's warnings.
+- Remedies that replace a module include `--force`, with `--path <dir>` for a
+  `path` origin.
+- An escape sequence in a catalog description, in `module.json` or in a file
+  name is printed with `?` in place of each control character.

@@ -12,13 +12,22 @@ first `tingle module` subcommand to merge, so it also adds the command.
 
 ## The `tingle module` command
 
-`tingle module` is a core command with three subcommands:
+`tingle module` is a core command. Its full surface is set in
+[The `tingle module` surface](README.md#the-tingle-module-surface)
+([#381](https://github.com/darthjee/tingle/issues/381)):
 
 ```
 tingle module list
-tingle module install --path <dir>
-tingle module remove <name>
+tingle module install [--check] [--replace [--force]] (--path <dir> | <name> | <source>/<name> | <name>@<version>)
+tingle module remove  [--check] [--force] <name>
+tingle module check [<name>...]
+tingle module show <name> | <source>/<name>
+tingle module refresh [<source>]          # catalog.md, #401
+tingle module source list|add|remove      # #400
 ```
+
+This feature adds the command and its `install` subcommand. `list`, `remove`,
+`check` and `show` are added by their own sub-issues (#396, #397, #414, #415).
 
 The forms that install a module by name are described in
 [catalog.md](catalog.md#install-argument).
@@ -43,17 +52,28 @@ The forms that install a module by name are described in
 > **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
 
 Without a `completion.sh`, the completion hub offers its native file and folder
-completion for every argument.
-
-> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+completion for every argument. Completion now also has to cover `--replace`,
+`--force`, `--check`, `check` and `show`; it stays owned by
+[#389](https://github.com/darthjee/tingle/issues/389).
 
 ## Usage
 
 ```
-tingle module install --path <dir>          # local directory
-tingle module install <name>                # by name: added by catalog.md
-tingle module install <source>/<name>       # by name: added by catalog.md
+tingle module install [--check] [--replace [--force]] --path <dir>          # local directory
+tingle module install [--check] [--replace [--force]] <name>                # by name: added by catalog.md
+tingle module install [--check] [--replace [--force]] <source>/<name>       # by name: added by catalog.md
+tingle module install [--check] [--replace [--force]] <name>@<version>      # by name: added by catalog.md
 ```
+
+| Flag | Meaning |
+|---|---|
+| `--replace` | Replace the installed module of the same name (see [Replacement](#replacement)). |
+| `--force` | Replace over local changes found by the drift guard. Only with `--replace`. |
+| `--check` | Dry run: run every check, print what would happen, write nothing (see [install-guard.md](install-guard.md#dry-run)). |
+
+Flags follow the [flag syntax](README.md#flag-syntax): they may come before or
+after the positional argument, `--` ends option parsing, and there are no short
+forms.
 
 In this feature's first version, `--path <dir>` is the only accepted form.
 `<dir>` is a local directory containing the module tree. A bare argument is
@@ -111,8 +131,8 @@ author-written `module.json`, so that a module cannot ship a forged origin.
   `MANIFEST` required in the tree is rejected too.
 - `--path` accepting a zip, checked with `--sha256`, is **deferred**: what
   `--path` accepts belongs to
-  [#385](https://github.com/darthjee/tingle/issues/385) and the flags to
-  [#381](https://github.com/darthjee/tingle/issues/381).
+  [#385](https://github.com/darthjee/tingle/issues/385). The surface set by
+  [#381](https://github.com/darthjee/tingle/issues/381) has no `--sha256` flag.
 
 `install` never runs a package manager; the module tree is installed as is
 ([Runtime dependencies](README.md#runtime-dependencies)).
@@ -121,8 +141,24 @@ author-written `module.json`, so that a module cannot ship a forged origin.
 
 ## Replacement
 
-Installing a module name that is already installed is refused unless a
-replacement was explicitly requested. With a replacement request:
+A replacement is requested with `--replace`. Installing a module name that is
+already installed without it is refused. `--replace` works for every install
+form, and for an origin change between `--path` and install by name.
+
+- `--replace` on a module that is not installed is a plain install, so scripts
+  can use it idempotently.
+- Downgrades are allowed: `--replace` installs whatever version was asked for.
+- Before anything is written, the
+  [drift guard](install-guard.md#replacement-and-the-drift-guard) re-hashes the
+  installed tree against its integrity record. A changed or missing recorded
+  file, or a missing, corrupt or unknown-`format` record, refuses the
+  replacement unless `--force` is given. Extra (run-time) files are not drift.
+- `--force` means what it means in `tingle update --force`: go ahead over local
+  edits. `--force` without `--replace` is refused.
+- There is no confirmation prompt: the flag is the consent. `install` needs no
+  `/dev/tty`, and `TINGLE_ASSUME_YES` plays no part.
+
+With `--replace`:
 
 - the collision check does not count the commands of the module being replaced;
 - the old code is moved to `vendor/.<name>.tingle-old/`, and deleted only after
@@ -131,15 +167,12 @@ replacement was explicitly requested. With a replacement request:
   the code, also when the origin changes between `--path` and install by name.
 
 Installing the same version and zip hash again is no special case: it is refused
-unless a replacement was requested.
+without `--replace`, and is a reinstall with it. `--replace --force` with the
+same version is the documented way to repair a drifted module.
 
 An interrupted replacement can leave the old map pointing at missing or
 different files. See the
 [interruption guarantee](install-guard.md#interruption-guarantee).
-
-> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
-
-That question decides how a replacement is requested.
 
 > **Open question:** Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? (#385, see README.md#open-questions)
 
@@ -147,16 +180,44 @@ That question decides how a replacement is requested.
 
 ## Messages
 
-- A refusal prints a message on stderr.
-- A reserved module name is refused with a message naming the collision.
-- A command name collision is refused with a message naming the command and its
-  owner.
-- `install --path` prints the trust notice on stderr on every run. Its exact
-  text is in the [trust notices](README.md#trust-notices) table.
+The texts below are normative and asserted exactly by the tests. They follow the
+[output and message conventions](README.md#output-and-message-conventions):
+success is one line on stdout, refusals go to stderr as
+`tingle module install: <what>; <what to do>`. Commands are listed with `, `
+between them, in `LC_ALL=C` order.
 
-> **Open question:** What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? (#381, see README.md#open-questions)
+Success (stdout):
 
-That question decides the other message texts, including the success message.
+| Case | Text |
+|---|---|
+| install by name | `Installed <name> <version> from <origin> (commands: <cmds>)` |
+| install `--path` | `Installed <name> from path (commands: <cmds>)` |
+| replacement | `Replaced <name> <old version> → <new version> from <origin> (commands: <cmds>)`, where a missing version (path origin) prints as `-` |
+
+Under `--check`, each success line becomes a `Would …` line with the same rest
+of the line: `Would install …`, `Would replace …`.
+
+Refusals (stderr):
+
+| Case | Text |
+|---|---|
+| already installed | `tingle module install: <name> is already installed; use --replace to replace it` |
+| `--force` without `--replace` | `tingle module install: --force requires --replace` |
+| reserved name | `tingle module install: '<name>' is a reserved name` |
+| command collision | `tingle module install: command '<cmd>' is already provided by <owner>` (`<owner>` is a module name or `core`) |
+| drift guard | `tingle module install: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to replace it anyway` |
+| invalid name | `tingle module install: invalid module name '<name>'` |
+
+Other refusals (guard chain steps, the fetch step, the catalog) use the same
+prefix and the `<what>; <what to do>` shape; their wording is set in the spec
+that owns the step.
+
+- `install --path` prints the trust notice on stderr on every run, including
+  under `--check`. Its exact text is in the
+  [trust notices](README.md#trust-notices) table.
+- Untrusted text (file names, metadata, catalog text) is printed with every
+  control character replaced with `?` (see
+  [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).
 
 ## Exit codes
 
@@ -164,6 +225,9 @@ That question decides the other message texts, including the success message.
 |---|---|
 | Module installed | 0 |
 | Any guard check fails | non-zero, nothing written |
+| Refused by the drift guard (no `--force`) | non-zero, nothing written |
+| `--force` without `--replace` | non-zero, nothing written |
+| `--check` | the status the real run would have had, nothing written |
 
 See [Exit codes](README.md#exit-codes).
 
@@ -183,6 +247,12 @@ At command level:
 | `vendor/` or `commands/vendor/` absent | Created on demand, after every check passed. |
 | Fresh install interrupted | No command is registered. See the [interruption guarantee](install-guard.md#interruption-guarantee). |
 | Reinstall without a replacement request | Refused, also for the same version and zip hash. |
+| `--force` with no drift | Accepted; it has no effect. |
+| Repeated flag (`--replace --replace`) | Accepted, idempotent. |
+| `--check` combined with `--force` | Allowed; reports what the forced run would do. |
+| `--check` on an installed module without `--replace` | Reports the "already installed" refusal and exits non-zero. |
+| `--replace` with the same version and zip hash | Proceeds as a reinstall. With `--force`, this is the documented way to repair a drifted module. |
+| `--replace` over a module whose map the loader skips | The drift guard runs on its folder, then the module is replaced (the fix `list` points to). |
 | Install on a git checkout | The module files are untracked and git-ignored. |
 
 > **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
@@ -205,3 +275,27 @@ At command level:
 - `install --path` writes an
   [integrity record](README.md#integrity-record) with `source` `path` (the
   recorded origin), and `version` and `zip_sha256` `null`.
+- Installed name without `--replace`: refused with the exact text, nothing
+  written.
+- `--replace` on an installed module: replaced; the old commands are gone and
+  the new ones are present.
+- `--replace` on a module that is not installed: a plain install.
+- `--replace` with a changed recorded file: refused and the file is listed;
+  with `--force`: replaced.
+- `--replace` with a missing or corrupt record: refused; with `--force`:
+  replaced.
+- `--replace` with only an extra run-time file: replaced (not drift).
+- `--force` without `--replace`: refused with the exact text.
+- `--replace` with the same version and zip hash: reinstalled.
+- `--replace` from `--path` to install by name, and back: the origin in the
+  record is updated.
+- `--check`: exits with the same status as the real run; the install root is
+  byte-identical afterwards; the temp dir is removed; the catalog is not
+  refreshed; the trust notice is printed.
+- Success lines are exact: `Installed …` (by name and `--path`), `Replaced …`,
+  and `Would install …` / `Would replace …` under `--check`.
+- Every refusal text in [Messages](#messages) is asserted exactly, and every
+  refusal leaves nothing written.
+- An escape sequence in a file name or in `module.json` is printed with `?` in
+  place of each control character.
+- No test needs a `/dev/tty`.
