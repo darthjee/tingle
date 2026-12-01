@@ -62,6 +62,11 @@ tingle's default source (see [Curation](#curation)).
 | [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |
 | [catalog.md](catalog.md) | Local catalog and install by name | [#401](https://github.com/darthjee/tingle/issues/401) | `tingle module refresh`, the cached catalog, install by name and the fetch step. |
 
+`tingle module check` and `tingle module show` have no spec file of their own:
+they are specified in [The `tingle module` surface](#the-tingle-module-surface),
+and implemented by [#414](https://github.com/darthjee/tingle/issues/414) and
+[#415](https://github.com/darthjee/tingle/issues/415).
+
 ## Merge order
 
 The implementation sub-issues merge in this order, one per feature:
@@ -85,9 +90,17 @@ The [catalog](catalog.md) implementation
 ([#395](https://github.com/darthjee/tingle/issues/395)). It stands outside the
 numbered chain: it needs neither `list` nor `remove`, and they do not need it.
 
+[`tingle module check`](#tingle-module-check)
+([#414](https://github.com/darthjee/tingle/issues/414)) merges after
+[`tingle module install`](module-install.md)
+([#395](https://github.com/darthjee/tingle/issues/395)), which introduces the
+shared re-hash routine. [`tingle module show`](#tingle-module-show)
+([#415](https://github.com/darthjee/tingle/issues/415)) merges after #395 and
+after the catalog implementation (#401). Both stand outside the numbered chain.
+
 The cleanup sub-issue
-([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth
-and after the catalog implementation.
+([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth,
+after the catalog implementation, and after #414 and #415.
 
 ### Shared work
 
@@ -131,11 +144,17 @@ depends on it.
 | 4. `tingle module list` (#396) | #395; #382; #381; #378; Integrity (#370); Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
 | 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
 | Catalog (#401) | #395; #382; sources list and index format (#400, spec and implementation) |
-| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401) |
+| `tingle module check` (#414) | #395; #382; #381; CLI surface details (#389) |
+| `tingle module show` (#415) | #395; #401; #382; #381; #378; Metadata (#391); sources list and index format (#400); CLI surface details (#389) |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415 |
 
 [Integrity](#integrity) (#370) is resolved and is an input of sub-issues 2 to 4:
 the integrity record must ship with the first `install` (#395), so that
 "Missing integrity record" is never raised for a legitimately installed module.
+
+[The `tingle module` surface](#the-tingle-module-surface) (#381) is resolved and
+is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
+format and message texts.
 
 Non-blocking, each additive over the first version (local-directory install
 only): #371, #374, #376, #377, #379, #380, #383, #403, #408 and Release guard
@@ -832,10 +851,340 @@ Modules:
 | `tingle module list`: any result, including findings and no modules | 0 |
 | `tingle module install`: module installed | 0 |
 | `tingle module install`: any guard check fails | non-zero, nothing written |
+| `tingle module install --replace`: refused by the drift guard (no `--force`) | non-zero, nothing written |
+| `tingle module install --check` | the status the real run would have had, nothing written |
 | `tingle module remove`: module or orphan half removed | 0 |
 | `tingle module remove`: unknown or invalid name | non-zero, nothing deleted |
+| `tingle module remove`: refused by the drift guard (no `--force`) | non-zero, nothing deleted |
+| `tingle module remove --check` | the status the real run would have had, nothing deleted |
+| `tingle module check`: every checked module matches its record, or nothing installed | 0 |
+| `tingle module check`: drift, a missing or corrupt record, or an unknown or invalid name | non-zero |
+| `tingle module show`: module installed or in the local catalog | 0 |
+| `tingle module show`: neither installed nor in the catalog | non-zero |
 
 > **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
+
+## The `tingle module` surface
+
+The management surface of `tingle module`
+([#381](https://github.com/darthjee/tingle/issues/381)). Each action has exactly
+one name: there are no aliases.
+
+```
+tingle module list
+tingle module install [--check] [--replace [--force]] (--path <dir> | <name> | <source>/<name> | <name>@<version>)
+tingle module remove  [--check] [--force] <name>
+tingle module check [<name>...]
+tingle module show <name> | <source>/<name>
+tingle module refresh [<source>]          # catalog.md, #401
+tingle module source list|add|remove      # #400
+```
+
+| Subcommand | Spec | Implementation |
+|---|---|---|
+| `list` | [module-list.md](module-list.md) | [#396](https://github.com/darthjee/tingle/issues/396) |
+| `install` | [module-install.md](module-install.md), [install-guard.md](install-guard.md) | [#395](https://github.com/darthjee/tingle/issues/395) |
+| `remove` | [module-remove.md](module-remove.md) | [#397](https://github.com/darthjee/tingle/issues/397) |
+| `check` | [below](#tingle-module-check) | [#414](https://github.com/darthjee/tingle/issues/414) |
+| `show` | [below](#tingle-module-show) | [#415](https://github.com/darthjee/tingle/issues/415) |
+| `refresh` | [catalog.md](catalog.md) | [#401](https://github.com/darthjee/tingle/issues/401) |
+| `source …` | [#400](https://github.com/darthjee/tingle/issues/400) | [#400](https://github.com/darthjee/tingle/issues/400) |
+
+### Flag syntax
+
+- Flags belong to the subcommand: `tingle module install --replace …`, never
+  `tingle module --replace install …`.
+- Flags and the positional argument may come in any order. `--` ends option
+  parsing.
+- Long forms only, as in `tingle update`. There are no short forms.
+- A repeated flag (`--replace --replace`) is accepted and idempotent.
+- An unknown flag is a usage error. Its status and text belong to
+  [#389](https://github.com/darthjee/tingle/issues/389), together with `--help`
+  and completion (which now also covers `--replace`, `--force`, `--check`,
+  `check` and `show`).
+
+### Replacement and the drift guard
+
+- A replacement is requested with `--replace` on `install`. It works for every
+  install form, and for an origin change between `--path` and install by name.
+- `--replace` on a module that is not installed is a plain install, so scripts
+  can use it idempotently.
+- Downgrades are allowed: `--replace` installs whatever version was asked for.
+  `--replace` with the same version and zip hash proceeds as a reinstall.
+- `--force` means what it means in `tingle update --force`: go ahead over local
+  edits. `--force` without `--replace` on `install` is refused.
+- There is no confirmation prompt, for `install` or for `remove`: the flag, or
+  the command, is the consent. `tingle module` never needs `/dev/tty`, and
+  `TINGLE_ASSUME_YES` plays no part.
+
+**Drift guard.** Before replacing (`install --replace`) or deleting (`remove`),
+tingle re-hashes the installed `vendor/<name>/` against its
+[integrity record](#integrity-record), with the same routine as
+[`tingle module check`](#tingle-module-check).
+
+- **Drift** is a recorded file that has changed or is missing. A recorded path
+  that is no longer a regular file (a folder or a symlink), or is unreadable,
+  counts as changed. Extra (unrecorded) files are run-time files, not drift.
+- On drift, the command is refused, the drifted files are listed on stderr, and
+  nothing is written or deleted, unless `--force` is given.
+- `--force` with no drift is accepted and has no effect.
+
+A missing, corrupt or unknown-`format` record is handled differently by the two
+commands:
+
+| Command | Missing, corrupt or unknown-`format` record |
+|---|---|
+| `install --replace` | treated as drift (fail closed): needs `--force` |
+| `remove` | not drift: removed without `--force` |
+
+`remove` is the cleanup path that [`list`](module-list.md) points to for broken
+modules, and requiring `--force` there would make every recovery a forced one. A
+replacement keeps failing closed, because there the old code is overwritten by
+an operation the user may expect to be routine. Treating a well-formed record
+with only a newer `format` as "unverifiable" was rejected: a record tingle
+cannot read cannot prove that the files are unchanged.
+
+Where the drift guard sits in the install chain is set in
+[install-guard.md](install-guard.md#replacement-and-the-drift-guard); its place
+in `remove` in [module-remove.md](module-remove.md#drift-guard).
+
+Alternatives considered:
+
+- **`--force` as the replacement flag:** rejected, because it would mean
+  "replace" here and "overwrite local edits" in `tingle update`.
+- **An `upgrade <name>` subcommand** as the replacement mechanism: rejected,
+  because it does not fit `--path` installs.
+- **A y/N prompt like `tingle update`:** rejected, because the flag is already
+  explicit consent, and a prompt gets in the way of scripts and of the orphan
+  cleanup that `list` recommends.
+- **No prompt and no guard for `remove` (like `rm`):** rejected, because local
+  edits would be lost silently, with no undo.
+
+### Dry run (`--check`)
+
+`install --check` and `remove --check` are dry runs, with the same word as
+`tingle update --check`.
+
+- `install --check` runs the fetch step and the whole guard chain, including the
+  drift guard when `--replace` is given. It then prints what would be installed
+  or replaced: the module name, its origin and version, the commands it would
+  register and, for a replacement, the module it would replace. It writes
+  nothing under the install root.
+  - The fetch step's download still happens in a `mktemp -d` folder, which is
+    removed afterwards.
+  - `--check` never refreshes the catalog. With no local catalog, an install by
+    name is refused with the suggestion to run `tingle module refresh`, the
+    same remedy a real run gives when a name is not found.
+  - The trust notice is printed exactly as in a real run.
+- `remove --check` prints which halves would be deleted (map, folder) and any
+  drift found, and deletes nothing.
+- The exit status is the one the real run would have had: 0 when it would
+  succeed, non-zero when it would be refused. `--check` without `--force`
+  therefore reports drift as a refusal. `--check` with `--force` is allowed and
+  reports what the forced run would do.
+- `install --check` on an installed module without `--replace` reports the
+  "already installed" refusal and exits non-zero.
+
+`install --check` (a dry run) and the
+[`tingle module check`](#tingle-module-check) subcommand (the integrity check)
+share a word but not a meaning. The guide must state the difference. The
+precedent is `tingle update --check`.
+
+`--dry-run` was rejected for consistency with `tingle update --check`.
+
+### `tingle module check`
+
+```
+tingle module check [<name>...]
+```
+
+The explicit integrity check of the [integrity record](#integrity-record).
+Implementation: [#414](https://github.com/darthjee/tingle/issues/414). It has no
+feature spec file of its own: this section is its spec.
+
+- No argument: every module that has both a map and a folder. Orphans stay
+  [`list`](module-list.md) findings. With names: only those. A named orphan
+  folder that has a record is checked. Duplicate names are checked once.
+- It re-hashes the files and compares them with `.tingle-integrity.json`. It
+  reports changed and missing recorded files, and lists extra files
+  separately, as information only.
+- A missing, corrupt or unknown-`format` record is reported, with the remedy
+  `tingle module install --replace --force`.
+- A name that fails the module name pattern is an error on stderr. An unknown
+  name prints `<name>: not installed`.
+- With no argument and nothing installed, it prints `no modules installed` and
+  exits 0.
+- Exit status: 0 when every checked module matches its record. Non-zero on
+  drift, on a missing or corrupt record, or on an unknown or invalid name. The
+  exact codes belong to [#389](https://github.com/darthjee/tingle/issues/389).
+- Read-only: it never writes and never fetches. It shares its re-hash routine
+  with the drift guard of `install --replace` and `remove`. Whether it takes the
+  write lock belongs to [#386](https://github.com/darthjee/tingle/issues/386).
+- `list` keeps its promise never to re-hash.
+
+Output (stdout):
+
+```
+foo: ok
+bar: drifted
+  changed: main.sh
+  missing: lib/x.sh
+  extra (info): cache.db
+baz: no integrity record
+  → tingle module install --replace --force baz
+qux: corrupt integrity record
+  → tingle module install --replace --force qux
+```
+
+The remedy for a module whose origin is `path` is
+`tingle module install --replace --force --path <dir>`. Every remedy that
+replaces a module with a missing or corrupt record, or with a missing or changed
+file, includes `--force`, because the drift guard would otherwise refuse it.
+
+Alternatives considered: `verify` (the same behaviour under a different name)
+and `list --check` (rejected because it would mix `list`'s cheap read with
+re-hashing).
+
+Tests:
+
+- `ok`, `drifted` (changed, missing, extra as information), no record, corrupt
+  record, each with its exact output.
+- Mixed, duplicate, unknown and invalid names, and the exit status for each.
+- A symlink or a folder at a recorded path: reported as changed, and never
+  followed.
+- A record with an absolute path, a `..` path, an empty path, or a path through
+  a symlinked folder: reported as corrupt, and no file outside `vendor/<name>/`
+  is opened.
+- A module of many files is hashed in one batch: the number of hashing
+  processes does not grow with the file count.
+- Nothing installed: the message, exit 0.
+- It never writes: the install root is byte-identical afterwards.
+
+### `tingle module show`
+
+```
+tingle module show <name> | <source>/<name>
+```
+
+Implementation: [#415](https://github.com/darthjee/tingle/issues/415). It has no
+feature spec file of its own: this section is its spec. It replaces `show` in
+[catalog.md → Future work](catalog.md#future-work).
+
+- **Installed module:** its origin (from the integrity record, `unknown` if the
+  record is missing or corrupt), recorded version and zip hash, registered
+  commands, `module.json` metadata when present, and the catalog entry for that
+  name when one exists.
+  - Origin is a source: it shows that source's catalog entry.
+  - Origin is `path`: it shows the catalog entries for the name under the
+    ambiguity rule of [#400](https://github.com/darthjee/tingle/issues/400),
+    labelled as not the installed origin.
+- **Not installed but in the local catalog:** the catalog entry only.
+- **Neither:** refused, non-zero. `<source>/<name>` narrows the catalog lookup.
+- It never re-hashes, and never fetches or refreshes the catalog.
+- The version slot follows [#378](https://github.com/darthjee/tingle/issues/378);
+  the place of metadata follows
+  [#391](https://github.com/darthjee/tingle/issues/391).
+
+Tests:
+
+- Installed with a source origin: the record and that source's catalog entry.
+- Installed with a `path` origin: the catalog entries, labelled as not the
+  installed origin.
+- Catalog-only module; neither installed nor in the catalog (refused, with the
+  exact text); `<source>/<name>`.
+- Never re-hashes, never fetches.
+
+### Output and message conventions
+
+- **Streams:** reports and success lines go to stdout. Refusals and errors go to
+  stderr, prefixed with `tingle module <subcommand>: `, in the shape
+  `<what>; <what to do>`, as `tingle update` does.
+- **Success:** one stdout line that names the module, its origin and the
+  commands affected. Commands in a message are listed with `, ` between them, in
+  `LC_ALL=C` order.
+- **`--check`:** every success line becomes a `Would …` line (`Would install`,
+  `Would replace`, `Would remove`) with the same rest of the line.
+- **Reports** (`list`, `show`, `check`): two-space indent, a `!` line for each
+  finding, a `→` line for its remedy, everything on stdout, `LC_ALL=C` order.
+- The [trust notices](#trust-notices) are unchanged.
+- **Stability:** the message texts are normative for the specs and tests, but
+  they are not a promise to scripts. The human format of `list`, `show` and
+  `check` is **not** a stable interface. Exit statuses, which scripts may rely
+  on, belong to [#389](https://github.com/darthjee/tingle/issues/389).
+
+Each feature spec holds the texts of its own subcommand:
+[module-install.md](module-install.md#messages),
+[module-remove.md](module-remove.md#messages) and
+[module-list.md](module-list.md#output-format). Refusals shared by several
+subcommands:
+
+| Case | stderr text |
+|---|---|
+| drift guard | `tingle module <install\|remove>: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to <replace\|remove> it anyway` |
+| invalid name | `tingle module <subcommand>: invalid module name '<name>'` |
+| `show`, not found | `tingle module show: <name> is neither installed nor in the catalog; run tingle module refresh to update the catalog` |
+
+Other refusals (guard chain steps, the fetch step, the catalog) use the same
+prefix and the `<what>; <what to do>` shape. Their wording is set in the feature
+spec that owns the step.
+
+Alternatives considered: a single `tingle module:` prefix (rejected, because
+naming the subcommand matches `tingle update` and helps in scripts), and leaving
+the wording to each implementation PR (rejected, because tests need fixed
+texts).
+
+### Untrusted text on the terminal
+
+- Catalog text (descriptions and other index fields), `module.json` metadata,
+  and file names from the record or the tree are written by module or source
+  authors.
+- When `list`, `show`, `check` or a message prints such text, every control
+  character (C0, DEL, C1) is replaced with `?`. Escape sequences can therefore
+  never reach the terminal.
+- The text of map fields (`short_help`) follows the field-type decision of
+  [#388](https://github.com/darthjee/tingle/issues/388). This rule covers
+  everything else.
+- `install` (including `--check`), `remove`, `check`, `show` and `list` never
+  execute a file from a module or from a downloaded zip.
+
+Test: an escape sequence in a catalog description, in `module.json` or in a file
+name is printed with `?` in place of each control character.
+
+### Deferred
+
+Each of these is explicitly deferred by
+[#381](https://github.com/darthjee/tingle/issues/381), not left open. The surface
+can grow additively, so adding any of them later breaks nothing.
+
+| Item | Reason |
+|---|---|
+| `search <term>` | Stays in [catalog.md → Future work](catalog.md#future-work). |
+| `upgrade [<name>]` | `install --replace <name>` covers it. Update visibility belongs to [#378](https://github.com/darthjee/tingle/issues/378). |
+| `enable` / `disable` | Belong to [#380](https://github.com/darthjee/tingle/issues/380). |
+| `--json` | The human format is not a stable interface. A machine-readable form, if it comes later, applies to `list`, `show` and `check` together. |
+| `--quiet` | Success output is one short line, and scripts can redirect stdout. No other tingle command has it. |
+| Aliases (`ls`, `rm`, `uninstall`) | Two names per action double the completion and the docs, and `uninstall` would be confused with `tingle uninstall`. |
+
+### Surface alternatives
+
+Chosen: `list`, `install [--check] [--replace [--force]]`,
+`remove [--check] [--force]`, `check [<name>...]` and `show <name>`, alongside
+`refresh` and `source …` from #400 and #401.
+
+Rejected as a whole:
+
+- **Mirror `tingle update` fully** (y/N prompts, `--force` meaning "replace"):
+  `--force` would then mean two different things across tingle, and prompts get
+  in the way of scripts.
+- **An npm- or apt-style surface** (`add`, `rm`, `ls`, `outdated`, `upgrade`,
+  `verify`): it brings in vocabulary tingle doesn't use elsewhere. `upgrade` and
+  `outdated` overlap with #378.
+- **A minimal surface** (`list`, `install`, `remove` only): the specs already
+  need a command line for the explicit integrity check, and `show` fills the
+  documented *Future work* gap.
+- **Aliases** (`ls`, `rm`, `uninstall`): see [Deferred](#deferred).
+- **Short flag forms** (`-r`, `-f`, `-c`): rejected, because tingle uses long
+  forms only.
 
 ## Trust model
 
@@ -969,9 +1318,11 @@ Versioning:
 
 - Fields may be added within the same `format`, and readers ignore unknown
   fields. Removing a field or changing its meaning bumps `format`.
-- A reader treats an unknown `format` as a corrupt record. The recovery is to
-  install the module again as a replacement, which also covers an older tingle
-  that reads a newer record after a downgrade.
+- A reader treats an unknown `format` as a corrupt record. The recovery is
+  `tingle module install --replace --force` (with `--path <dir>` for a module
+  whose origin is `path`). This also covers an older tingle that reads a newer
+  record after a downgrade: failing closed, its `install --replace` needs
+  `--force`.
 - `format: 1` fixes SHA-256, and there is no algorithm negotiation. Changing the
   algorithm bumps the record `format` and the major `format` of the index
   (#400).
@@ -979,14 +1330,38 @@ Versioning:
 Who reads it:
 
 - [`list`](module-list.md#findings) reads it. It never re-hashes a file.
-- An explicit check, whose command line belongs to
-  [#381](https://github.com/darthjee/tingle/issues/381), re-hashes the files and
-  compares them with the record. It reports changed and missing recorded files,
-  and lists extra files separately, as information only, since a module may write
-  run-time files into its folder. The record itself is never an extra file.
+- [`tingle module check`](#tingle-module-check), the explicit check, re-hashes
+  the files and compares them with the record. It reports changed and missing
+  recorded files, and lists extra files separately, as information only, since a
+  module may write run-time files into its folder. The record itself is never an
+  extra file.
+- `install --replace` and [`remove`](module-remove.md#drift-guard) read it for
+  the [drift guard](#replacement-and-the-drift-guard), with the same re-hash
+  routine as `check`. The record is then deleted with the folder.
+- [`show`](#tingle-module-show) reads it for the origin, version and zip hash. It
+  never re-hashes a file.
 - The loader, `--help` and completion never read or hash it.
-- [`remove`](module-remove.md) does not read it; the record is deleted with the
-  folder.
+
+Re-hashing and path safety (`check` and the drift guard):
+
+- They always re-hash from disk. There is no cache and no size limit, so the
+  cost is linear in the module's size. Files are hashed in batches: one hashing
+  process per module, not one per file. The semantics of `tingle_sha256` (full
+  SHA-256 in lowercase hex) are kept.
+- The `files[].path` entries decide what is read, so they are validated before
+  any file is opened. A path is **unsafe** when it is empty, is absolute, holds
+  a `..` component, or resolves through a symlinked directory outside
+  `vendor/<name>/`. One unsafe path makes the **whole record corrupt**, and
+  nothing outside `vendor/<name>/` is ever read.
+- Symlinks are never followed. A recorded path that is a symlink, a folder or
+  unreadable is reported as changed (fail closed).
+- `--force` is a safety catch against lost edits, not a security boundary:
+  anyone who can write `vendor/` can rewrite the record.
+- #381 does not change the record format: the drift guard, `check` and `show`
+  only read it. The interface of the shared re-hash routine belongs to
+  [#387](https://github.com/darthjee/tingle/issues/387); it is introduced by
+  [#395](https://github.com/darthjee/tingle/issues/395), which already hashes
+  files to write the record, and reused by #397 and #414.
 
 #### Threats
 
@@ -1283,8 +1658,8 @@ are handled differently.
   [Curation](#curation)).
 - A module with no readable [integrity record](#integrity-record), such as one
   placed by hand, has no [recorded origin](#curation). `list` shows its origin
-  as `unknown`; tingle never guesses or backfills an origin. Reinstalling the
-  module records it.
+  as `unknown`; tingle never guesses or backfills an origin. Replacing the
+  module with `tingle module install --replace --force` records it.
 - A module may not ship a top-level entry whose name starts with `.tingle-`:
   tingle reserves those names (see [Integrity](#integrity)).
 
@@ -1378,7 +1753,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -1453,8 +1828,7 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
-| Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, `tingle module` surface |
-| `tingle module` surface | What does `tingle module` offer beyond `list`, `install` and `remove`: flags, output format, and whether `--force` mirrors `tingle update --force`? | [#381](https://github.com/darthjee/tingle/issues/381) | `list`, `install`, `remove`, replacement request, catalog |
+| Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
 | Core split | Are the existing core commands ever split into installable modules, and where is the boundary? | [#383](https://github.com/darthjee/tingle/issues/383) | staging, layout, release zip allowlist |
 | Source tree layout | Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install`, catalog |
@@ -1499,3 +1873,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Integrity | Index `sha256` only, no mutable versions, and a tingle-computed integrity record for drift detection. See [Integrity](#integrity). | [#370](https://github.com/darthjee/tingle/issues/370) |
 | Docker dependencies | Modules may run Docker images from their entry point and tingle ignores them; the default source uses only pinned `darthjee/*` images and the hardening profile. See [Docker images](#docker-images). | [#375](https://github.com/darthjee/tingle/issues/375) |
 | Signing | Explicitly deferred until tingle's own release is signed ([#412](https://github.com/darthjee/tingle/issues/412)); modules carry no signature. See [Signing](#signing). | [#372](https://github.com/darthjee/tingle/issues/372) |
+| `tingle module` surface | `--replace` with a `--force` drift guard, `--check` dry run, `check` and `show` subcommands, no prompts; see [The `tingle module` surface](#the-tingle-module-surface). | [#381](https://github.com/darthjee/tingle/issues/381) |
