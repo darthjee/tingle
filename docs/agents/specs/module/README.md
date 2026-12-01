@@ -1977,6 +1977,241 @@ untracked git-ignored files by default.
 
 > **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
 
+## Test harness
+
+The test lists of every feature spec run on one shell test harness
+([#382](https://github.com/darthjee/tingle/issues/382)). The base harness is
+its own sub-issue, [#421](https://github.com/darthjee/tingle/issues/421),
+which merges before the Loader (see [Merge order](#merge-order)). #382 holds
+the full discussion of each choice.
+
+### Runner and location
+
+- **pytest drives bash through `subprocess`.** The test lists are almost all
+  black-box: run `bin/tingle …` (or a script under `install/`) against a
+  prepared tingle root, then check the exit code, stdout, stderr and the files
+  on disk. The local TLS server, the zip fixtures and the integrity hashes are
+  natural pytest fixtures.
+- **Helpers.** `run_tingle(args, root=..., env=...)` returns the exit code,
+  stdout and stderr. `call_fn(script, fn, *args)` runs
+  `bash -c 'source <script>; <fn> "$@"'` for the few unit-level tests of
+  functions in sourced scripts (e.g. `install/module.sh`).
+- **Location: `python/tests/shell/`.** The code under test is mostly outside
+  `shell/` (`bin/tingle`, `install/*.sh`, `commands/`), so the location is
+  chosen for tooling and the release zip. It reuses `python/pyproject.toml`
+  (`testpaths`, ruff), `python/requirements-dev.txt`, `make tests` and the
+  CircleCI `tests` job. `scripts/release_cli.sh` already prunes `python/tests/`
+  from the release, and coverage is unaffected (`[tool.coverage.run] source`
+  lists only the Python packages).
+- **Ownership.** `python/tests/shell/` belongs to the `shell` agent, although it
+  sits in the `python` agent's tree. `AGENTS.md` and `.claude/agents/shell.md`
+  state it.
+- Shell coverage is not measured. If it becomes a goal, kcov can wrap the
+  `bash` calls without changing the runner.
+
+### Lanes
+
+Every script starts with `#!/usr/bin/env bash`, so the bash under test is the
+first one on `PATH`. [D2](technical-checks.md#d2-set--u-and-empty-arrays)
+(`set -u` with empty arrays) reproduces only on bash 3.2.57, never on bash 5,
+so the harness runs in two lanes:
+
+- **Main lane: Debian, bash 5, GNU tools.** The existing `tingle_tests` image
+  (`python/Dockerfile`) gains
+  `apt-get install --no-install-recommends jq openssl curl ca-certificates zip unzip`
+  and keeps its non-root `tingle` user (uid 1000). The Docker CLI is not
+  installed: `docker` is always faked. It runs the whole suite (Python and
+  `tests/shell/`).
+- **bash 3.2 lane: Alpine, bash 3.2.57, busybox.** A new
+  `python/Dockerfile.bash32`, based on the official `bash:3.2` image pinned by
+  digest, adds `python3`, the `requirements-dev.txt` dependencies, `jq`,
+  `openssl`, `curl`, `zip`/`unzip` and a non-root user. Its own compose service
+  (e.g. `tingle_shell_tests_bash32`) runs only `pytest tests/shell --no-cov`
+  (`--no-cov`, because `--cov-fail-under=75` would fail a shell-only run). Tools
+  stay busybox on purpose, which also catches GNU-only flags in our scripts.
+- **Startup check.** A session-scoped fixture checks that every required tool
+  is present and that `jq` is 1.6 or newer, and prints `bash --version` in the
+  pytest header. A missing or too-old tool **fails** the run, never skips it.
+- **Not covered.** [D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)
+  (`[a-z]` under UTF-8) reproduces on macOS only: it is checked by hand on a Mac
+  and recorded as such. The [`jq` 1.6 minimum](#minimum-jq-version) itself is
+  not tested, since both lanes ship `jq` 1.7 or newer.
+
+### Isolation
+
+`bin/tingle` resolves its root from its own path, with no override variable, so
+each test runs a `bin/tingle` inside its own tree.
+
+- **Repository mount.** The compose services mount the whole repository
+  read-only at a fixed path (e.g. `/repo`) and set `TINGLE_REPO_ROOT`. The
+  helpers read the repository root from that variable only: `tests/shell/`
+  fails at startup when it is not set, with no fallback to the file's own path.
+- **Copied root.** A session-scoped template is built once from the release
+  allowlist (`bin commands completions install shell`) read from
+  `TINGLE_REPO_ROOT`. A per-test fixture copies it into the test's temporary
+  directory, and `run_tingle` runs that copy's `bin/tingle`, so the read-only
+  mount is never written.
+- **`installed_root`.** A root produced by the real `install/installer.sh`, with
+  `tingle.json` and `MANIFEST`, for the [updater and release
+  tests](#updater-and-release-tests).
+- **Empty environment.** The shell under test starts from an empty environment,
+  not the developer's. The harness sets only `PATH` (the fake-commands
+  directory first, then the image's system path), `HOME=<tmp>/home`,
+  `TMPDIR=<tmp>/tmp` and `LANG=C.UTF-8`. Tests add what they need on top (e.g.
+  `CURL_CA_BUNDLE` for the catalog).
+- **Working directory and leftovers.** Tests run with the working directory in
+  the test's temporary directory, never `/app`. `TMPDIR` sits there too, so
+  rollback and interruption tests check that neither the root nor `TMPDIR`
+  holds leftovers (`.tingle-old`, `.tingle-trash`, staging directories).
+- **Fixture builders.** Maps and module trees are generated from Python data
+  (e.g. `write_map(root, name, {...})`,
+  `make_module(dir, name, commands=..., module_json=...)`). Small text fixtures
+  may be committed under `python/tests/shell/fixtures/` when generating them
+  would be harder to read. Binary fixtures are never committed.
+- **Permission cleanup.** The root fixture's teardown restores `u+w`
+  recursively before the directory is deleted, since permission tests remove
+  write permission.
+
+### Faking commands
+
+External commands are faked through `PATH`, never through test hooks in
+tingle's shipped code.
+
+- **`fake_command(name, ...)`** writes an executable into `<tmp>/fakebin/`,
+  first on `PATH`, with three behaviours:
+  - **spy** (the default): logs the call, then runs the real tool by an
+    absolute path resolved when the fixture is created, so a shim never calls
+    itself;
+  - **rules**: when the arguments match a pattern, exits with a given code,
+    writes to stderr, sends `kill -TERM $PPID` or sleeps; otherwise falls
+    through to the real tool;
+  - **replace**: no real tool behind it; the rules are the whole behaviour.
+- **Call log.** Every call is logged as one record with its arguments kept
+  exact (NUL-separated). `calls(name)` returns them as `list[list[str]]`.
+- **Shims are POSIX `sh`**, generated from Python with the rules in a `case`
+  statement, so they run under busybox `ash` in the bash 3.2 lane.
+- **Guard fakes by default.** Every shell test gets guards for `curl`, `wget`,
+  `docker` and `git`. Called, a guard prints
+  `unexpected call to <name> in a test` on stderr and exits 127. A test opts in
+  explicitly (e.g. the real-TLS catalog tests remove the `curl` guard). Every
+  other tool is the real one unless a test fakes it.
+
+### CI and the Makefile
+
+CI runs exactly what `make` runs locally: the same images, non-root user, tools
+and both lanes.
+
+- **Makefile.** `tests` runs `tests-main`, then `tests-bash32`; each runs its
+  compose service. Extra pytest arguments pass through (e.g.
+  `make tests-main ARGS="-k loader"`). The targets use `docker compose` (v2)
+  instead of `docker-compose` (v1).
+- **CircleCI.** `tests` becomes a `machine` job (`ubuntu-2404:current`) running
+  `make tests-main`, and keeps the Codacy `coverage.xml` upload. A new
+  `tests-bash32` `machine` job runs `make tests-bash32` in parallel. `lint`
+  stays on `cimg/python`, unchanged. The images are built on every run.
+- **Non-root.** Both images set a non-root `USER`.
+
+### Performance and security
+
+- **Parallel-safe.** Nothing uses a fixed port (the TLS server binds port 0 on
+  `127.0.0.1`) and nothing writes shared state outside the test's temporary
+  directory (the session template is read-only). `pytest-xdist` is not used
+  yet; adding it is a one-line change, made when a lane passes about 5 minutes
+  of test time.
+- **No hangs.** `run_tingle` and `call_fn` pass a default `timeout` (30 s,
+  overridable per call) to `subprocess.run`, so a hung script fails its own
+  test with its output. No `pytest-timeout` plugin.
+- **Short sleeps only.** The fake `curl` simulates a timeout by exiting 28 at
+  once. Real `sleep` rules are only for the lock and concurrency tests, and
+  stay under one second.
+- **Malicious fixtures aim at a sentinel.** Every escape target of a malicious
+  fixture (`../` entries, absolute paths, symlink targets) points into
+  `<tmp>/outside/`, never at a real path (`/etc`, `/app`, `/repo`). The test
+  checks that `outside/` is still empty afterwards.
+- **Other layers.** The non-root user, the read-only `/repo` mount, the guard
+  fakes (no network), the images-only `TINGLE_REPO_ROOT`, and a TLS server on
+  `127.0.0.1` only, whose certificate and private key are generated per
+  session in a temporary directory and never committed.
+
+### Who builds what
+
+The base harness sub-issue
+([#421](https://github.com/darthjee/tingle/issues/421)) ships the pytest wiring,
+the compose mount and `TINGLE_REPO_ROOT`, both lanes and their images, the
+startup check, the Makefile targets and CircleCI jobs, `run_tingle` and
+`call_fn`, the copied root and its environment and teardown, `fake_command` and
+the guard fakes. It lands green with smoke tests of today's `bin/tingle`, run in
+both lanes:
+
+- `tingle --help` exits 0 and lists the commands from `commands/*.json`;
+- an unknown command gives the hub's error and exit code;
+- with the copy's `commands/*.json` deleted: exit 1 with "no command mapping
+  files found";
+- with `jq` left off `PATH`: the "jq is required…" error, which also shows that
+  the environment starts empty.
+
+It has no dedicated self-tests, lane guard or D2 canary: the harness is
+exercised through the smoke tests and the feature sub-issues' own tests.
+
+Fixtures needed by a single feature are added by the first feature sub-issue
+that needs them (see [Shared work](#shared-work)):
+
+| Fixture | Owner |
+|---|---|
+| Local TLS server (self-signed certificate, `CURL_CA_BUNDLE`, redirects) | Catalog (#401) |
+| Zip builder (valid modules, `../` entries, absolute paths, symlinks) | Catalog (#401) |
+| Fake `curl` behaviour (serving files for `-o`, exit 22 for an HTTP error, 28 for a timeout) | Catalog (#401) |
+| Non-root guarantee, with permission tests failing loudly as root | 2. Install guard chain (#394) |
+| `mv`/`cp`/`rm` rules (fail, or send TERM to their parent, on matching arguments) | 2. Install guard chain (#394) |
+| Module-tree fixtures (maps, `module.json`) | 1. Loader (#393), extended as needed |
+| Call-counting `jq` | 1. Loader (#393) |
+| `installed_root` | 1. Loader (#393), for the updater and release tests |
+
+Out of scope: tests for the existing shell commands (`shell/install`,
+`shell/update`, `shell/uninstall`, `shell/linux`, `install/*.sh` as they are
+today), and ShellCheck, tracked in
+[#420](https://github.com/darthjee/tingle/issues/420).
+
+### Test harness alternatives considered
+
+- **bats-core** (with bats-assert and bats-file): rejected. The TLS server, zip
+  fixtures and hashes would run from bash helpers (background PIDs, cleanup in
+  `teardown`), which is fragile, and it adds a pinned dependency and a CI job
+  for mostly black-box tests.
+- **Hybrid** (pytest for commands, bats for functions): rejected, two runners
+  for a handful of unit-level cases.
+- **ShellSpec**: rejected, a less common DSL with the same fixture problems.
+- **shUnit2 or a homemade runner**: rejected, barely maintained or ours to
+  maintain.
+- **Top-level `tests/shell/`**: rejected. It needs its own pytest config,
+  requirements, ruff setup, a new allowed folder and a second CI working
+  directory.
+- **`shell/tests/`**: rejected. It would ship in the release zip unless the
+  prune pattern were extended, and needs separate config anyway.
+- **A symlink farm for the root**: rejected. Links confuse the overlap check,
+  `u+w` staging and integrity hashing, and a write through a link would hit the
+  read-only mount.
+- **The real installer for every test**: rejected. Slow, ties every test to the
+  installer, and needs a release build and `git`.
+- **Python shims**: rejected. Python's startup (about 30 ms) on every call adds
+  up for `mv`, `cp`, `rm` and `jq` in loops.
+- **`cimg/python` plus `apt-get install`**: rejected. The bash 3.2 lane would
+  need a custom published image anyway, and CI would drift from local.
+- **Docker executor plus `setup_remote_docker`**: not possible; the remote
+  Docker host cannot bind-mount the checkout.
+- **No bash 3.2 lane** (locally or in CI): rejected, because D2 would go
+  uncaught. **Building bash 3.2.57 in the main image**: rejected, fragile with
+  modern compilers. **GNU tools in the Alpine lane**: rejected, the busybox
+  lane is free portability coverage.
+- **Building every fixture up front**: rejected, they would land before
+  anything uses them. **Folding the harness into the Loader**: rejected, it
+  would wait on #388 for no reason and grow the Loader PR.
+- **`pytest-xdist` from day one**, **the `pytest-timeout` plugin** and **a
+  `TINGLE_REPO_ROOT` fallback outside the images**: rejected; not needed at the
+  expected size, a subprocess timeout fails the right test without a new
+  dependency, and a fallback would let malicious-fixture tests run on a
+  developer's machine by accident.
+
 ## Documentation to be written
 
 The implementation updates these documents. [Shared work](#shared-work) names
