@@ -243,8 +243,9 @@ is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
 format and message texts.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #374, #376, #377, #379, #380, #383, #403, #408 and Release guard
-(#392). Runtime dependencies (#373) are resolved and add no work: the module
+only): #371, #374, #376, #377, #379, #380, #403, #408 and Release guard
+(#392). The core split (#383) is resolved and adds no work to #364: each move
+is a future epic of its own (see [Core split](#core-split)). Runtime dependencies (#373) are resolved and add no work: the module
 tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
 resolved and add no work, since tingle ignores images. Signing (#372) is
 deferred and adds no work.
@@ -1925,7 +1926,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
-| Core split | Are the existing core commands ever split into installable modules, and where is the boundary? | [#383](https://github.com/darthjee/tingle/issues/383) | staging, layout, release zip allowlist |
 | Source tree layout | Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install`, catalog |
 | Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
 | Source location | Is a source inside the install root refused? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
@@ -1969,3 +1969,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Docker dependencies | Modules may run Docker images from their entry point and tingle ignores them; the default source uses only pinned `darthjee/*` images and the hardening profile. See [Docker images](#docker-images). | [#375](https://github.com/darthjee/tingle/issues/375) |
 | Signing | Explicitly deferred until tingle's own release is signed ([#412](https://github.com/darthjee/tingle/issues/412)); modules carry no signature. See [Signing](#signing). | [#372](https://github.com/darthjee/tingle/issues/372) |
 | `tingle module` surface | `--replace` with a `--force` drift guard, `--check` dry run, `check` and `show` subcommands, no prompts; see [The `tingle module` surface](#the-tingle-module-surface). | [#381](https://github.com/darthjee/tingle/issues/381) |
+| Core split | One-time split of `linux`, `code_check` and `kube` into modules (each a future epic), then a one-way freeze; `install`, `uninstall`, `update`, `module` and the hub verbs stay core. See [Core split](#core-split). | [#383](https://github.com/darthjee/tingle/issues/383) |
