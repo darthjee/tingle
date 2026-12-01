@@ -211,6 +211,15 @@ reuses the installer's existing tools and patterns
 - A partial download never reaches `vendor/`. The
   [write procedure](install-guard.md#write-procedure)'s staging
   (`.tingle-new` and `.tingle-old`) still covers the write itself.
+- **The fetch step runs outside the lock**
+  ([#386](https://github.com/darthjee/tingle/issues/386)). The fetch step,
+  check 0 and the snapshot run *before* the install root's
+  [lock](install-guard.md#lock) is taken, because they read only the source and
+  a temporary folder outside the install root. A slow or hanging download
+  therefore never blocks `tingle update`, `install` or `remove`. The lock is
+  taken right before the [recovery step](install-guard.md#recovery-step), and
+  held through checks 1 to 11 and every write step (see
+  [Where the lock is taken](install-guard.md#guard-chain)).
 - A `sha256` mismatch is always fatal: tingle cannot tell a stale catalog from
   a tampered file.
 - There is no size cap for now. Modules come from sources the user chose to
@@ -499,6 +508,10 @@ What these checks guarantee, and what they do not, is set under
   are those of the new install.
 - The work folder is gone after success, after each failure, and after
   SIGINT/SIGTERM.
+- The lock is not held during the fetch: while the fake `curl` runs, no
+  `<root>/.tingle-update.lock/` exists, and a lock held by another process
+  during the download does not block it (the install is refused as busy only
+  once it tries to take the lock).
 - An install from the default source records the origin `default`, and one from
   an added source records `<source name>`.
 - An install from the default source or from an added source prints no
@@ -536,10 +549,10 @@ module's version is left to
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
-Locking against concurrent `install`, `remove` and `tingle update` is left to
-[#386](https://github.com/darthjee/tingle/issues/386).
-
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
+Locking against concurrent `install`, `remove` and `tingle update` is settled
+by [#386](https://github.com/darthjee/tingle/issues/386): they share one
+[lock](install-guard.md#lock) for the whole install root. The fetch step runs
+outside it (see [Fetch step contract](#fetch-step-contract)).
 
 A replacement is requested with `install --replace`, for `<name>` and
 `<source>/<name>` as for `--path`, and a
