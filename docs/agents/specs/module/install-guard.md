@@ -482,8 +482,9 @@ for the whole install root, shared with `tingle update`
 - **Held by a running process:** refuse at once and never wait, as `update`
   does. The text is
   `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
-  followed by the hint that the lock can be removed by hand if no tingle
-  operation is running. The exit status is non-zero; the exact status belongs
+  followed by the line `if no tingle operation is running, remove <lock> by hand`
+  (exact texts in [module-install.md](module-install.md#messages) and
+  [module-remove.md](module-remove.md#messages)). The exit status is non-zero; the exact status belongs
   to [#389](https://github.com/darthjee/tingle/issues/389). The lock path and
   pid are printed with control characters replaced, per
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal).
