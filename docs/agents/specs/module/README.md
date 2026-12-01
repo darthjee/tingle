@@ -36,11 +36,9 @@ This work is the groundwork only:
   directory, with `--path`) and `remove`;
 - afterwards, the local catalog, `tingle module refresh` and install by name.
 
-Tingle keeps shipping every current command in the release. Splitting the
-existing commands into installable modules is a later step and is not part of
-these specs.
-
-> **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
+Tingle keeps shipping every current command in the release. Moving
+`linux`, `code_check` and `kube` into installable modules is a later step and
+is not part of these specs (see [Core split](#core-split)).
 
 Distribution is answered by [catalog.md](catalog.md)
 ([#369](https://github.com/darthjee/tingle/issues/369)): apt-like sources and a
@@ -50,6 +48,94 @@ local catalog. The format of the sources and of their index belongs to
 Out of scope: signing (deferred, #372), runtime dependency management, and
 enabling or disabling a module without removing it. Curation covers only
 tingle's default source (see [Curation](#curation)).
+
+### Core split
+
+[#383](https://github.com/darthjee/tingle/issues/383) sets the boundary
+between core and modules: **a one-time split, then a freeze.**
+
+| Command | Outcome |
+|---|---|
+| `install` | core forever |
+| `uninstall` | core forever |
+| `update` | core forever |
+| `module` | core forever |
+| `linux` | moves to a module (later) |
+| `code_check` | moves to a module (later) |
+| `kube` | moves to a module (later) |
+
+The hub verbs (`help`, `resolve`, `commands`) live in `bin/tingle`, not in a
+command map, and stay core.
+
+- **Core set.** After the split, the core set is the lifecycle commands
+  (`install`, `uninstall`, `update`, `module`) plus the hub verbs. Tingle needs
+  them to install, update and repair itself and its modules, so they never
+  depend on the module system.
+- **Freeze.** Once the split is done, no core command ever becomes a module.
+  The freeze is one-way: the core set may still grow, and a new command may be
+  added to core when it belongs there.
+- **Timing.** The move is not part of these specs or of
+  [#364](https://github.com/darthjee/tingle/issues/364), which only lays the
+  groundwork for new modules. Until it happens, `linux`, `code_check` and
+  `kube` keep shipping in the release as core commands.
+- **Delivery.** The removal of each of `linux`, `code_check` and `kube` is its
+  own future epic, with its own planning and specs (migration of existing
+  users, delivery from a source, shared code such as `python/common`).
+- **Names.** A moved command keeps its name: `linux`, `code_check` and `kube`
+  are installed as modules under the same names, never renamed. While they are
+  core, the install guard already refuses a module with one of those names
+  (see [Naming](#naming)).
+
+#### Obligations for each move epic
+
+Each future epic that moves `linux`, `code_check` or `kube` out of core must
+address, in its own specs:
+
+- **Names**: keep the command's name from being claimed by another module
+  (from `--path` or a non-default source) when the command stops being core.
+  For example, `tingle update` can install the module from the default source
+  in the same step that removes the core command, or the guard can keep a
+  reserved name. The mechanism is that epic's choice.
+- **Trust chain**: serve the moved module only from the default source, so
+  that it keeps the same assurance as the release: author curation
+  ([#371](https://github.com/darthjee/tingle/issues/371)), index `sha256` and
+  the integrity record ([#370](https://github.com/darthjee/tingle/issues/370)),
+  unsigned like the release itself
+  ([#372](https://github.com/darthjee/tingle/issues/372)).
+- **Security fixes**: fixes no longer reach users through `tingle update`. The
+  epic defines how module updates reach users, or at least how `tingle update`
+  tells them that an installed module is outdated. This matters most for
+  `kube`, which handles cluster authentication.
+- **Docker**: `linux` and `code_check` run Docker images. The moved modules
+  must meet the default-source Docker rules
+  ([#375](https://github.com/darthjee/tingle/issues/375): pinned `darthjee/*`
+  images only, and the hardening profile), and the epic checks this
+  explicitly.
+- **Shared code**: `code_check` and `kube` must bundle what they use from
+  `python/common` ([#373](https://github.com/darthjee/tingle/issues/373)), or
+  the epic relies on the outcome of
+  [#408](https://github.com/darthjee/tingle/issues/408) (core helpers as
+  public API). The duplication on disk is minor.
+- **Migration**: what `tingle update` does for existing users when the core
+  command disappears.
+
+No performance concern blocks a move: three more vendor maps add negligible
+loader cost, and the release zip gets smaller.
+
+#### Core split alternatives considered
+
+- **Never split**: every current command stays core for good. Rejected:
+  `linux`, `code_check` and `kube` are tools, not part of tingle's own
+  lifecycle, and do not need to ship to every user.
+- **Deferred with no boundary**: leave the question open until a trigger
+  fires. Rejected: the boundary is already clear, and recording it now lets
+  the specs state it as normative text.
+- **Split now, as part of the groundwork**: rejected because it depends on
+  unresolved work (the [#400](https://github.com/darthjee/tingle/issues/400)
+  catalog format, [#408](https://github.com/darthjee/tingle/issues/408) core
+  helpers, a migration path for existing users) and on the self-contained
+  bundling rule ([#373](https://github.com/darthjee/tingle/issues/373)), which
+  would force `code_check` and `kube` to bundle `python/common`.
 
 ## Feature specs
 
@@ -258,10 +344,10 @@ outside it (see [Runtime dependencies](#runtime-dependencies)).
   allowlist, the `/sources/vendor/` and `/sources/cache/` entries in
   `.gitignore` are load-bearing in the same way (see
   [Version control](#version-control)).
-- A core command is never shipped under `vendor/`. Shipping one would require
-  `vendor/` in `INCLUDES`, and the reasoning above would have to be revisited.
-
-> **Open question:** Are the existing core commands ever split into installable modules, and where is the boundary? (#383, see README.md#open-questions)
+- A core command is never shipped under `vendor/`. A command moved out of
+  core (see [Core split](#core-split)) becomes a module served from the
+  default source, never shipped under `vendor/` in the zip, so `vendor/` stays
+  out of `INCLUDES`.
 
 > **Open question:** Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? (#392, see README.md#open-questions)
 
