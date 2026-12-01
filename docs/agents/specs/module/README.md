@@ -656,6 +656,10 @@ Reserved names:
 - **Core command names:** never a module name at install, and never a vendor
   command name (the loader's collision rule). The set is derived at runtime
   from the keys of `commands/*.json`. It is never a written-out list.
+  Because of that, a demoted command's name stops being reserved once it
+  leaves core: the epic that moves it must keep that name from being claimed
+  by another module (see
+  [Obligations for each move epic](#obligations-for-each-move-epic)).
 
 > **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
@@ -1650,11 +1654,15 @@ missing from the cache still produces no finding.
   module name to a different module, so a user still holding the old one never
   sees an unrelated module under the same name.
 - **Core command or default-source module.** Both are the author's code, so where
-  a utility lives is a curation decision, and moving it either way is allowed.
+  a utility lives is a curation decision, within the
+  [core split](#core-split). Promotion to core is allowed: the core set may
+  grow. Demotion is allowed only for `linux`, `code_check` and `kube`; the
+  lifecycle commands (`install`, `uninstall`, `update`, `module`) and the hub
+  verbs are never demoted, and after the split no core command is demoted.
   Promotion to core keeps the command working: core-wins
   [precedence](#precedence) shadows an installed vendor copy of the same name
   (its map is skipped whole, with the loader's warning), and the user can
-  `remove` it. Demotion to a module is a
+  `remove` it. Demoting `linux`, `code_check` or `kube` to a module is a
   [breaking change](#module-commands-across-releases): the command disappears on
   `tingle update` until the user installs the module, so it goes in the release
   notes and needs the matching version bump.
@@ -1738,7 +1746,8 @@ are handled differently.
 - `completions/bash/commands.sh` needs no change: it learns a command's folder
   only from `tingle resolve`, so module commands get argument completion, the
   file and folder fallback and the `__tingle_files__` sentinel unchanged.
-- Demoting a core command to a default-source module removes the command on
+- Demoting `linux`, `code_check` or `kube` to a default-source module (the
+  only demotions the [core split](#core-split) allows) removes the command on
   `tingle update` until the module is installed. It is a breaking change: it
   needs release notes and the matching version bump (see
   [Curation](#curation)).

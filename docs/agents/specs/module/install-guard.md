@@ -112,6 +112,13 @@ would miss commands such as `code_check` and `kube`, which do not live in
 `shell.json`. If a core map cannot be read, the install is refused. The message
 names the collision.
 
+Note for the future move epics: when `linux`, `code_check` or `kube` leaves
+core ([core split](README.md#core-split),
+[#383](https://github.com/darthjee/tingle/issues/383)), its name drops out of
+the reserved set. The epic that moves it must keep that name from being
+claimed by another module (from `--path` or a non-default source); see
+[Obligations for each move epic](README.md#obligations-for-each-move-epic).
+
 > **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
 **4. Already installed.** Replacing is never implicit: it needs `--replace`.
