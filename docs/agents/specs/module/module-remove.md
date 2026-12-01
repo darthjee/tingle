@@ -54,6 +54,41 @@ check runs first, so a name such as `../x` never reaches a path.
 
 > **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
 
+## Lock and writability
+
+`remove` writes under the install root, so it follows the same rules as
+`install` ([#386](https://github.com/darthjee/tingle/issues/386)). After the
+name check and before anything is deleted, in this order:
+
+1. **The install root** is tested with `test -w`, before the lock is taken, so
+   a non-writable root gets the writability message rather than "could not take
+   the lock".
+2. **The [lock](install-guard.md#lock)** `<root>/.tingle-update.lock/`, shared
+   with `install` and `tingle update`, is taken. A lock held by a running
+   process is refused at once, never waited for; a stale lock is cleared with a
+   message and taken. The lock is held through every later step and released by
+   an EXIT trap.
+3. **The [recovery step](install-guard.md#recovery-step)** runs for the name. A
+   replacement interrupted between moving the old folder aside and moving the
+   new one in is rolled back, so `remove` then sees, checks and removes the old
+   module. A name that left only a `.tingle-old` becomes an orphan folder, which
+   is then removed. Leftover `.tingle-new` and `.tingle-trash` folders are
+   deleted.
+4. **`commands/vendor/`** (to delete the map) and **`vendor/`** (to rename the
+   folder to `.tingle-trash`) are tested with `test -w`. `remove` never deletes
+   the map and then fails to move the code aside. The folder being removed,
+   `vendor/<name>/`, is not checked: a same-parent rename needs write
+   permission on `vendor/` only.
+
+The halves are then looked up (a name with neither half is refused as not
+installed), and the [drift guard](#drift-guard) runs. `test -w` is advisory
+(it can be wrong for a read-only mount, ACLs or the root user); a delete or
+rename that still fails is reported as described in
+[Removal order](#removal-order).
+
+A check in `remove` was chosen over no check: without it, a non-writable
+`vendor/` would leave an orphan folder after the map is gone.
+
 ## Drift guard
 
 Before deleting anything, `remove` re-hashes `vendor/<name>/` against its
@@ -83,11 +118,33 @@ Before deleting anything, `remove` re-hashes `vendor/<name>/` against its
 ## Removal order
 
 1. Delete `commands/vendor/<name>.json`.
-2. Delete `vendor/<name>/`.
+2. Rename `vendor/<name>/` to `vendor/.<name>.tingle-trash/` (one atomic
+   rename).
+3. Delete `vendor/.<name>.tingle-trash/`.
 
-- The map goes first. Cut off between the two steps, the run leaves invisible
-  code and never a registered command without its code.
-- If deleting the map fails, `remove` deletes no code and fails.
+([#386](https://github.com/darthjee/tingle/issues/386).)
+
+- The map goes first. Cut off between steps 1 and 2, the run leaves invisible
+  code (an orphan folder) and never a registered command without its code. Cut
+  off between steps 2 and 3, or during step 3, it leaves a `.tingle-trash`
+  folder that nothing loads.
+- If deleting the map fails, `remove` deletes nothing else and fails.
+- A failure at step 2 leaves an orphan folder whose record still matches, so a
+  retry of `remove` works without `--force`. A plain `rm -rf` of
+  `vendor/<name>/` that failed partway could delete some recorded files and
+  keep the record, so a retry would see drift and need `--force`; the rename
+  avoids that.
+- A failure at step 3 is a warning, not a failure: the module is already gone.
+  `remove` prints its success line, warns on stderr that the trash folder was
+  left behind, and exits 0. The next `install` or `remove` of the name deletes
+  it in the recovery step.
+- The name is `.tingle-trash`, distinct from `.tingle-old`, on purpose: the
+  [recovery step](install-guard.md#recovery-step) rolls a lone `.tingle-old`
+  back, and must never restore a folder the user removed. A leftover
+  `.tingle-trash` is always safe to delete.
+- The renames and deletes call the external `mv` and `rm`, as in the
+  [write procedure](install-guard.md#write-procedure), so the tests can inject
+  failures through `PATH` shims.
 - The [integrity record](README.md#integrity-record) is read by the
   [drift guard](#drift-guard) before step 1. It lives inside `vendor/<name>/`,
   so it is deleted with the folder, and no orphan record can be left behind.
@@ -102,10 +159,6 @@ touches a path outside its manifest.
 > **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (#390, see README.md#open-questions)
 
 > **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
-
-> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (#386, see README.md#open-questions)
-
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
 
 `remove` deletes bundled libraries with the folder and leaves
 `~/.tingle/<name>/` in place
@@ -127,6 +180,15 @@ prints which halves would be deleted (map, folder) and any drift found. It
 deletes nothing. The exit status is the one the real run would have had: without
 `--force`, drift is reported as a refusal. `--check` with `--force` reports what
 the forced run would do.
+
+- `--check` takes no lock and creates no lock directory. If a live lock is
+  present, it reports the busy refusal the real run would get.
+- It runs the same writability tests and reports the refusal the real run would
+  get.
+- It simulates the [recovery step](install-guard.md#recovery-step): when an
+  interrupted replacement would be rolled back, it prints
+  `Would recover <name> from an interrupted replacement` on stdout, then
+  reports on the recovered state.
 
 `--check` here is a dry run, not the
 [`tingle module check`](README.md#tingle-module-check) integrity check; the two
@@ -156,8 +218,20 @@ Refusals (stderr):
 | neither half | `tingle module remove: <name> is not installed` |
 | invalid name | `tingle module remove: invalid module name '<name>'` |
 | drift guard | `tingle module remove: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to remove it anyway` |
+| lock held by a running process | `tingle module remove: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`, then `if no tingle operation is running, remove <lock> by hand` |
+| folder not writable | `tingle module remove: <folder> is not writable; fix its permissions` |
+| staging entry is a symlink or not a folder | `tingle module remove: <entry> is a symlink or not a folder; remove it by hand and retry` |
 
-File names are printed with every control character replaced with `?` (see
+Warning (stderr), when step 3 of the [removal order](#removal-order) fails;
+the success line is still printed, and the exit status is 0:
+
+`tingle module remove: vendor/.<name>.tingle-trash/ was left behind; the next install or remove of <name> deletes it`
+
+Under `--check`, the recovery line (stdout) is
+`Would recover <name> from an interrupted replacement`.
+
+File names, folder names, the lock path and the pid read from the lock are
+printed with every control character replaced with `?` (see
 [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).
 
 ## Exit codes
@@ -169,6 +243,10 @@ File names are printed with every control character replaced with `?` (see
 | Name failing the module name pattern | non-zero, nothing deleted |
 | Refused by the drift guard (no `--force`) | non-zero, nothing deleted |
 | `--check` | the status the real run would have had, nothing deleted |
+| Lock held by a running process | non-zero, nothing deleted |
+| A folder is not writable | non-zero, nothing deleted |
+| Deleting the map, or renaming the folder to `.tingle-trash`, fails | non-zero |
+| Deleting `.tingle-trash` fails (step 3) | 0, with a warning on stderr |
 
 See [Exit codes](README.md#exit-codes).
 
@@ -186,6 +264,15 @@ See [Exit codes](README.md#exit-codes).
 | Core command name, for example `update`, with no vendor half | Refused as unknown; nothing in the core is touched. |
 | Map with no folder, or folder with no map | The half that exists is removed. |
 | Interrupted after deleting the map | An orphan folder remains; [`list`](module-list.md) flags it, and `remove <name>` deletes it. |
+| Interrupted after renaming the folder to `.tingle-trash` | Nothing is registered; the next `install` or `remove` of the name deletes the trash folder. |
+| Step 2 (the rename to `.tingle-trash`) fails | Non-zero; an orphan folder remains whose record still matches, so a retry works without `--force`. |
+| Step 3 (deleting `.tingle-trash`) fails | Success line, warning, exit 0. |
+| A replacement of the name was interrupted (only `.tingle-old`, no `vendor/<name>/`) | The recovery step rolls it back first; `remove` then removes the old module (or, with no map, the orphan folder). |
+| Another `install`, `remove` or `tingle update` holds the lock | Refused at once with the busy text; nothing deleted. |
+| Stale lock (its pid is gone, or no pid file) | Cleared with a message, then taken. |
+| `--check` while the lock is held | Takes no lock, and reports the busy refusal. |
+| Install root, `vendor/` or `commands/vendor/` not writable | Refused with the writability text before anything is deleted. |
+| The module ships a read-only folder (`0555`) | Removed with no leftover: staging made its folders owner-writable at install. |
 | Module removed | Its commands are gone from dispatch, `--help` and completion on the next invocation. |
 | Integrity record missing, corrupt or with an unsafe path | Removed without `--force`. |
 | Recorded file changed or missing | Refused, nothing deleted; removed with `--force`. |
@@ -218,3 +305,23 @@ See [Exit codes](README.md#exit-codes).
   `Would remove …` under `--check`.
 - Every refusal text is asserted exactly, and every refusal leaves nothing
   deleted.
+- Write-procedure robustness
+  ([#386](https://github.com/darthjee/tingle/issues/386)):
+  - trash order: the map is deleted first, then `vendor/<name>/` is renamed to
+    `vendor/.<name>.tingle-trash/`, then the trash folder is deleted;
+  - a failing step 3 (through a `PATH` shim of `rm`): exit 0, the success line,
+    the exact warning, and a `.tingle-trash` that the next run deletes;
+  - a failing step 2: non-zero, an orphan folder whose record matches, and a
+    retry that succeeds without `--force`;
+  - recovery before removal, for each recovery state of the install guard
+    chain tests built on disk: `.tingle-old` with no folder is rolled back and
+    then removed; only a `.tingle-old`, with neither map nor folder, is removed
+    as an orphan folder; a lone `.tingle-new` or `.tingle-trash` is deleted;
+    `--check` prints `Would recover <name> from an interrupted replacement` and
+    leaves the tree byte-identical;
+  - lock: a lock held by a live pid gives the exact busy text, non-zero exit,
+    nothing deleted; a stale lock is cleared with a message and taken;
+    `--check` creates no lock directory and reports a live lock;
+  - writability: a non-writable install root, `vendor/` or `commands/vendor/`
+    is refused with the exact text before anything is deleted, run as a user
+    other than root.

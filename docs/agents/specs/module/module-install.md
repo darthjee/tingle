@@ -181,7 +181,9 @@ form, and for an origin change between `--path` and install by name.
   missing, corrupt or unknown-`format` record, it needs `--force`.
 - Retrying an interrupted fresh install, which leaves an orphan folder, needs
   `--replace`. Its record matches its files, so the retry passes the drift guard
-  without `--force`, and the orphan-folder message says to use `--replace`.
+  without `--force`, and the orphan-folder message says to use `--replace`. The
+  [recovery step](install-guard.md#recovery-step) deletes any leftover staging
+  folders of the name first.
 - Downgrades are allowed: `--replace` installs whatever version was asked for.
 - Before anything is written, the
   [drift guard](install-guard.md#replacement-and-the-drift-guard) re-hashes the
@@ -205,11 +207,24 @@ Installing the same version and zip hash again is no special case: it is refused
 without `--replace`, and is a reinstall with it. `--replace --force` with the
 same version is the documented way to repair a drifted module.
 
-An interrupted replacement can leave the old map pointing at missing or
-different files. See the
+A replacement cut off between moving the old folder aside and moving the new
+one in leaves the old map registered with no `vendor/<name>/`, and the old code
+only in `vendor/.<name>.tingle-old/`. The next `install` or `remove` of the name
+rolls the old code back before the guard chain runs (the
+[recovery step](install-guard.md#recovery-step),
+[#386](https://github.com/darthjee/tingle/issues/386)), so the old module works
+again with its old map, and the drift guard of `--replace` then runs on it as
+usual. See the
 [interruption guarantee](install-guard.md#interruption-guarantee).
 
-> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
+A write step that fails while the process is alive is
+[rolled back](install-guard.md#failed-write-and-rollback): the command exits
+non-zero and the install root is as it was before the run. Only a failure to
+delete `.tingle-old` at the very end (step 6) is a success with a warning.
+
+`install` takes the [lock](install-guard.md#lock) shared with `tingle update`
+and `remove`, after the fetch step, check 0 and the snapshot, and holds it
+through the rest of the guard chain and every write. `--check` takes no lock.
 
 ## Messages
 
@@ -228,7 +243,15 @@ Success (stdout):
 | replacement | `Replaced <name> <old version> → <new version> from <origin> (commands: <cmds>)`, where a missing version (path origin) prints as `-` |
 
 Under `--check`, each success line becomes a `Would …` line with the same rest
-of the line: `Would install …`, `Would replace …`.
+of the line: `Would install …`, `Would replace …`. When the
+[recovery step](install-guard.md#recovery-step) would roll back an interrupted
+replacement, `--check` first prints an extra line on stdout:
+`Would recover <name> from an interrupted replacement`.
+
+Warning (stderr), when step 6 of the write procedure fails; the success line is
+still printed, and the exit status is 0:
+
+`tingle module install: vendor/.<name>.tingle-old/ was left behind; the next install or remove of <name> deletes it`
 
 Refusals (stderr):
 
@@ -247,6 +270,10 @@ Refusals (stderr):
 | source is a regular file (such as a zip) | `tingle module install: <dir> is not a directory; unzip it and pass the folder` |
 | unreadable entry in the source | `tingle module install: <entry> is not readable; fix its permissions` |
 | special file in the source | `tingle module install: <entry> is not a regular file or folder` |
+| lock held by a running process | `tingle module install: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`, then `if no tingle operation is running, remove <lock> by hand` |
+| folder not writable | `tingle module install: <folder> is not writable; fix its permissions` |
+| staging entry is a symlink or not a folder | `tingle module install: <entry> is a symlink or not a folder; remove it by hand and retry` |
+| a write step failed (rolled back) | `tingle module install: <what failed>; nothing was changed`; when the rollback itself fails, the line instead lists what was left behind and says to retry |
 
 Other refusals (guard chain steps, the fetch step, the catalog) use the same
 prefix and the `<what>; <what to do>` shape; their wording is set in the spec
@@ -258,6 +285,8 @@ that owns the step.
 - Untrusted text (file names, metadata, catalog text) is printed with every
   control character replaced with `?` (see
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).
+  This includes the lock path, the pid read from the lock and every folder or
+  entry name in the messages above.
 
 ## Exit codes
 
@@ -268,12 +297,14 @@ that owns the step.
 | Refused by the drift guard (no `--force`) | non-zero, nothing written |
 | `--force` without `--replace` | non-zero, nothing written |
 | `--check` | the status the real run would have had, nothing written |
+| A write step fails | non-zero, rolled back, nothing written |
+| Lock held by a running process | non-zero, nothing written |
+| A folder is not writable | non-zero, nothing written |
+| Step 6 (deleting `.tingle-old`) fails | 0, with a warning on stderr |
 
 See [Exit codes](README.md#exit-codes).
 
 > **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
-
-> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (#386, see README.md#open-questions)
 
 ## Edge cases
 
@@ -300,8 +331,12 @@ At command level:
 | Orphan folder, without `--replace` | Refused with the orphan-folder text; nothing written. |
 | Orphan folder, with `--replace` | The drift guard checks its record: a matching record (from an interrupted fresh install) is replaced; no record or a bad one needs `--force`. |
 | `<dir>` is the install root, lies inside it (including `vendor/<name>/` or a `.tingle-new` leftover) or contains it | Refused with the overlap text; nothing written. |
-
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
+| Replacement interrupted between moving the old folder aside and moving the new one in | The next `install` or `remove` of the name rolls `.tingle-old` back, then proceeds as usual. |
+| Another `install`, `remove` or `tingle update` holds the lock | Refused at once with the busy text; nothing written. The fetch step for an install by name has already run, outside the lock. |
+| Stale lock (its pid is gone, or no pid file) | Cleared with a message, then taken. |
+| `--check` while the lock is held | Takes no lock, and reports the busy refusal the real run would get. |
+| Install root, `vendor/` or `commands/vendor/` not writable | Refused with the writability text; nothing written. |
+| The source ships a read-only folder (`0555`) | Installed with owner-writable folders; files keep their bits; it can later be replaced and removed with no leftovers. |
 
 ## Tests
 
@@ -344,6 +379,25 @@ At command level:
   refusal leaves nothing written.
 - An escape sequence in a file name or in `module.json` is printed with `?` in
   place of each control character.
+- Write-procedure robustness
+  ([#386](https://github.com/darthjee/tingle/issues/386)), through
+  `tingle module install`:
+  - each recovery state of the install guard chain tests, built on disk:
+    `--replace` recovers then installs; `--check` prints
+    `Would recover <name> from an interrupted replacement` and leaves the tree
+    byte-identical;
+  - a failing step 2, 3, 4 or 5, on a fresh install and a replacement: non-zero
+    exit and a tree identical to before the run; a failing step 6: exit 0, the
+    success line and the exact warning;
+  - a lock held by a live pid: the exact busy text, non-zero exit, nothing
+    written; a stale lock: cleared with a message and taken; `--check` creates
+    no lock directory and reports a live lock;
+  - for an install by name, the fetch step runs before the lock is taken;
+  - a non-writable install root, `vendor/`, `commands/vendor/`, or `commands/`
+    when `commands/vendor/` is absent: refused with the exact writability text,
+    run as a user other than root;
+  - a module that ships a `0555` folder installs, and can be replaced and
+    removed with no leftovers.
 - Install source and the meaning of "installed"
   ([#385](https://github.com/darthjee/tingle/issues/385)), each refusal with its
   exact text and nothing written under the install root:

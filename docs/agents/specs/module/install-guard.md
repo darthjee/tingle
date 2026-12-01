@@ -100,17 +100,44 @@ this order. The first failure stops the chain.
 | 7 | Referenced files | a referenced file does not exist, is not a regular file, or is not executable |
 | 8 | Symlinks and special files | the snapshot contains a symlink, anywhere (special files and unreadable entries are already refused by the snapshot step) |
 | 9 | Reserved entries | a top-level entry of the module source tree has a name starting with `.tingle-`, or the name of any file or folder in the tree holds a newline |
-| 10 | Writability | the install root is not writable |
+| 10 | Writability | the install root, `vendor/` or `commands/vendor/` is not writable; when `vendor/` or `commands/vendor/` is absent, the folder that would create it (the install root, or `commands/`) is not writable |
 | 11 | Drift guard | a replacement was requested, the module is installed, its tree has drifted from its integrity record, and `--force` was not given (see [Replacement and the drift guard](#replacement-and-the-drift-guard)) |
 
 A refusal exits with a non-zero status, prints a message on stderr and
 **writes nothing**: nothing is created, changed or removed, including the
-vendor folders and any leftover staging folder.
+vendor folders. Two writes are exempt: the [lock](#lock), which is released on
+exit, and the [recovery step](#recovery-step), which runs before checks 1 to 11
+and only repairs the staging leftovers of the target name that an earlier
+interrupted run left behind. A refusal at check 0, at the snapshot, at the
+fetch step or at the root's writability test comes before both, so it writes
+nothing at all.
 
 The snapshot step is not a write under the install root: it writes only to its
 private temporary folder outside it, so "a refusal writes nothing" still holds
 for the install root. The temporary folder is removed on success, on refusal
 and under `--check`, through a trap on exit.
+
+**Where the lock is taken**
+([#386](https://github.com/darthjee/tingle/issues/386)). A real run takes the
+[lock](#lock) part way through the chain:
+
+1. Check 0, the snapshot and, for an install by name, the
+   [fetch step](catalog.md#fetch-step-contract) run first, **outside the
+   lock**. They read only the source and a temporary folder outside the install
+   root, and a slow or hanging download must not block `tingle update`,
+   `install` or `remove`.
+2. The install root is tested with `test -w` (the first part of
+   [check 10](#check-details)). A non-writable root is refused here with the
+   writability message, rather than as "could not take the lock".
+3. The lock is taken.
+4. The [recovery step](#recovery-step) runs for the target name.
+5. Checks 1 to 11 run, then every step of the
+   [write procedure](#write-procedure), all under the lock. Nothing the checks
+   read can change between the check and the write.
+6. An EXIT trap releases the lock, after any
+   [rollback](#failed-write-and-rollback).
+
+`--check` takes no lock; see [Dry run](#dry-run).
 
 > **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
@@ -298,10 +325,41 @@ follows the rule of the release `MANIFEST`, whose line format cannot represent
 such a name. A folder's name is part of the recorded path of every file under
 it, so folders are checked too. Spaces are fine.
 
-**10. Writability.** An install root that is not writable is refused before
-anything is written.
+**10. Writability.** Three folders are tested with `test -w`, and each one
+that is not writable is refused before anything is written
+([#386](https://github.com/darthjee/tingle/issues/386)):
 
-> **Open question:** Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? (#386, see README.md#open-questions)
+- **The install root**, tested *before* the [lock](#lock) is taken (see
+  [Where the lock is taken](#guard-chain)), so a non-writable root gets the
+  writability message rather than "could not take the lock". Taking the lock
+  (`mkdir`) is itself a real write to the root, so it confirms the test.
+- **`vendor/`** and **`commands/vendor/`**, tested after the lock is taken and
+  the [recovery step](#recovery-step) has run, and before anything else is
+  written. When one is absent, the folder that would create it is tested
+  instead: the install root for `vendor/`, and `commands/` for
+  `commands/vendor/`.
+
+The refusal is
+`tingle module install: <folder> is not writable; fix its permissions`.
+
+- **`test -w` is advisory.** It can be wrong for a read-only mount, ACLs, or
+  the root user. A write that still fails goes through the
+  [rollback](#failed-write-and-rollback), so the result is still "nothing
+  written".
+- **Same-parent renames** (steps 3 and 4 of the
+  [write procedure](#write-procedure), and the trash rename) need write
+  permission on `vendor/` only, not on the folder being moved, so
+  `vendor/<name>/` itself is not checked.
+- [`remove`](module-remove.md) runs the same tests, with its own command name in
+  the refusal.
+- `--check` runs the same tests and reports the refusal the real run would get.
+
+Check 10 alternatives considered:
+
+| Rejected | Why |
+|---|---|
+| Checking the install root only | A non-writable `vendor/` or `commands/vendor/` would only be caught by the rollback, with a less specific message. |
+| Probe writes (create and delete a file in each folder) | An extra write that needs its own cleanup on interrupt, for little gain over `test -w` backed by the rollback. |
 
 ### Replacement and the drift guard
 
@@ -368,6 +426,15 @@ drift guard when `--replace` is given, but the
   afterwards. For `--path`, the snapshot is taken and removed in the same way.
 - Nothing is written under the install root: no folder is created, and no
   leftover staging folder is removed.
+- **No lock is taken**: no lock directory is created. If a live
+  [lock](#lock) is present, `--check` reports the busy refusal the real run
+  would get, and exits as it would.
+- **Recovery is simulated.** When the [recovery step](#recovery-step) would roll
+  a lone `.tingle-old` back, `--check` runs the checks as if the rollback had
+  happened and prints an extra line,
+  `Would recover <name> from an interrupted replacement`, so it still reports
+  the status the real run would have.
+- [Check 10](#check-details) runs the same writability tests as a real run.
 - The catalog is not refreshed.
 - The trust notice is printed exactly as in a real run.
 - The exit status equals the real run's: 0 when it would succeed, non-zero when
@@ -391,6 +458,142 @@ settled ([#375](https://github.com/darthjee/tingle/issues/375)): tingle ignores
 them. A check on declared image references was rejected, because a declaration
 does not bind what the entry point runs.
 
+## Lock
+
+`install` and [`remove`](module-remove.md#lock-and-writability) take one lock
+for the whole install root, shared with `tingle update`
+([#386](https://github.com/darthjee/tingle/issues/386)).
+
+- **Path and protocol.** The lock is `<root>/.tingle-update.lock/`, the lock
+  `install/update.sh` already takes, with the same protocol: an atomic `mkdir`,
+  with the owner's pid written to `pid` inside it.
+- **One copy of the protocol.** The helper moves out of `install/update.sh`
+  into a shared library, used by `tingle update`, `install` and `remove`.
+  Keeping the existing name means a `tingle update` from an already-released
+  version also serializes against module writes.
+- **Stale lock.** A lock whose process is gone, or that has no pid file, is
+  stale: it is cleared with a message and taken. Only an all-digit value in
+  `pid` counts as a pid; anything else makes the lock stale. A stale lock is
+  cleared by an atomic rename to `<lock>.stale.<pid>`, which is then deleted,
+  so that when two processes judge the same lock stale only one clearer wins.
+  Each clearer then retries the `mkdir`. Leftover `<lock>.stale.*` folders are
+  removed. The helper is shared, so this also fixes the same race in
+  `tingle update`.
+- **Held by a running process:** refuse at once and never wait, as `update`
+  does. The text is
+  `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
+  followed by the line `if no tingle operation is running, remove <lock> by hand`
+  (exact texts in [module-install.md](module-install.md#messages) and
+  [module-remove.md](module-remove.md#messages)). The exit status is non-zero; the exact status belongs
+  to [#389](https://github.com/darthjee/tingle/issues/389). The lock path and
+  pid are printed with control characters replaced, per
+  [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal).
+- **Scope.** The lock is taken right before the
+  [recovery step](#recovery-step) and held through checks 1 to 11 and every
+  write step. The fetch step, check 0 and the snapshot run before it (see
+  [Where the lock is taken](#guard-chain)). An EXIT trap releases it, after any
+  [rollback](#failed-write-and-rollback).
+- **Commands that never take it.** `install --check` writes nothing and
+  creates no lock directory; it reports a live lock as the refusal the real run
+  would get. [`tingle module list`](module-list.md),
+  [`tingle module check`](README.md#tingle-module-check) and the
+  [loader](loader.md) are read-only and lock-free. They may briefly see an
+  in-flight state; the renames and the map-last order keep that state harmless
+  (no map whose code is missing on a fresh install), and the findings go away
+  once the writer finishes.
+
+**Why one lock for the whole root, and not one per module:**
+
+- The collision check (check 5) reads every map, so two installs of
+  *different* names can both claim the same command.
+- `remove` frees commands that another install's check depends on.
+- `tingle update` rewrites the core maps under `commands/`, which the collision
+  check also reads.
+
+**Known limitations, accepted:**
+
+- **Pid reuse.** A stale lock whose pid now belongs to an unrelated live process
+  is refused as busy. `tingle update` behaves the same today. The busy message
+  names the lock path and says it can be removed by hand.
+- **A shared install root on a network filesystem, used from several hosts.** A
+  pid only means something on the host that wrote it; tingle does not support
+  locking across hosts.
+- **A planted lock.** On a shared install root, a lock holding the pid of a
+  long-lived process (for example `1`) blocks module commands and
+  `tingle update` for good. Whoever can write the install root can already
+  plant code, which is the boundary set by the
+  [trust model](README.md#trust-model); the busy message says how to clear the
+  lock by hand.
+- **Holding time.** The slowest part under the lock is the drift guard's
+  re-hash, which grows linearly with the module's size and can briefly hold up
+  a `tingle update`. The network fetch runs outside the lock.
+
+Lock alternatives considered:
+
+| Rejected | Why |
+|---|---|
+| A new generic `.tingle.lock` | Older releases of `update.sh` would not see it, so `update` would need to take both locks during a transition. |
+| A lock only for module commands | It leaves the collision race with the core maps that `update` rewrites. |
+| One lock per module name | It does not cover the collision check, which spans every map. |
+| Waiting with a timeout | It needs a polling loop and a timeout that cannot be configured, for a personal tool where a clash is rare and a retry is cheap. |
+| Locking only the write steps | It leaves a race between the check and the write (TOCTOU) on the collision check. |
+| Readers taking the lock | `list` and `check` would then write, and would need a writable root. |
+
+## Recovery step
+
+The recovery step repairs what an interrupted earlier run left for the target
+name ([#386](https://github.com/darthjee/tingle/issues/386)). It runs in both
+`install` and [`remove`](module-remove.md), under the [lock](#lock), right
+after the lock is taken and before checks 1 to 11. It replaces the old step 1
+of the [write procedure](#write-procedure), which removed any leftover
+`.tingle-new` and `.tingle-old`.
+
+Step 3 of the write procedure is one atomic `rename`, so `.tingle-old` is always
+a complete copy of the old folder. The on-disk state therefore tells the cases
+apart without guessing:
+
+| State | Action |
+|---|---|
+| `vendor/.<name>.tingle-old/` exists and `vendor/<name>/` does not | The swap never happened. Rename `.tingle-old` back to `vendor/<name>/` (roll back). The old module then works again with its old map. |
+| `vendor/.<name>.tingle-old/` and `vendor/<name>/` both exist | The swap happened. Delete `.tingle-old`. This also covers a step 6 that was cut off partway through. |
+| Any leftover `vendor/.<name>.tingle-new/` or `vendor/.<name>.tingle-trash/` | Delete it (after the rows above). |
+
+After this step, the guard chain sees a consistent module, and the drift guard
+of `--replace` (or of `remove`) runs on the restored old code as usual. The
+step costs a few `stat` calls.
+
+Why it is needed: a replacement cut off between step 3 and step 4 leaves no
+`vendor/<name>/`, a complete `.tingle-old`, a complete `.tingle-new` and the
+old map, still registered. Deleting `.tingle-old` first, as the old step 1 did,
+would make the name look like an orphan map, so `--replace` would go ahead
+without a drift guard and the old code would be lost for good. It may not be
+fetchable again: a `--path` install, or a version the catalog no longer serves.
+
+**Planted staging entries.** The staging entries of a name are
+`vendor/.<name>.tingle-old`, `vendor/.<name>.tingle-new`,
+`vendor/.<name>.tingle-trash` and the staged map
+`commands/vendor/.<name>.json.tingle-new`. A `.tingle-old` is rolled back only
+when it is a real folder: a directory, and not a symlink. If any staging entry
+is a symlink or is not a folder, the run refuses with a message naming it and
+deletes nothing. Every deletion of a leftover uses the exact path built from
+the validated module name, and never follows a symlink. Symlinked vendor
+entries in general belong to [#390](https://github.com/darthjee/tingle/issues/390).
+
+**`--check`** writes nothing: it simulates the recovered state and prints
+`Would recover <name> from an interrupted replacement` (see
+[Dry run](#dry-run)). [`list`](module-list.md) stays read-only and reports the
+state as its own `interrupted replacement` finding.
+
+Cleaning staging leftovers of *other* names, and reporting a leftover staged
+map, belong to [#390](https://github.com/darthjee/tingle/issues/390).
+
+Recovery alternatives considered:
+
+| Rejected | Why |
+|---|---|
+| Roll forward (finish steps 4–6 from the staged `.tingle-new` when its integrity record is present) | It needs more state inspection, and it would complete a request whose source and flags the new run does not know. |
+| Refuse and ask the user to fix it by hand | It pushes a mechanical, unambiguous repair onto the user. |
+
 ## Write procedure
 
 It runs only after every check passed. `vendor/` and `commands/vendor/` are
@@ -403,8 +606,8 @@ whole tree: stage it next to the target, then rename.
 
 | Step | Action |
 |---|---|
-| 1 | Remove any leftover `vendor/.<name>.tingle-new/` and `vendor/.<name>.tingle-old/` from an earlier interrupted run. |
-| 2 | Copy the snapshot into `vendor/.<name>.tingle-new/`, keeping only the `rwx` permission bits (setuid, setgid and sticky are stripped). Then hash the staged files and write the [integrity record](#the-integrity-record) inside that folder. |
+| 1 | Nothing left to do: leftovers of an earlier interrupted run are handled by the [recovery step](#recovery-step), which runs before the checks. |
+| 2 | Copy the snapshot into `vendor/.<name>.tingle-new/`, keeping only the `rwx` permission bits (setuid, setgid and sticky are stripped), and add `u+w` to every staged folder. Then hash the staged files and write the [integrity record](#the-integrity-record) inside that folder. |
 | 3 | When replacing, rename `vendor/<name>/` to `vendor/.<name>.tingle-old/`. An orphan folder is moved aside the same way. Skipped for a fresh install and for an orphan map, which has no folder. |
 | 4 | Rename `vendor/.<name>.tingle-new/` to `vendor/<name>/`. |
 | 5 | Write the map from the snapshot's `commands.json` with rule S2 (over an orphan map too): stage it as `commands/vendor/.<name>.json.tingle-new`, then rename it to `commands/vendor/<name>.json`. |
@@ -420,14 +623,95 @@ whole tree: stage it next to the target, then rename.
 - Setuid, setgid and sticky bits are stripped when staging: a module never needs
   them, and on a shared install root they would be a privilege risk. The
   execute bit is kept, and check 7 still requires it.
-
-> **Open question:** When a write step fails without the process being killed, are the staged files removed and the old folder restored? (#386, see README.md#open-questions)
-
-> **Open question:** Do `install` and `remove` take a lock against each other and against `tingle update`? (#386, see README.md#open-questions)
+- **Staged folders are made owner-writable**
+  ([#386](https://github.com/darthjee/tingle/issues/386)). Step 2 adds `u+w`
+  to every staged **folder**: the owner bit only, never a group or other bit.
+  Files keep their `rwx` bits as shipped. Without this, a module that ships a
+  read-only folder (for example `0555`) installs fine but cannot be deleted, and
+  every later step 6 and `remove` would leave a `.tingle-old` or
+  `.tingle-trash` behind. Folder modes are not part of the integrity record,
+  which hashes file contents only, so this changes no hash. `u+w` on files too
+  was rejected: deletion depends only on folder permissions, and it would change
+  more of what the author shipped.
+- **Staging names.** A name has four staging entries:
+  `vendor/.<name>.tingle-new/` (the staged tree), `vendor/.<name>.tingle-old/`
+  (the old folder moved aside), `vendor/.<name>.tingle-trash/` (a folder on its
+  way to deletion: the step-5 rollback below, and
+  [`remove`](module-remove.md#removal-order)) and
+  `commands/vendor/.<name>.json.tingle-new` (the staged map). `.tingle-trash` is
+  distinct from `.tingle-old` on purpose: the recovery step rolls a lone
+  `.tingle-old` back, and must never restore a folder that is being deleted. A
+  leftover `.tingle-trash` is always safe to delete.
+- **External tools.** The write steps, and the rollback, call the external
+  `mv`, `cp` and `rm`, not bash builtins or functions that wrap them in-process.
+  The tests inject failures and signals through `PATH` shims of these tools (see
+  [Tests](#tests)), and the shipped code has no test hooks.
 
 A replacement swaps the whole folder: nothing that was added inside the old
 `vendor/<name>/`, including bundled libraries and run-time files, is carried
 over.
+
+### Failed write and rollback
+
+When a write step fails and the process is still alive, an EXIT trap undoes the
+work for whichever step had been reached
+([#386](https://github.com/darthjee/tingle/issues/386)). The command then exits
+non-zero with nothing written, and the refusal follows the usual
+`tingle module install: <what>; <what to do>` shape.
+
+| Step that fails | Rollback |
+|---|---|
+| 2: stage, hash, write the record | Delete `.tingle-new`. |
+| 3: move the old folder (or orphan folder) aside | Nothing moved; delete `.tingle-new`. |
+| 4: rename `.tingle-new` into `vendor/<name>/` | Rename `.tingle-old` back to `vendor/<name>/` (on a replacement); delete `.tingle-new`. |
+| 5: stage or rename the map | Delete the staged `commands/vendor/.<name>.json.tingle-new`. On a fresh install, delete the new `vendor/<name>/`. On a replacement, rename the new `vendor/<name>/` to `.tingle-trash`, rename `.tingle-old` back, then delete `.tingle-trash`. The old map was never touched (the rename is the only write to it). |
+| 6: delete `.tingle-old` | Nothing to undo; see below. |
+
+- **Step-5 rollback on a replacement.** Deleting the new tree in place could
+  fail partway and leave half a folder where `.tingle-old` must go back, so the
+  new tree is renamed to `.tingle-trash` first. This is the same pattern
+  `remove` uses.
+- **The rollback itself fails:** print what was left behind and say to retry.
+  Every state a partial rollback can leave is one the
+  [recovery step](#recovery-step) repairs on the next run.
+- **Step 6 fails:** the new module is fully installed and works. `install`
+  prints its normal `Installed …`/`Replaced …` line, warns on stderr that
+  `vendor/.<name>.tingle-old/` was left behind (the next install or remove of
+  that name deletes it), and exits 0.
+- **Signals.** INT and TERM run the same rollback when they arrive during
+  step 2. During the short rename steps 3 to 5 they are ignored
+  (`trap '' INT TERM`), so the swap completes, as `install/update.sh` does for
+  its swap phase. They are also ignored for the whole rollback, which is a few
+  renames and deletes. Only SIGKILL, a crash or a power loss can leave the
+  in-between states, and the recovery step handles those.
+- The [lock](#lock) is released after any rollback.
+- **Cost.** A rollback is a few renames, plus one tree deletion in the worst
+  case. The tree is copied only once, at step 2.
+
+Rollback alternatives considered:
+
+| Rejected | Why |
+|---|---|
+| Cleanup only (delete staged files, never move folders back) | A failure at step 4 or 5 would leave a broken module until the next run. |
+| No cleanup at all, relying only on the recovery step | A plain failure, such as a full disk, should not leave a broken module behind. |
+| A non-zero exit when step 6 fails | It would report a working install as a failure to scripts. |
+| Not ignoring signals during steps 3–5 | Unwinding a half-done swap in reverse adds failure modes to a window of a few renames. |
+
+### Alternatives to the overall approach
+
+The write procedure keeps the two-part layout (code in `vendor/<name>/`, map in
+`commands/vendor/<name>.json`) and makes it robust with the recovery step, the
+rollback trap, the lock shared with `tingle update` and the writability checks,
+reusing the patterns `install/update.sh` already uses. Weighed against the
+approach as a whole and rejected
+([#386](https://github.com/darthjee/tingle/issues/386)):
+
+| Rejected | Why |
+|---|---|
+| An intent journal (`vendor/.<name>.tingle-txn`) | Every move is one atomic rename, so the on-disk state is already unambiguous (see [Recovery step](#recovery-step)). A journal adds a file format and new failure modes without adding information. |
+| The map inside the module folder (the loader globs `vendor/*/commands.json`) | A replacement would be atomic, but it reopens the loader, the registry layout, the "either half takes the name" rules, `list` and `remove`, all settled by #364/#367. Out of scope for #386. |
+| A symlink swap (`vendor/<name>` a symlink to a versioned folder) | An atomic rename over a symlink needs `mv -T`, which the BSD `mv` on macOS lacks; symlinks under `vendor/` are refused or still open elsewhere (#390); and it would still not be atomic with the map. |
+| Documenting a manual recovery only | It leaves the data loss of an interrupted replacement in place. |
 
 ### The integrity record
 
@@ -456,7 +740,7 @@ State left by a run that is cut off:
 | Cut off | Fresh install | Replacement |
 |---|---|---|
 | before or during step 2 | Nothing registered. A partial `.tingle-new` may remain. | The old module works. A partial `.tingle-new` may remain. |
-| between steps 3 and 4 | (no step 3) | The old map is registered but `vendor/<name>/` is missing: its commands fail to run. `.tingle-old` and `.tingle-new` remain. |
+| between steps 3 and 4 | (no step 3) | The old map is registered but `vendor/<name>/` is missing: its commands fail to run. `.tingle-old` and `.tingle-new` remain. The next `install` or `remove` of the name rolls `.tingle-old` back. |
 | between steps 4 and 5 | Nothing registered. `vendor/<name>/` is an orphan folder. | The old map is registered over the new code: a command whose file the new code lacks fails to run. `.tingle-old` remains. |
 | between steps 5 and 6 | The module is installed. | The new module is installed. `.tingle-old` remains. |
 
@@ -471,9 +755,22 @@ What is guaranteed:
 - A **replacement** is not atomic across the folder and the map. It can leave
   the old map pointing at missing or different files. Every such `path` still
   stays inside `vendor/<name>/`.
-- The next install of the same name removes the leftover staging folders.
-
-> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
+- The next `install` or `remove` of the same name runs the
+  [recovery step](#recovery-step) first
+  ([#386](https://github.com/darthjee/tingle/issues/386)). A replacement cut
+  off between steps 3 and 4 is rolled back: `.tingle-old` is renamed back to
+  `vendor/<name>/`, so the old module works again with its old map, and the
+  drift guard then runs on it as usual. A `.tingle-old` beside a
+  `vendor/<name>/` is deleted, and leftover `.tingle-new` and `.tingle-trash`
+  folders are deleted. No interruption can lose the only copy of the old code.
+- The other cut-off points are safe without a rollback: during step 2 the old
+  module is intact; between steps 4 and 5 the new folder's record matches its
+  files, so a retry passes the drift guard; between steps 5 and 6, or partway
+  through step 6, the new module is installed.
+- A write step that fails while the process is alive is
+  [rolled back](#failed-write-and-rollback) at once. INT and TERM are ignored
+  during steps 3 to 5, so only SIGKILL, a crash or a power loss can leave the
+  in-between states of this table.
 
 ## Edge cases
 
@@ -499,9 +796,27 @@ What is guaranteed:
 | A file or folder name in the module source tree holds a newline | Refused, nothing written. |
 | The same version and zip hash installed again | The normal rule of check 4: refused unless a replacement was requested. With `--replace`, it proceeds as a reinstall; with `--force` too, it repairs a drifted module. |
 | A replacement switches between `--path` and install by name | The normal replacement rule applies. The new record replaces the old one entirely: no old `source`, `version` or `zip_sha256` survives, and no history is kept. |
-| Install root not writable | Refused before anything is written. |
-| Interrupted while copying | Only `.tingle-new` is left; nothing is registered; the next install removes it first. |
-| Replacement interrupted after the old folder is moved aside | The old map stays, [`tingle module list`](module-list.md) reports the interrupted install, and the next install completes the cleanup. |
+| Install root not writable | Refused before the lock is taken; nothing written. |
+| `vendor/` or `commands/vendor/` not writable (or, when absent, the install root or `commands/`) | Refused by check 10 before anything is written. |
+| `test -w` passes but a write still fails (read-only mount, ACLs, root) | The [rollback](#failed-write-and-rollback) restores the tree; non-zero exit. |
+| Another `install`, `remove` or `tingle update` holds the lock | Refused at once with the busy text; nothing written. |
+| Lock whose pid is gone, or with no pid file, or a non-numeric pid | Stale: cleared by an atomic rename to `<lock>.stale.<pid>`, with a message, and taken. |
+| Pid reuse: a stale lock's pid now belongs to an unrelated live process | Refused as busy (known limitation, as in `tingle update`); the message says the lock can be removed by hand. |
+| Two processes clearing the same stale lock | The stale lock is cleared by an atomic rename to `<lock>.stale.<pid>`, then deleted, so only one clearer wins and neither deletes the other's fresh lock. Each clearer then retries the `mkdir`. |
+| Lock holder killed by SIGKILL | The lock goes stale and the next run clears it. |
+| Install root on a network filesystem, shared by several hosts | Known limitation: locking across hosts is not supported. |
+| Interrupted while copying | Only `.tingle-new` is left; nothing is registered; the next install or remove of the name deletes it in the recovery step. |
+| Replacement interrupted after the old folder is moved aside (between steps 3 and 4) | The old map stays, [`tingle module list`](module-list.md) reports an `interrupted replacement`, and the next `install` or `remove` of the name rolls `.tingle-old` back before its checks. |
+| An interrupted replacement of an orphan folder (no map) | The rollback restores the orphan folder, so the state is unchanged. |
+| `vendor/<name>/` deleted by hand while a `.tingle-old` from a failed step 6 remains | Recovery brings the old code back. Harmless: recovery runs only at the start of `install --replace` or `remove`, which then overwrite or delete it, and the drift guard checks it against its own record. |
+| `remove` of a name that left only a `.tingle-old` | Recovery turns it into an orphan folder, which `remove` then deletes. |
+| A staging entry of the name is a symlink, or is not a folder | Refused with a message naming it; nothing deleted. |
+| A write step 2 to 5 fails | Rolled back; non-zero exit; the tree is as before the run. |
+| Step 6 fails | Success line, a warning that `.tingle-old` was left behind, exit 0. |
+| The rollback itself fails | What was left is printed, with the advice to retry; the recovery step repairs it on the next run. |
+| A signal during the rollback | INT and TERM are ignored for the whole rollback. |
+| INT or TERM during step 2 / during steps 3 to 5 | Rolled back / ignored, and the install completes. |
+| Module ships a read-only folder (`0555`) | Staged with `u+w` on folders; files keep their bits; the integrity record is unchanged; later replacement and removal leave no leftovers. |
 | `foo/` (trailing slash), `./foo`, `foo/../foo` | Same as `foo`: the path is resolved with `pwd -P` before check 0. |
 | `.` | Allowed. It resolves to the current folder, and the name comes from `module.json`, so the folder name does not matter. |
 | Relative path | Resolved against the current folder when the command runs. |
@@ -540,11 +855,12 @@ What is guaranteed:
 - Referenced file not executable: refused.
 - Command name invalid, or a hub verb: refused.
 - Symlink anywhere in the source tree: refused, nothing written.
-- Leftover `.tingle-new` or `.tingle-old` folders from an earlier run: removed
-  before staging.
+- Leftover `.tingle-new` or `.tingle-trash` folders from an earlier run, and a
+  `.tingle-old` beside `vendor/<name>/`: removed by the recovery step before the
+  checks.
 - Replacement: the old code is kept as `.tingle-old` until the new map is
   written, then deleted.
-- Install root not writable: refused.
+- Install root not writable: refused before the lock is taken.
 - Interruption between the code copy and the map write of a fresh install: no
   command registered on the next load.
 - A source tree holding `.tingle-integrity.json`, or any other top-level
@@ -615,3 +931,69 @@ its exact text and that nothing is written under the install root:
   the snapshot step as its own function. A test-only hook in production code
   (for example `TINGLE_TEST_AFTER_SNAPSHOT`) to drive the race end to end was
   rejected, and so was leaving the guarantee untested.
+
+Write-procedure robustness
+([#386](https://github.com/darthjee/tingle/issues/386)):
+
+- **Recovery.** Each interrupted state is built directly on disk, never by
+  racing a real kill:
+  - `.tingle-old` with no `vendor/<name>/`;
+  - `.tingle-old` and `vendor/<name>/` both present;
+  - a lone `.tingle-new`;
+  - a lone `.tingle-trash`;
+  - only a `.tingle-old`, with neither map nor folder.
+
+  For each state, assert what each command does:
+  - `install --replace` and `remove`: the recovery, then the normal result;
+  - `install --check`: the `Would recover …` line, with the tree byte-identical
+    before and after;
+  - `list`: the `interrupted replacement` finding.
+
+  A staging entry that is a symlink or not a folder: refused, the entry named,
+  nothing deleted.
+- **Rollback.** Each of steps 2, 3, 4 and 5 is made to fail, on both a fresh
+  install and a replacement. Assert a non-zero exit and a tree identical to
+  before the run, including the `.tingle-trash` path of the step-5 rollback. A
+  step-6 failure gives exit 0, the success line, the warning, and a leftover
+  `.tingle-old` that the next run deletes.
+- **Signals.** TERM during step 2 rolls back. TERM during steps 3 to 5 is
+  ignored and the install completes. TERM during the rollback does not
+  interrupt it.
+- **Lock:**
+  - a lock held by a live pid is refused with the busy text, and nothing is
+    written;
+  - a dead pid, a missing pid file or a non-numeric pid is cleared with a
+    message and taken;
+  - `<lock>.stale.*` leftovers are removed;
+  - `install --check`, `list`, `check` and the loader never create the lock,
+    and `--check` reports a live lock;
+  - the fetch step runs before the lock is taken;
+  - `tingle update`'s generalized busy message.
+- **Writability.** For `install` and `remove`, each of these is refused before
+  anything is written: a non-writable install root, `vendor/`,
+  `commands/vendor/`, and `commands/` when `commands/vendor/` is absent.
+  `--check` reports the same refusal.
+- **`u+w`.** A module that ships a `0555` folder installs with owner-writable
+  folders, files keep their bits, the integrity record is unchanged, and the
+  module can be replaced and removed with no leftovers.
+
+How the hard cases are produced:
+
+- **Failure and signal injection uses `PATH` shims.** Tests put fake `mv`, `cp`
+  and `rm` first on `PATH`. A fake fails, or sends TERM to its parent, only when
+  its arguments match the step under test (for example a destination of
+  `vendor/<name>`), and otherwise runs the real tool. The shipped code has no
+  test hooks; this is why the write steps must call the external tools (see
+  [Write procedure](#write-procedure)). Rejected: a test-only
+  `TINGLE_TEST_FAIL_STEP` variable, which ships a test hook in production code;
+  and failing steps through permissions only, which cannot reach steps 4 and 5
+  independently and does not work as root.
+- **Permission tests run as a user other than root.** Writability and `u+w`
+  tests cannot fail as root. The harness
+  ([#382](https://github.com/darthjee/tingle/issues/382)) provides such a
+  user, for example a test user in the Docker image. When run as root these
+  tests fail loudly instead of passing or skipping silently. Rejected: skipping
+  them under root, because Docker-based CI would then never run them.
+- **Platforms.** Traps, `trap '' INT TERM` and `mkdir` locking are checked on
+  bash 3.2 (macOS) and bash 5.x (Debian), like the technical checks. How both
+  are run belongs to [#382](https://github.com/darthjee/tingle/issues/382).

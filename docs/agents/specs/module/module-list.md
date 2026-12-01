@@ -56,7 +56,8 @@ Other findings:
     line `! <finding>: <detail>`, followed by an indented `→ <recovery>` line
     taken from the [findings table](#findings).
 - **Other findings:** findings that belong to no installed module (orphan
-  folders, orphan maps, interrupted installs, names that fail the pattern) go in
+  folders, orphan maps, interrupted installs, interrupted replacements, names
+  that fail the pattern) go in
   a trailing `Other findings:` section, in the same `!`/`→` shape. The section
   is printed only when it has entries.
 - **Streams:** all of `list`'s report goes to stdout, findings included. stderr
@@ -93,7 +94,7 @@ Alternatives considered:
 | `vendor/<name>/module.json` | metadata (required at install; may be absent from a hand-placed module) |
 | `vendor/<name>/.tingle-integrity.json` | the [integrity findings](#integrity-findings) and the recorded origin |
 | `sources/cache/` | only to compare an installed module's recorded zip hash; never fetched, never refreshed |
-| `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/` | interrupted installs |
+| `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/`, `vendor/.<name>.tingle-trash/` | interrupted installs, removals and replacements |
 
 ## Empty registry
 
@@ -170,7 +171,8 @@ reason.
 | Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map, or `tingle module install --replace` replaces it |
 | Missing file | a map entry's `path` does not exist or is not executable | remove the module, or replace it with [`tingle module install --replace --force`](module-install.md#replacement) |
 | Skipped map | the loader skips the map | depends on the reason; `list` says what to do |
-| Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-old/` folder is left under `vendor/` | installing the same name again removes it |
+| Interrupted replacement | `vendor/.<name>.tingle-old/` is present and `vendor/<name>/` is absent | `tingle module install --replace <name>`, or `tingle module remove <name>`; both recover first |
+| Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-trash/` folder is left under `vendor/`, or a `.<name>.tingle-old/` beside `vendor/<name>/` | installing or removing the same name again removes it |
 | Missing integrity record | `vendor/<name>/` has no `.tingle-integrity.json` | `tingle module install --replace --force <name>` |
 | Corrupt integrity record | the record is not valid JSON, has an unknown `format`, has an unsafe path, or has the wrong shape | `tingle module install --replace --force <name>` |
 | Index changed for an installed version | the record's `source` is a source (not `path`) whose local cache lists the same name and `version` with a different `sha256` | check with the source, then `tingle module install --replace --force <name>` |
@@ -183,6 +185,24 @@ reads `tingle module install --replace --force --path <dir>`.
 
 - Leftover staging folders are reported as interrupted installs, never as
   modules or orphan folders.
+- **Interrupted replacement**
+  ([#386](https://github.com/darthjee/tingle/issues/386)). A replacement cut
+  off between moving the old folder aside and moving the new one in leaves the
+  old map registered, no `vendor/<name>/`, and the old code only in
+  `vendor/.<name>.tingle-old/`. `list` reports this state as its own finding,
+  `! interrupted replacement: vendor/.<name>.tingle-old/`, **instead of** the
+  orphan-map finding for that name: the orphan-map remedy would have pointed at
+  a fix that destroyed the old code under the old rules. Both remedies run the
+  [recovery step](install-guard.md#recovery-step) first, which rolls the old
+  code back, so the drift guard then sees the old module. As for every remedy
+  that installs, a module whose origin is `path` reads
+  `tingle module install --replace --path <dir>`.
+- `list` stays read-only and lock-free: it never recovers anything itself, and
+  never takes the [lock](install-guard.md#lock). While an `install`, `remove`
+  or `tingle update` holds the lock, `list` may briefly report an in-flight
+  state (for example an interrupted install, or an interrupted replacement
+  during the swap). The renames and the map-last order keep that state
+  harmless, and the finding goes away once the writer finishes.
 - For a skipped map, `list` gives the same reason as the loader's warning,
   followed by what to do about it. The reasons are every reason in
   [Warning and error text](README.md#warning-and-error-text): invalid module
@@ -199,8 +219,6 @@ reads `tingle module install --replace --force --path <dir>`.
 > **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
 
 > **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (#390, see README.md#open-questions)
-
-> **Open question:** How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? (#386, see README.md#open-questions)
 
 > **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
 
@@ -260,7 +278,9 @@ See [Exit codes](README.md#exit-codes).
 | Map with no folder, or folder with no map | Flagged; `remove <name>` cleans it up. |
 | Map entry whose file was deleted by hand | Flagged as missing. |
 | Install interrupted while copying | Reported as an interrupted install. |
-| Replacement interrupted after the old folder is moved aside | The old map stays; the interrupted install is reported. |
+| Replacement interrupted after the old folder is moved aside | The old map stays; an `interrupted replacement` is reported instead of an orphan map, with the remedy `tingle module install --replace <name>` or `tingle module remove <name>`. |
+| Only a `.tingle-old`, with neither map nor folder | Reported as an `interrupted replacement`. |
+| A write in progress in another process | `list` takes no lock and may briefly report the in-flight state; it clears once the writer finishes. |
 | `remove` interrupted after deleting the map | The orphan folder is flagged. |
 
 ## Tests
@@ -295,5 +315,11 @@ See [Exit codes](README.md#exit-codes).
 - Findings go to stdout; stderr carries only the loader's warnings.
 - Remedies that replace a module include `--force`, with `--path <dir>` for a
   `path` origin.
+- `.tingle-old` with no `vendor/<name>/` (with the old map, and with neither
+  map nor folder): reported as `interrupted replacement` with its remedy, and
+  not as an orphan map; the tree is byte-identical afterwards.
+- A `.tingle-old` beside `vendor/<name>/`, a lone `.tingle-new` and a lone
+  `.tingle-trash`: each reported as an interrupted install.
+- `list` never creates the lock directory, and runs while a live lock is held.
 - An escape sequence in a catalog description, in `module.json` or in a file
   name is printed with `?` in place of each control character.

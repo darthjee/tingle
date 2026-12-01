@@ -332,10 +332,16 @@ chooses inside a module zip
 - `vendor/` and `commands/vendor/` are created on demand by
   `tingle module install`. Neither `tingle install` nor `install/installer.sh`
   creates them. An absent folder and an empty folder mean the same: no module.
-- Install uses these temporary names, which are never modules:
-  `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/` and
+- Install and remove use these temporary names, which are never modules:
+  `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/`,
+  `vendor/.<name>.tingle-trash/` and
   `commands/vendor/.<name>.json.tingle-new` (see
-  [install-guard.md](install-guard.md)).
+  [install-guard.md](install-guard.md#write-procedure)). Staged folders are made
+  owner-writable (`u+w`), so an installed module can always be replaced and
+  removed.
+- The [write lock](#write-lock), `<root>/.tingle-update.lock/`, lives in the
+  install root and is shared with `tingle update`. A stale lock is cleared
+  through a short-lived `<root>/.tingle-update.lock.stale.<pid>/`.
 - `sources/` is owned by the `shell` agent. In its paths, `<name>` and
   `<source>` are source names, not module names. See
   [catalog.md](catalog.md#layout).
@@ -1123,6 +1129,14 @@ Alternatives considered:
 share a word but not a meaning. The guide must state the difference. The
 precedent is `tingle update --check`.
 
+- `--check` takes no [lock](#write-lock) and creates no lock directory. If a
+  live lock is present, it reports the busy refusal the real run would get.
+- `--check` runs the same writability tests as the real run, and simulates the
+  [recovery step](install-guard.md#recovery-step): when an interrupted
+  replacement would be rolled back, it prints
+  `Would recover <name> from an interrupted replacement` and reports on the
+  recovered state.
+
 `--dry-run` was rejected for consistency with `tingle update --check`.
 
 ### `tingle module check`
@@ -1151,8 +1165,11 @@ feature spec file of its own: this section is its spec.
   drift, on a missing or corrupt record, or on an unknown or invalid name. The
   exact codes belong to [#389](https://github.com/darthjee/tingle/issues/389).
 - Read-only: it never writes and never fetches. It shares its re-hash routine
-  with the drift guard of `install --replace` and `remove`. Whether it takes the
-  write lock belongs to [#386](https://github.com/darthjee/tingle/issues/386).
+  with the drift guard of `install --replace` and `remove`. It never takes the
+  [write lock](#write-lock)
+  ([#386](https://github.com/darthjee/tingle/issues/386)), so it may briefly see
+  an in-flight state while a writer holds the lock; the findings go away once
+  the writer finishes.
 - `list` keeps its promise never to re-hash.
 
 Output (stdout):
@@ -1192,6 +1209,49 @@ Tests:
   processes does not grow with the file count.
 - Nothing installed: the message, exit 0.
 - It never writes: the install root is byte-identical afterwards.
+
+### Write lock
+
+`install` and `remove` take one lock for the whole install root, shared with
+`tingle update` ([#386](https://github.com/darthjee/tingle/issues/386)). The
+protocol, the stale-lock rule and the rejected alternatives are in
+[install-guard.md](install-guard.md#lock).
+
+- **The lock** is `<root>/.tingle-update.lock/`, the lock `install/update.sh`
+  already takes: an atomic `mkdir`, with the owner's pid in `pid`. Keeping the
+  name means a `tingle update` from an already-released version also
+  serializes against module writes. The helper moves out of `update.sh` into a
+  shared library, so there is one copy of the protocol.
+- **Who takes it:** `install` and `remove`, after the fetch step, check 0 and
+  the snapshot, and right before the
+  [recovery step](install-guard.md#recovery-step). They hold it through the
+  rest of the guard chain and every write, and an EXIT trap releases it after
+  any rollback. The fetch runs outside it, so a slow download never blocks
+  anyone.
+- **Who never takes it:** `install --check`, `remove --check`, `list`,
+  [`check`](#tingle-module-check), `show` and the loader. They are read-only and
+  may briefly see an in-flight state, which the renames and the map-last order
+  keep harmless.
+- **Busy:** a lock held by a running process is refused at once, never waited
+  for:
+  `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
+  then `if no tingle operation is running, remove <lock> by hand`. The exit
+  status is non-zero; the exact status belongs to
+  [#389](https://github.com/darthjee/tingle/issues/389).
+- **`tingle update`'s busy message is generalized**, since the holder may now be
+  a module command:
+  `another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
+  plus the same hand-removal hint. Its stale-lock clearing moves to the atomic
+  rename of the shared helper. Both changes are made in `install/update.sh`, the
+  header of `install/installer.sh` and `docs/guides/update.md`, as part of the
+  code work of [#394](https://github.com/darthjee/tingle/issues/394).
+- **Mixed versions.** `tingle update` runs the *downloaded* release's
+  `installer.sh`, so whenever module commands exist, the update code that runs
+  already has the shared helper. A downgrade to a release from before modules
+  runs the old stale-lock clearer (`rm -rf`) and has the clearing race again;
+  this is accepted as negligible. Writing the operation name into the lock
+  beside the pid was rejected: a second field in the lock format for a rare
+  message.
 
 ### `tingle module show`
 
@@ -1342,6 +1402,26 @@ Three consequences, to be stated in
   writable only by the users who are trusted to install modules for everyone.
 - tingle verifies no signatures, including for the default source (see
   [Signing](#signing)).
+
+Write-procedure robustness keeps within that boundary
+([#386](https://github.com/darthjee/tingle/issues/386)):
+
+- **A planted lock** is a denial of service, accepted. On a shared install
+  root, a `.tingle-update.lock` holding the pid of a long-lived process (for
+  example `1`) blocks module commands and `tingle update` for good. Whoever can
+  write the install root can already plant code; the busy message says how to
+  clear the lock by hand.
+- **The lock's pid file is untrusted.** Only an all-digit value counts as a pid;
+  anything else makes the lock stale. The lock path and pid are printed with
+  control characters replaced (see
+  [Untrusted text on the terminal](#untrusted-text-on-the-terminal)).
+- **`u+w` never widens access.** Staging adds only the owner write bit to
+  folders, never a group or other bit. The owner is whoever ran the install,
+  who can already write there.
+- **Planted staging entries.** The recovery step rolls back only a real
+  `.tingle-old` folder (not a symlink). A staging entry that is a symlink or not
+  a folder is refused, by name, and nothing is deleted. See
+  [install-guard.md](install-guard.md#recovery-step).
 
 Sources, which [install by name](catalog.md) relies on, are trusted as well:
 
@@ -1843,6 +1923,8 @@ documents them as stable.
 - `sources/vendor/` and `sources/cache/` are outside the update manifest:
   `tingle update` never hashes or prunes them.
 - `tingle uninstall` only removes the `~/.bashrc` block. It removes no module.
+- `tingle update`, `install` and `remove` share the [write lock](#write-lock),
+  so they never interleave.
 
 ### Downgrading
 
@@ -1981,10 +2063,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
-| Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `list` |
-| Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install` |
-| Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `remove`, catalog |
-| Writability | Which folders are checked for writability (the install root, `vendor/`, `commands/vendor/`), and does `remove` check them too? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `remove` |
 | `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
 | Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain |
 | NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
@@ -2023,3 +2101,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | `tingle module` surface | `--replace` with a `--force` drift guard, `--check` dry run, `check` and `show` subcommands, no prompts; see [The `tingle module` surface](#the-tingle-module-surface). | [#381](https://github.com/darthjee/tingle/issues/381) |
 | Core split | One-time split of `linux`, `code_check` and `kube` into modules (each a future epic), then a one-way freeze; `install`, `uninstall`, `update`, `module` and the hub verbs stay core. See [Core split](#core-split). | [#383](https://github.com/darthjee/tingle/issues/383) |
 | Install source and the meaning of "installed" | `<source>` is the module tree, with `commands.json` and a required `module.json` `name`; a map or folder alone takes the name; any overlap with the install root is refused (check 0) and installs run on a private snapshot; `--path` zips deferred; the zip root or its single top-level folder for install by name. See [Layout](#layout), [Replacement and the drift guard](#replacement-and-the-drift-guard), [install-guard.md](install-guard.md#guard-chain) and [catalog.md](catalog.md#fetch-step-contract). | [#385](https://github.com/darthjee/tingle/issues/385) |
+| Write-procedure robustness | Interrupted replacement: a recovery step, run under the lock before the checks of `install` and `remove`, rolls a lone `.tingle-old` back (`list` reports an `interrupted replacement`). Failed write: full rollback through an EXIT trap, with `.tingle-trash` for the step-5 rollback and `remove`'s new removal order; a failed step 6 is a warning with exit 0. Concurrency: one lock for the whole root, `<root>/.tingle-update.lock/`, shared with `tingle update`, taken after the fetch, never waited for, and never taken by readers or `--check`. Writability: the root, `vendor/` and `commands/vendor/` are tested in `install` and `remove`, and staged folders get `u+w`. See [Write lock](#write-lock), the [recovery step](install-guard.md#recovery-step), [Failed write and rollback](install-guard.md#failed-write-and-rollback), [module-remove.md](module-remove.md#removal-order) and [module-list.md](module-list.md#findings). | [#386](https://github.com/darthjee/tingle/issues/386) |
