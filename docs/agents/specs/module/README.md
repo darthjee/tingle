@@ -225,7 +225,7 @@ depends on it.
 | Sub-issue | Depends on |
 |---|---|
 | 1. Loader (#393) | #382; Map reading edge cases (#388) |
-| 2. Install guard chain (#394) | #393; #382; Integrity (#370); Install source and the meaning of "installed" (#385); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
+| 2. Install guard chain (#394) | #393; #382; Integrity (#370); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
 | 3. `tingle module install` (#395) | #394; #382; #381; Integrity (#370); Install source and the meaning of "installed" (#385); CLI surface details (#389) |
 | 4. `tingle module list` (#396) | #395; #382; #381; #378; Integrity (#370); Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
 | 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
@@ -273,13 +273,37 @@ tingle/                        install root
 │   └── cache/                 cached indexes (user)
 │       └── <source>.json
 └── vendor/                    vendor code (user)
-    └── <name>/
+    └── <name>/                copy of the module source tree
+        ├── commands.json      the command map, as shipped
         ├── main.sh
         ├── completion.sh      optional
-        ├── module.json        optional metadata
+        ├── module.json        metadata (required, with `name`; schema in #391)
         └── .tingle-integrity.json
                                integrity record, written by tingle
 ```
+
+The input of an install is a **module source tree** (`<source>`): the folder
+given to `--path`, or the tree that the [fetch step](catalog.md#fetch-step-contract)
+chooses inside a module zip
+([#385](https://github.com/darthjee/tingle/issues/385)):
+
+```
+<source>/
+├── commands.json              the command map (fixed name, required)
+├── module.json                metadata (required, with a string `name`)
+└── …                          the rest of the code
+```
+
+- `<source>` itself is the tree that becomes `vendor/<name>/`. There is no
+  wrapper folder: a map `path` of `vendor/<name>/<file>` refers to
+  `<source>/<file>`.
+- The tree is copied as is, `commands.json` included, with no special case. The
+  copy is covered by the [integrity record](#integrity-record).
+- `commands/vendor/<name>.json` (the registration copy) is written from the same
+  `commands.json`, so the registered map is byte-identical to it.
+- `module.json` is required, and must hold a string `name`. #385 owns only that
+  constraint; every other key, the rest of the schema and its validation belong
+  to [#391](https://github.com/darthjee/tingle/issues/391).
 
 | Part | Path | Comes from |
 |---|---|---|
@@ -292,8 +316,9 @@ tingle/                        install root
 
 - The user-facing term is "module". `vendor` is the on-disk name for both
   halves. `module` stays free as the name of the management command.
-- `<name>` is the module name. It is the map's filename without `.json`, and
-  the name of the code folder. See [Naming](#naming).
+- `<name>` is the module name. It comes from the `name` key of the source
+  tree's `module.json`. Once installed, it is the map's filename without
+  `.json`, and the name of the code folder. See [Naming](#naming).
 - A command map has the same shape in both registries: a JSON object whose
   top-level keys are command names, each value an object with `path`,
   `short_help` and `long_help`. `path` is relative to the install root.
@@ -1035,6 +1060,22 @@ an operation the user may expect to be routine. Treating a well-formed record
 with only a newer `format` as "unverifiable" was rejected: a record tingle
 cannot read cannot prove that the files are unchanged.
 
+**Orphan halves** ([#385](https://github.com/darthjee/tingle/issues/385)). A
+name is taken when either half exists (`commands/vendor/<name>.json` or
+`vendor/<name>/`), so `install` without `--replace` refuses an orphan map or an
+orphan folder, as it refuses a full module. `--replace` over an orphan half
+follows the same drift rules as `remove`:
+
+- **Orphan map:** there is nothing to hash, so it is replaced, and `--force` has
+  no effect.
+- **Orphan folder with an integrity record:** the drift guard checks it like a
+  full module's folder. A fresh install cut off after the folder was moved into
+  place but before the map was written leaves a matching record, so retrying
+  with `--replace` passes.
+- **Orphan folder without a record, or with a missing, corrupt or
+  unknown-`format` record:** treated as drift, so it is refused unless `--force`
+  is given.
+
 Where the drift guard sits in the install chain is set in
 [install-guard.md](install-guard.md#replacement-and-the-drift-guard); its place
 in `remove` in [module-remove.md](module-remove.md#drift-guard).
@@ -1397,7 +1438,11 @@ came from and which files were installed.
 The field names are internal to tingle and are not part of the index format of
 #400. The rules for `files`:
 
-- `path` is relative to `vendor/<name>/` and JSON-escaped;
+- `path` is relative to `vendor/<name>/`, which is the same as relative to the
+  tree the guard chain accepted (the snapshot of a `--path` source, or the tree
+  chosen inside the zip), and JSON-escaped;
+- the files include `commands.json` and `module.json`, which are staged with the
+  rest of the tree ([#385](https://github.com/darthjee/tingle/issues/385));
 - entries are sorted with `LC_ALL=C`;
 - `sha256` is the full SHA-256 of the file's contents, in lowercase hex,
   computed with `tingle_sha256`;
@@ -1759,6 +1804,15 @@ are handled differently.
 - A module may not ship a top-level entry whose name starts with `.tingle-`:
   tingle reserves those names (see [Integrity](#integrity)).
 
+**Module format.** The `commands.json` file name at the root of the module
+source tree, the required `module.json` with a string `name`, and the zip root
+rule of the [fetch step](catalog.md#fetch-step-contract) become part of the
+published module format once #394, #395 and #401 ship
+([#385](https://github.com/darthjee/tingle/issues/385)). Changing any of them
+after that would break existing modules and sources, so
+`docs/guides/module.md` ([#398](https://github.com/darthjee/tingle/issues/398))
+documents them as stable.
+
 > **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
 
 ### Core images and trust notices
@@ -1926,9 +1980,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
 | Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
-| Source tree layout | Where is the command map inside `<dir>`, what is the module name derived from, is `<dir>` itself the tree that becomes `vendor/<name>/`, and is the map file copied into it? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install`, catalog |
-| Meaning of "installed" | Is a module installed when its map exists, its folder exists, or only both, and what does `install` do over an orphan folder or an orphan map? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
-| Source location | Is a source inside the install root refused? | [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the meaning of "installed") | install guard chain, `install` |
 | Interrupted replacement | How is an interrupted replacement recovered, given that the next install first deletes `.tingle-old` (possibly the only copy of the old code) and finds no folder to move aside? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `list` |
 | Failed write | When a write step fails without the process being killed, are the staged files removed and the old folder restored? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install` |
 | Concurrency | Do `install` and `remove` take a lock against each other and against `tingle update`? | [#386](https://github.com/darthjee/tingle/issues/386) (Write-procedure robustness) | install guard chain, `install`, `remove`, catalog |
@@ -1970,3 +2021,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Signing | Explicitly deferred until tingle's own release is signed ([#412](https://github.com/darthjee/tingle/issues/412)); modules carry no signature. See [Signing](#signing). | [#372](https://github.com/darthjee/tingle/issues/372) |
 | `tingle module` surface | `--replace` with a `--force` drift guard, `--check` dry run, `check` and `show` subcommands, no prompts; see [The `tingle module` surface](#the-tingle-module-surface). | [#381](https://github.com/darthjee/tingle/issues/381) |
 | Core split | One-time split of `linux`, `code_check` and `kube` into modules (each a future epic), then a one-way freeze; `install`, `uninstall`, `update`, `module` and the hub verbs stay core. See [Core split](#core-split). | [#383](https://github.com/darthjee/tingle/issues/383) |
+| Install source and the meaning of "installed" | `<source>` is the module tree, with `commands.json` and a required `module.json` `name`; a map or folder alone takes the name; any overlap with the install root is refused (check 0) and installs run on a private snapshot; `--path` zips deferred; the zip root or its single top-level folder for install by name. See [Layout](#layout), [Replacement and the drift guard](#replacement-and-the-drift-guard), [install-guard.md](install-guard.md#guard-chain) and [catalog.md](catalog.md#fetch-step-contract). | [#385](https://github.com/darthjee/tingle/issues/385) |
