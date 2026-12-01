@@ -117,7 +117,7 @@ spec owns goes to the first sub-issue that needs it:
 | `docs/agents/architecture.md`: trust model | 3. `tingle module install` |
 | [Minimum `jq` version](#minimum-jq-version) in `README.md` and `docs/guides/install.md` | 1. Loader |
 | `README.md`: how a module declares its command map, and the reserved module names | 1. Loader |
-| `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list`, 5. `remove` and the catalog |
+| `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list`, 5. `remove`, the catalog, `check` (#414) and `show` (#415) |
 | `.gitignore` entries `/sources/vendor/` and `/sources/cache/` ([version control](#version-control)) | Catalog |
 | [Updater and release tests](#updater-and-release-tests) for `sources/` | Catalog |
 | `docs/agents/folder-structure.md`: `sources/` | Catalog |
