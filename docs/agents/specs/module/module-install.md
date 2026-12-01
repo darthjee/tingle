@@ -340,7 +340,7 @@ At command level:
 
 ## Tests
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](README.md#test-harness).
 
 - Every case of the [install guard chain tests](install-guard.md#tests) holds
   when run through `tingle module install`.

@@ -383,7 +383,7 @@ file: 3 `jq` calls with the released maps, against 6 today
 
 ## Tests
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](README.md#test-harness).
 
 Registration:
 

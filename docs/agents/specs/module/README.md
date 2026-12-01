@@ -1975,7 +1975,7 @@ untracked git-ignored files by default.
   ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
   folders too.
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](#test-harness).
 
 ## Test harness
 

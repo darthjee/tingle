@@ -284,7 +284,7 @@ See [Exit codes](README.md#exit-codes).
 
 ## Tests
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](README.md#test-harness).
 
 - Removing a module deletes both the map and the code folder, the map first.
 - Removing an orphan map or an orphan folder deletes the half that exists.

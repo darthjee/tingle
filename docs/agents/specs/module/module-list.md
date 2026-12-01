@@ -285,7 +285,7 @@ See [Exit codes](README.md#exit-codes).
 
 ## Tests
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](README.md#test-harness).
 
 - Empty registry: exit 0 and a plain message.
 - One module with two commands: both listed.
