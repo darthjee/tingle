@@ -188,9 +188,20 @@ shared re-hash routine. [`tingle module show`](#tingle-module-show)
 ([#415](https://github.com/darthjee/tingle/issues/415)) merges after #395 and
 after the catalog implementation (#401). Both stand outside the numbered chain.
 
+The compatibility sub-issue
+([#424](https://github.com/darthjee/tingle/issues/424), see
+[Compatibility](#compatibility)) merges after
+[`tingle module list`](module-list.md)
+([#396](https://github.com/darthjee/tingle/issues/396)), and after
+[`tingle module show`](#tingle-module-show)
+([#415](https://github.com/darthjee/tingle/issues/415)) for its `show` part. It
+stands outside the numbered chain and blocks no other sub-issue. Like the rest
+of the epic, it merges before the module system is released, so the first
+module-capable release has the check.
+
 The cleanup sub-issue
 ([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth,
-after the catalog implementation, and after #414 and #415.
+after the catalog implementation, and after #414, #415 and #424.
 
 ### Shared work
 
@@ -214,6 +225,7 @@ spec owns goes to the first sub-issue that needs it:
 | [Minimum `jq` version](#minimum-jq-version) in `README.md` and `docs/guides/install.md` | 1. Loader |
 | `README.md`: how a module declares its command map, and the reserved module names | 1. Loader |
 | `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list`, 5. `remove`, the catalog, `check` (#414) and `show` (#415) |
+| `docs/guides/module.md`: `min_tingle_version` for module authors (format, minimum only, the first release that honours it) and the `Requires newer tingle` finding ([Compatibility](#compatibility)) | Compatibility (#424), or the cleanup (#398) if the guide is not written yet |
 | `.gitignore` entries `/sources/vendor/` and `/sources/cache/` ([version control](#version-control)) | Catalog |
 | [Updater and release tests](#updater-and-release-tests) for `sources/` | Catalog |
 | `docs/agents/folder-structure.md`: `sources/` | Catalog |
@@ -244,7 +256,8 @@ test list runs in it; the harness sub-issue depends only on
 | Catalog (#401) | #395; #421; sources list and index format (#400, spec and implementation) |
 | `tingle module check` (#414) | #395; #421; #381; CLI surface details (#389) |
 | `tingle module show` (#415) | #395; #401; #421; #381; #378; Metadata (#391); sources list and index format (#400); CLI surface details (#389) |
-| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415 |
+| Compatibility (#424) | #394; #396; #421; Metadata (#391, the schema must accept the key); #415 for its `show` part |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415; #424 |
 
 [Integrity](#integrity) (#370) is resolved and is an input of sub-issues 2 to 4:
 the integrity record must ship with the first `install` (#395), so that
@@ -255,8 +268,10 @@ is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
 format and message texts.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #376, #377, #379, #380, #403, #408 and Release guard
-(#392). The core split (#383) is resolved and adds no work to #364: each move
+only): #371, #377, #379, #380, #403, #408 and Release guard
+(#392). Compatibility (#376) is resolved and adds
+[#424](https://github.com/darthjee/tingle/issues/424), which blocks no other
+sub-issue but lands before the epic's release. The core split (#383) is resolved and adds no work to #364: each move
 is a future epic of its own (see [Core split](#core-split)). Runtime dependencies (#373) are resolved and add no work: the module
 tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
 resolved and add no work, since tingle ignores images. Dependency declaration
@@ -752,6 +767,46 @@ What tingle does:
   and command, with hardening enforced). **Rejected:** a large new public API in
   the hub, and it only constrains modules that opt in, since a module can still
   call `docker` itself.
+
+#### Compatibility alternatives
+
+The alternatives considered for a module's minimum tingle version
+([Compatibility](#compatibility),
+[#376](https://github.com/darthjee/tingle/issues/376)).
+
+- **No declaration; the module fails on its own (as in
+  [#374](https://github.com/darthjee/tingle/issues/374)).** **Rejected:**
+  unlike a host tool, the tingle version is known to tingle for certain, and a
+  module that relies on a newer contract feature would otherwise install fine
+  and fail in unclear ways later. The check costs one `jq` read at install.
+- **A check in the loader at every invocation, skipping the module on a
+  violation.** **Rejected:**
+  - an extra `module.json` read per module on every call, including
+    completion;
+  - it couples the loader to `module.json`
+    ([#391](https://github.com/darthjee/tingle/issues/391));
+  - after a validated install, only a downgrade can reach that state, and
+    `list` already reports it.
+- **Warn only at install.** **Rejected:** the user would end up with a module
+  that is known to be incompatible. A refusal is clearer, and `tingle update`
+  fixes it.
+- **A version range or a maximum.** **Rejected:** tingle promises backward
+  compatibility of the module contract, and a maximum would lock users out of
+  `tingle update`. A breaking contract change is handled by release notes and
+  a version bump, as for the [core split](#core-split).
+- **A declaration in the command map, or in the index only.** **Rejected:** the
+  map holds only command names, and an index-only declaration does not cover
+  `--path` installs.
+- **An override flag (`--ignore-version`, or reusing `--force`).**
+  **Rejected:** it adds surface for a case that `tingle update` fixes, and
+  `--force` keeps its single meaning, the drift override.
+- **Chosen:** an optional, minimum-only `min_tingle_version` in `module.json`,
+  checked by the install guard chain (check 2a) and reported by `list`.
+
+Whether an index entry also repeats `min_tingle_version`, so that
+`install <name>` can choose the newest compatible version without fetching, is
+left to the "Index versions" question of
+[#400](https://github.com/darthjee/tingle/issues/400).
 
 ## Precedence
 
@@ -2354,7 +2409,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -2426,7 +2481,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
@@ -2472,3 +2526,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Write-procedure robustness | Interrupted replacement: a recovery step, run under the lock before the checks of `install` and `remove`, rolls a lone `.tingle-old` back (`list` reports an `interrupted replacement`). Failed write: full rollback through an EXIT trap, with `.tingle-trash` for the step-5 rollback and `remove`'s new removal order; a failed step 6 is a warning with exit 0. Concurrency: one lock for the whole root, `<root>/.tingle-update.lock/`, shared with `tingle update`, taken after the fetch, never waited for, and never taken by readers or `--check`. Writability: the root, `vendor/` and `commands/vendor/` are tested in `install` and `remove`, and staged folders get `u+w`. See [Write lock](#write-lock), the [recovery step](install-guard.md#recovery-step), [Failed write and rollback](install-guard.md#failed-write-and-rollback), [module-remove.md](module-remove.md#removal-order) and [module-list.md](module-list.md#findings). | [#386](https://github.com/darthjee/tingle/issues/386) |
 | Shell test harness | pytest driving bash under `python/tests/shell/`, a Debian bash 5 lane and an Alpine bash 3.2 lane, both in CI; the base harness is its own sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). See [Test harness](#test-harness). | [#382](https://github.com/darthjee/tingle/issues/382) |
 | Dependency declaration | tingle neither resolves nor checks runtime dependencies. The module's entry point fails on its own with a clear message, and a declaration in `module.json` is explicitly deferred. See [Runtime dependencies](#runtime-dependencies). | [#374](https://github.com/darthjee/tingle/issues/374) |
+| Compatibility | Optional `min_tingle_version` (minimum only) in `module.json`, checked by the install guard chain (refuse; warn and proceed when tingle's version is unknown), never by the loader; `list` reports a violation after a downgrade. Implemented by [#424](https://github.com/darthjee/tingle/issues/424). See [Compatibility](#compatibility). | [#376](https://github.com/darthjee/tingle/issues/376) |
