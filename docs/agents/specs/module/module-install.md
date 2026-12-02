@@ -255,6 +255,13 @@ still printed, and the exit status is 0:
 
 `tingle module install: vendor/.<name>.tingle-old/ was left behind; the next install or remove of <name> deletes it`
 
+Warning (stderr), when [check 2a](install-guard.md#check-details) cannot read
+the installed tingle version (`"unknown"`, no `tingle.json`, or an unreadable
+or corrupt one); the check is skipped and the install proceeds
+([#376](https://github.com/darthjee/tingle/issues/376)):
+
+`tingle module install: cannot check min_tingle_version of <name>: tingle version unknown`
+
 Refusals (stderr):
 
 | Case | Text |
@@ -274,6 +281,8 @@ Refusals (stderr):
 | special file in the source | `tingle module install: <entry> is not a regular file or folder` |
 | lock held by a running process | `tingle module install: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`, then `if no tingle operation is running, remove <lock> by hand` |
 | folder not writable | `tingle module install: <folder> is not writable; fix its permissions` |
+| module needs a newer tingle (check 2a) | `tingle module install: <name> requires tingle >= <min>; this is tingle <installed>. Run 'tingle update' first.` |
+| invalid `min_tingle_version` (check 2a) | `tingle module install: <name> has an invalid min_tingle_version <value>; use a plain X.Y.Z version`, where `<value>` is the value as compact JSON (`jq -c`), never echoed raw: it goes through the [untrusted-text rules](README.md#untrusted-text-on-the-terminal) |
 | staging entry is a symlink or not a folder | `tingle module install: <entry> is a symlink or not a folder; remove it by hand and retry` |
 | a write step failed (rolled back) | `tingle module install: <what failed>; nothing was changed`; when the rollback itself fails, the line instead lists what was left behind and says to retry |
 
@@ -338,6 +347,14 @@ At command level:
 | Stale lock (its pid is gone, or no pid file) | Cleared with a message, then taken. |
 | `--check` while the lock is held | Takes no lock, and reports the busy refusal the real run would get. |
 | Install root, `vendor/` or `commands/vendor/` not writable | Refused with the writability text; nothing written. |
+| `module.json` has no `min_tingle_version` | Compatible; no check, no warning. |
+| `min_tingle_version` equal to the installed version | Compatible; installed. |
+| `min_tingle_version` below the installed version (including `0.9.0` against an installed `0.10.0`) | Compatible; installed. |
+| `min_tingle_version` above the installed version | Refused with the "requires tingle" text; nothing written. The remedy is `tingle update`; there is no override flag. |
+| `min_tingle_version` not a string, or not `X.Y.Z` (`v1.0.0`, `1.0`, `>=1.0.0`) | Refused with the invalid-value text; the value is never echoed raw; nothing written. |
+| Installed tingle version unknown (`"unknown"`, no `tingle.json` as in a git checkout, or an unreadable or corrupt `tingle.json`) | The compatibility check is skipped with the warning on stderr; the install proceeds. |
+| `--replace` refused for compatibility | The installed module stays in place, untouched; the lock is released. |
+| `--check` with an incompatible or invalid `min_tingle_version` | Reports the same refusal, with the same exit status; nothing written. |
 | The source ships a read-only folder (`0555`) | Installed with owner-writable folders; files keep their bits; it can later be replaced and removed with no leftovers. |
 
 ## Tests
@@ -424,4 +441,19 @@ These tests run in the [shell test harness](README.md#test-harness).
   - A setuid file in the source is installed without the bit.
   - The temporary snapshot folder is gone after success, after a refusal and
     after `--check`.
+- Module compatibility
+  ([#376](https://github.com/darthjee/tingle/issues/376)), in both harness
+  lanes (Debian bash 5 and Alpine bash 3.2), each refusal with its exact text
+  and nothing written under the install root:
+  - no `min_tingle_version`; a value equal to, lower than and higher than the
+    installed version; the `0.10.0` vs `0.9.0` trap (an installed `0.10.0`
+    accepts `0.9.0`, an installed `0.9.0` refuses `0.10.0`);
+  - invalid values: a non-string, `v1.0.0`, `1.0`, `>=1.0.0`, and a value with
+    control characters, printed with `?` in place of each one;
+  - installed version `"unknown"`, `tingle.json` missing, and `tingle.json`
+    corrupt: the exact warning, then the install succeeds;
+  - `--check` reports the refusal with the same exit status as the real run;
+  - a refused `--replace` leaves the old module byte-identical and the lock
+    released;
+  - `--force` does not override the compatibility refusal.
 - No test needs a `/dev/tty`.
