@@ -162,7 +162,9 @@ author-written `module.json`, so that a module cannot ship a forged origin.
 `install` never runs a package manager; the module tree is installed as is
 ([Runtime dependencies](README.md#runtime-dependencies)).
 
-> **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
+`install` reads no dependency declaration and checks no host tool, interpreter
+or Docker image ([#374](https://github.com/darthjee/tingle/issues/374)): a
+missing one is reported by the module itself at run time.
 
 ## Replacement
 
