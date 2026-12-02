@@ -839,7 +839,7 @@ What is guaranteed:
 
 ## Tests
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](README.md#test-harness).
 
 - Valid module: code and map both present, the map written last.
 - Invalid JSON: nothing written.
@@ -980,7 +980,8 @@ Write-procedure robustness
 How the hard cases are produced:
 
 - **Failure and signal injection uses `PATH` shims.** Tests put fake `mv`, `cp`
-  and `rm` first on `PATH`. A fake fails, or sends TERM to its parent, only when
+  and `rm` first on `PATH`, as [`fake_command`](README.md#faking-commands)
+  rules. A fake fails, or sends TERM to its parent, only when
   its arguments match the step under test (for example a destination of
   `vendor/<name>`), and otherwise runs the real tool. The shipped code has no
   test hooks; this is why the write steps must call the external tools (see
@@ -989,11 +990,13 @@ How the hard cases are produced:
   and failing steps through permissions only, which cannot reach steps 4 and 5
   independently and does not work as root.
 - **Permission tests run as a user other than root.** Writability and `u+w`
-  tests cannot fail as root. The harness
-  ([#382](https://github.com/darthjee/tingle/issues/382)) provides such a
-  user, for example a test user in the Docker image. When run as root these
-  tests fail loudly instead of passing or skipping silently. Rejected: skipping
-  them under root, because Docker-based CI would then never run them.
+  tests cannot fail as root. Both images of the
+  [shell test harness](README.md#test-harness) run as a non-root user. This
+  sub-issue (#394) adds the fixture that makes these tests fail loudly when run
+  as root, instead of passing or skipping silently. Rejected: skipping them
+  under root, because Docker-based CI would then never run them.
 - **Platforms.** Traps, `trap '' INT TERM` and `mkdir` locking are checked on
-  bash 3.2 (macOS) and bash 5.x (Debian), like the technical checks. How both
-  are run belongs to [#382](https://github.com/darthjee/tingle/issues/382).
+  bash 3.2 and bash 5.x by the harness's two [lanes](README.md#lanes) (Alpine
+  bash 3.2.57 and Debian bash 5.x). Behaviour that reproduces on macOS only,
+  like [D3](technical-checks.md#d3-a-z-under-a-utf-8-locale), is checked by
+  hand on a Mac.

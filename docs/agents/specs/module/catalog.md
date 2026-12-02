@@ -434,28 +434,35 @@ What these checks guarantee, and what they do not, is set under
 
 ## Tests
 
-> **Open question:** Where do the shell tests live, and what runs them? (#382, see README.md#open-questions)
+These tests run in the [shell test harness](README.md#test-harness).
 
 ### Strategy
 
 - **No network, and no test hook in tingle's code.** Tests put a fake `curl`
-  ahead of the real one on `PATH`. It serves fixture files for known URLs, logs
-  every call and its arguments, and fails on demand (404, timeout, HTTP error).
-  HTTPS-only therefore stays truly enforced; there is no environment variable
-  that allows `file://`.
+  ahead of the real one on `PATH`, built on the harness's
+  [`fake_command`](README.md#faking-commands) in replace mode, which overrides
+  the default `curl` guard. It serves fixture files for known URLs (`-o`), logs
+  every call and its arguments, and fails on demand (404, timeout, HTTP error):
+  exit 22 for an HTTP error, and exit 28 at once for a timeout. HTTPS-only
+  therefore stays truly enforced; there is no environment variable that allows
+  `file://`.
 - **The call log** lets tests check that
   `--proto =https --proto-redir =https` is always passed, that an install with
   an existing catalog does not refresh, and that an already-installed name fails
   before anything is downloaded.
 - **A few real-TLS tests** run against a local HTTPS server with a self-signed
   certificate, trusted through `CURL_CA_BUNDLE`, to cover redirects (HTTPS to
-  HTTP is refused) wherever the #382 harness can provide `openssl` and
-  `python3`.
+  HTTP is refused). Both [harness lanes](README.md#lanes) provide `openssl` and
+  `python3`. These tests remove the `curl` guard, and the server binds port 0
+  on `127.0.0.1` only; its certificate and key are generated per session and
+  never committed.
 - **Fixtures are generated when the tests run** by a small `python3` script
   using `zipfile`, so no binary files are committed. It builds valid modules and
-  malicious zips (`../` entries, absolute paths, symlinks). Hashes are computed
-  when the fixtures are generated, and a wrong-hash fixture is derived from
-  them.
+  malicious zips (`../` entries, absolute paths, symlinks). Every escape target
+  of a malicious zip points into the test's `outside/` sentinel directory, never
+  at a real path, and the test checks that `outside/` is still empty
+  afterwards. Hashes are computed when the fixtures are generated, and a
+  wrong-hash fixture is derived from them.
 
 ### Refresh tests
 
