@@ -368,6 +368,66 @@ outside it (see [Runtime dependencies](#runtime-dependencies)).
 
 > **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 
+### Compatibility
+
+A module may declare the minimum tingle version it needs
+([#376](https://github.com/darthjee/tingle/issues/376)).
+
+- **Declaration:** an optional key `min_tingle_version` in
+  `vendor/<name>/module.json` (in the source tree: `module.json` at the root).
+  Its value is a plain `X.Y.Z` string matching `^[0-9]+\.[0-9]+\.[0-9]+$`: no
+  `v` prefix, no range operator, no pre-release or build suffix. This matches the
+  release tag format (`install/bootstrap.sh`).
+- **Minimum only.** There is no maximum and no range: tingle promises backward
+  compatibility of the module contract (see
+  [Backward compatibility](#backward-compatibility)), and a maximum would lock
+  users out of `tingle update`.
+- **No key means compatible** with every tingle version that can load the
+  module. This is the default, and it is never a finding.
+- **Installed version:** `<root>/tingle.json` → `version`, written by
+  `install/installer.sh`. The two versions are compared per component, as
+  integers (`0.10.0` is above `0.9.0`; equal versions are compatible). The
+  comparison is done in `jq` (`split(".") | map(tonumber)`, compared as
+  arrays), which works with the minimum `jq` 1.6.
+- **Unknown installed version** (`"unknown"`, no `tingle.json` as in a git
+  checkout, or an unreadable or corrupt `tingle.json`): the check is skipped,
+  with a warning on stderr, and the operation proceeds. Repairing `tingle.json`
+  is `tingle update`'s job.
+- **Who validates:**
+  - the [install guard chain](install-guard.md#guard-chain) (check 2a)
+    **refuses** an install when the declared minimum is above the installed
+    version, or when the value is invalid; `--check` reports the same refusal,
+    and a refused `--replace` leaves the installed module in place;
+  - the [loader](loader.md) **never reads** `module.json` or the key;
+  - [`tingle module list`](module-list.md#findings) **reports** a module whose
+    minimum is above the installed version (reachable only by a downgrade) or
+    whose value is invalid, with exit status 0;
+  - [`tingle module show`](#tingle-module-show) **displays** the declared
+    minimum;
+  - `tingle update` **does nothing**: it never reads `vendor/`.
+- **No override flag.** The remedy for a refusal is `tingle update`. `--force`
+  keeps its single meaning, the drift override.
+- The key never goes in the command map (which holds only command names) or in
+  the [integrity record](#integrity-record) (which holds what tingle observed,
+  not what the author declared).
+- The value is untrusted text. It is validated against the pattern before it
+  is compared or printed, and is never interpolated into a shell command. An
+  invalid value is printed only through the
+  [untrusted-text rules](#untrusted-text-on-the-terminal). The check is not a
+  security boundary: an author who lies about it only gets a worse error later.
+- **Constraint on [#391](https://github.com/darthjee/tingle/issues/391)
+  (agreed):** a module-capable tingle must not refuse a `module.json` because it
+  holds a key that tingle does not know, so that modules can adopt new optional
+  keys and a tingle that predates a key ignores it. #391 owns the rest of the
+  schema; #376 fixes only the name, format and semantics of
+  `min_tingle_version`.
+- Whether a catalog index entry repeats `min_tingle_version`, so that
+  `install <name>` can choose the newest compatible version without fetching,
+  is an input to [#400](https://github.com/darthjee/tingle/issues/400). The
+  authoritative check is always on the fetched `module.json`.
+
+Implementation: [#424](https://github.com/darthjee/tingle/issues/424).
+
 ### Separation from the core
 
 - The core glob `commands/*.json` is not recursive, so it never sees
@@ -1949,7 +2009,22 @@ after that would break existing modules and sources, so
 `docs/guides/module.md` ([#398](https://github.com/darthjee/tingle/issues/398))
 documents them as stable.
 
-> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+**Minimum tingle version.** The optional `min_tingle_version` key of
+`module.json` (see [Compatibility](#compatibility),
+[#376](https://github.com/darthjee/tingle/issues/376)):
+
+- It is optional and additive, so no existing module breaks.
+- The check ships in the first module-capable release: tingle releases the
+  module system only once the whole epic
+  ([#364](https://github.com/darthjee/tingle/issues/364)) is done, so no
+  module-capable release ignores the key.
+- It is part of the stable module format that `docs/guides/module.md`
+  ([#398](https://github.com/darthjee/tingle/issues/398)) documents, together
+  with the first release that honours it.
+- After a downgrade to a module-capable release below a module's minimum, the
+  loader still registers the module, and `list` reports it. The module may fail
+  at run time on its own. A downgrade to a release without module support is
+  unchanged (see [Downgrading](#downgrading)).
 
 ### Core images and trust notices
 
