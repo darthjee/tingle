@@ -1389,6 +1389,9 @@ feature spec file of its own: this section is its spec. It replaces `show` in
 - **Not installed but in the local catalog:** the catalog entry only.
 - **Neither:** refused, non-zero. `<source>/<name>` narrows the catalog lookup.
 - It never re-hashes, and never fetches or refreshes the catalog.
+- It shows the module's declared minimum tingle version (`min_tingle_version`
+  in `module.json`, see [Compatibility](#compatibility)) when there is one,
+  printed only after it is pattern-validated.
 - The version slot follows [#378](https://github.com/darthjee/tingle/issues/378);
   the place of metadata follows
   [#391](https://github.com/darthjee/tingle/issues/391).

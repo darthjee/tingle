@@ -278,7 +278,14 @@ Rules that follow:
   Preventing that state is the job of the
   [install guard chain](install-guard.md).
 
-> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+- The loader never reads `module.json`, so it never checks a module's
+  `min_tingle_version` ([#376](https://github.com/darthjee/tingle/issues/376)):
+  no extra `jq` call per module per invocation, and the maps stay its only
+  input. A module registered after a downgrade below its minimum is loaded as
+  usual, and [`tingle module list`](module-list.md#findings) reports it. The
+  check happens at install, in the
+  [install guard chain](install-guard.md#check-details) (check 2a). See
+  [Compatibility](README.md#compatibility).
 
 > **Open question:** Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? (#377, see README.md#open-questions)
 

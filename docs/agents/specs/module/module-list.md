@@ -92,6 +92,7 @@ Alternatives considered:
 | `commands/vendor/*.json` | the modules and the commands they register |
 | `vendor/<name>/` | orphan folders and referenced files |
 | `vendor/<name>/module.json` | metadata (required at install; may be absent from a hand-placed module) |
+| `<root>/tingle.json` | the installed tingle version, for the `Requires newer tingle` finding |
 | `vendor/<name>/.tingle-integrity.json` | the [integrity findings](#integrity-findings) and the recorded origin |
 | `sources/cache/` | only to compare an installed module's recorded zip hash; never fetched, never refreshed |
 | `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/`, `vendor/.<name>.tingle-trash/` | interrupted installs, removals and replacements |
@@ -159,7 +160,12 @@ declare them in the first version: a declaration is deferred with
 stays optional and informational, and a module without one is never refused for
 that reason.
 
-> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+`list` reads the optional `min_tingle_version` key of `module.json` for its
+[findings](#findings) (`Requires newer tingle` and
+`Invalid min_tingle_version`), and compares it with the installed version from
+`<root>/tingle.json`
+([#376](https://github.com/darthjee/tingle/issues/376); see
+[Compatibility](README.md#compatibility)).
 
 ## Findings
 
@@ -176,6 +182,8 @@ that reason.
 | Missing integrity record | `vendor/<name>/` has no `.tingle-integrity.json` | `tingle module install --replace --force <name>` |
 | Corrupt integrity record | the record is not valid JSON, has an unknown `format`, has an unsafe path, or has the wrong shape | `tingle module install --replace --force <name>` |
 | Index changed for an installed version | the record's `source` is a source (not `path`) whose local cache lists the same name and `version` with a different `sha256` | check with the source, then `tingle module install --replace --force <name>` |
+| Requires newer tingle | `module.json`'s `min_tingle_version` is above the version in `<root>/tingle.json` (reachable only by downgrading tingle after the install) | `tingle update`, or install an older version of the module |
+| Invalid min_tingle_version | `module.json`'s `min_tingle_version` is present and is not a string matching `^[0-9]+\.[0-9]+\.[0-9]+$` | replace the module with a fixed one (`tingle module install --replace --force <name>`) |
 
 A recovery that replaces a module includes `--force`, because the
 [drift guard](install-guard.md#replacement-and-the-drift-guard) treats a missing
@@ -211,6 +219,19 @@ reads `tingle module install --replace --force --path <dir>`.
   commands.
 - A skipped map registers nothing, so none of its commands is reported as
   registered.
+- **Compatibility findings**
+  ([#376](https://github.com/darthjee/tingle/issues/376)). `Requires newer
+  tingle` prints `! requires newer tingle: <min> (installed: <installed>)`;
+  `Invalid min_tingle_version` prints `! invalid min_tingle_version: <value>`,
+  where `<value>` is the value as compact JSON (`jq -c`), never echoed raw: it
+  goes through the
+  [untrusted-text rules](README.md#untrusted-text-on-the-terminal). The value
+  is pattern-validated before it is compared or printed as a version. The
+  versions are compared per component, as integers, as in
+  [check 2a](install-guard.md#check-details). There is no finding when the
+  module has no `module.json`, when the key is absent, or when the installed
+  version is unknown (`"unknown"`, no `tingle.json`, or an unreadable or
+  corrupt one). The exit status stays 0, and the module's commands still run.
 - `list` runs through the hub, so the loader's own warnings also appear on
   stderr in the same invocation.
 
@@ -282,6 +303,9 @@ See [Exit codes](README.md#exit-codes).
 | Only a `.tingle-old`, with neither map nor folder | Reported as an `interrupted replacement`. |
 | A write in progress in another process | `list` takes no lock and may briefly report the in-flight state; it clears once the writer finishes. |
 | `remove` interrupted after deleting the map | The orphan folder is flagged. |
+| tingle downgraded below a module's `min_tingle_version` | Flagged as `Requires newer tingle`; the module is still registered; exit 0. |
+| `min_tingle_version` not a string, or not `X.Y.Z` (placed by hand, or edited after install) | Flagged as `Invalid min_tingle_version`; the value is sanitized; exit 0. |
+| Installed tingle version unknown, or no `module.json` | No compatibility finding. |
 
 ## Tests
 
@@ -323,3 +347,14 @@ These tests run in the [shell test harness](README.md#test-harness).
 - `list` never creates the lock directory, and runs while a live lock is held.
 - An escape sequence in a catalog description, in `module.json` or in a file
   name is printed with `?` in place of each control character.
+- Compatibility ([#376](https://github.com/darthjee/tingle/issues/376)), in
+  both harness lanes:
+  - after `tingle.json`'s version is lowered by hand below a module's
+    `min_tingle_version` (simulating a downgrade): the exact
+    `requires newer tingle` line and its remedy; exit 0;
+  - an equal or lower minimum, including the `0.10.0` vs `0.9.0` trap: no
+    finding;
+  - an invalid value (a non-string, `v1.0.0`, `1.0`, `>=1.0.0`, control
+    characters): `Invalid min_tingle_version`, sanitized; exit 0;
+  - installed version `"unknown"`, `tingle.json` missing or corrupt, no
+    `module.json`, or no key: no compatibility finding.
