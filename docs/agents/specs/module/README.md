@@ -255,11 +255,13 @@ is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
 format and message texts.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #374, #376, #377, #379, #380, #403, #408 and Release guard
+only): #371, #376, #377, #379, #380, #403, #408 and Release guard
 (#392). The core split (#383) is resolved and adds no work to #364: each move
 is a future epic of its own (see [Core split](#core-split)). Runtime dependencies (#373) are resolved and add no work: the module
 tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
-resolved and add no work, since tingle ignores images. Signing (#372) is
+resolved and add no work, since tingle ignores images. Dependency declaration
+(#374) is resolved and adds no work: tingle checks no dependency, and a
+declaration is deferred. Signing (#372) is
 deferred and adds no work.
 
 The Shell test harness (#421) can start as soon as #382 is resolved. The
@@ -608,6 +610,32 @@ Who it binds:
   route for native or heavy needs
   ([#375](https://github.com/darthjee/tingle/issues/375)).
 
+#### Dependency declaration alternatives
+
+The alternatives considered for declaring
+[runtime dependencies](#runtime-dependencies)
+([#374](https://github.com/darthjee/tingle/issues/374)).
+
+- **tingle resolves dependencies** (installs packages or tools, or pulls
+  images). **Rejected:** [#373](https://github.com/darthjee/tingle/issues/373)
+  and [#375](https://github.com/darthjee/tingle/issues/375) rule it out.
+- **A declaration with checks** (warn or refuse at install, or check at run time
+  before `exec`). **Rejected:**
+  - A declaration does not bind what the entry point runs, so a check proves
+    nothing, as with image checks in
+    [#375](https://github.com/darthjee/tingle/issues/375).
+  - A check at install is wrong, because the user may install the tool later.
+  - A check at run time duplicates the module's own preflight and adds latency
+    to every command.
+- **The module fails on its own.** **Chosen.**
+- **An optional, informational declaration** (for example a `requires` list in
+  `module.json`, shown by `list` and never checked). **Deferred:** the first
+  version needs none, because each module's guide documents its dependencies,
+  and it can be added later as optional metadata without breaking any module.
+- **An optional field that tingle never reads.** **Rejected:** the module's
+  guide already serves human readers, and a field nothing reads only adds
+  surface to [#391](https://github.com/darthjee/tingle/issues/391)'s schema.
+
 #### Docker image alternatives
 
 The alternatives considered for [Docker images](#docker-images)
@@ -649,10 +677,10 @@ Core images:
 
 What tingle does:
 
-- **An informational declaration now.** **Deferred** to
-  [#374](https://github.com/darthjee/tingle/issues/374) and
-  [#391](https://github.com/darthjee/tingle/issues/391), which own declarations
-  and the `module.json` schema.
+- **An informational declaration now.** **Deferred**, together with every
+  runtime dependency declaration
+  ([#374](https://github.com/darthjee/tingle/issues/374)); its schema would
+  belong to [#391](https://github.com/darthjee/tingle/issues/391).
 - **Install-time checks on a declaration** (refuse `latest`, warn when Docker is
   missing). **Rejected:** the pin check proves nothing about what the entry point
   runs, and a Docker check at install is wrong because the user may install
@@ -2320,7 +2348,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
@@ -2366,3 +2393,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Install source and the meaning of "installed" | `<source>` is the module tree, with `commands.json` and a required `module.json` `name`; a map or folder alone takes the name; any overlap with the install root is refused (check 0) and installs run on a private snapshot; `--path` zips deferred; the zip root or its single top-level folder for install by name. See [Layout](#layout), [Replacement and the drift guard](#replacement-and-the-drift-guard), [install-guard.md](install-guard.md#guard-chain) and [catalog.md](catalog.md#fetch-step-contract). | [#385](https://github.com/darthjee/tingle/issues/385) |
 | Write-procedure robustness | Interrupted replacement: a recovery step, run under the lock before the checks of `install` and `remove`, rolls a lone `.tingle-old` back (`list` reports an `interrupted replacement`). Failed write: full rollback through an EXIT trap, with `.tingle-trash` for the step-5 rollback and `remove`'s new removal order; a failed step 6 is a warning with exit 0. Concurrency: one lock for the whole root, `<root>/.tingle-update.lock/`, shared with `tingle update`, taken after the fetch, never waited for, and never taken by readers or `--check`. Writability: the root, `vendor/` and `commands/vendor/` are tested in `install` and `remove`, and staged folders get `u+w`. See [Write lock](#write-lock), the [recovery step](install-guard.md#recovery-step), [Failed write and rollback](install-guard.md#failed-write-and-rollback), [module-remove.md](module-remove.md#removal-order) and [module-list.md](module-list.md#findings). | [#386](https://github.com/darthjee/tingle/issues/386) |
 | Shell test harness | pytest driving bash under `python/tests/shell/`, a Debian bash 5 lane and an Alpine bash 3.2 lane, both in CI; the base harness is its own sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). See [Test harness](#test-harness). | [#382](https://github.com/darthjee/tingle/issues/382) |
+| Dependency declaration | tingle neither resolves nor checks runtime dependencies. The module's entry point fails on its own with a clear message, and a declaration in `module.json` is explicitly deferred. See [Runtime dependencies](#runtime-dependencies). | [#374](https://github.com/darthjee/tingle/issues/374) |
