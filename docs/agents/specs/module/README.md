@@ -155,7 +155,11 @@ and implemented by [#414](https://github.com/darthjee/tingle/issues/414) and
 
 ## Merge order
 
-The implementation sub-issues merge in this order, one per feature:
+The Shell test harness sub-issue ([#421](https://github.com/darthjee/tingle/issues/421), see
+[Test harness](#test-harness)) merges first, before 1. Loader: every feature
+sub-issue's tests run in it.
+
+The implementation sub-issues then merge in this order, one per feature:
 
 1. [Loader](loader.md), including completion asking the hub
    ([#393](https://github.com/darthjee/tingle/issues/393)).
@@ -195,6 +199,12 @@ spec owns goes to the first sub-issue that needs it:
 
 | Work | Owner |
 |---|---|
+| The base shell test harness: pytest wiring, both lanes, CI jobs and Makefile targets, `run_tingle`, `call_fn`, the copied root, `fake_command` and the guard fakes (see [Who builds what](#who-builds-what)) | [#421](https://github.com/darthjee/tingle/issues/421) Shell test harness |
+| `docs/agents/architecture.md`: "Test folder location" gains `python/tests/shell/` | [#421](https://github.com/darthjee/tingle/issues/421) Shell test harness |
+| `AGENTS.md` and `.claude/agents/shell.md`: the `shell` agent owns `python/tests/shell/` | [#421](https://github.com/darthjee/tingle/issues/421) Shell test harness |
+| Test fixtures: module-tree fixtures, the call-counting `jq` and `installed_root` | 1. Loader |
+| Test fixtures: the non-root guarantee and the `mv`/`cp`/`rm` rules | 2. Install guard chain |
+| Test fixtures: the local TLS server, the zip builder and the fake `curl`'s behaviour | Catalog |
 | `.gitignore` entries `/vendor/` and `/commands/vendor/` ([version control](#version-control)); a hand-placed vendor map is live from the loader on | 1. Loader |
 | [Updater and release tests](#updater-and-release-tests): `tingle update`, `tingle update --check` and `scripts/release_cli.sh build` with hand-placed module files | 1. Loader |
 | `docs/agents/folder-structure.md`: `commands/` and the vendor folders | 1. Loader |
@@ -218,20 +228,22 @@ behaviour or tests. A question whose answer only adds a feature later does not
 block: the specs already describe a working first version, and the question's
 own issue spawns an implementation issue if the answer needs code. Each
 sub-issue of the numbered [merge order](#merge-order) also depends on the one
-before it. Every feature sub-issue depends on
-[#382](https://github.com/darthjee/tingle/issues/382), because every test list
-depends on it.
+before it. Every feature sub-issue depends on the
+Shell test harness sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)), because every
+test list runs in it; the harness sub-issue depends only on
+[#382](https://github.com/darthjee/tingle/issues/382).
 
 | Sub-issue | Depends on |
 |---|---|
-| 1. Loader (#393) | #382; Map reading edge cases (#388) |
-| 2. Install guard chain (#394) | #393; #382; Integrity (#370); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
-| 3. `tingle module install` (#395) | #394; #382; #381; Integrity (#370); Install source and the meaning of "installed" (#385); CLI surface details (#389) |
-| 4. `tingle module list` (#396) | #395; #382; #381; #378; Integrity (#370); Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
-| 5. `tingle module remove` (#397) | #396; #382; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
-| Catalog (#401) | #395; #382; sources list and index format (#400, spec and implementation) |
-| `tingle module check` (#414) | #395; #382; #381; CLI surface details (#389) |
-| `tingle module show` (#415) | #395; #401; #382; #381; #378; Metadata (#391); sources list and index format (#400); CLI surface details (#389) |
+| Shell test harness (#421) | #382 |
+| 1. Loader (#393) | #421; Map reading edge cases (#388) |
+| 2. Install guard chain (#394) | #393; #421; Integrity (#370); Write-procedure robustness (#386); `install/module.sh` interface (#387); Map reading edge cases (#388, shared reader); CLI surface details (#389, hub verbs as module names, exit codes); `list`/`remove` consistency (#390, names claimed by skipped maps); Metadata (#391, whether `module.json` is validated at install) |
+| 3. `tingle module install` (#395) | #394; #421; #381; Integrity (#370); Install source and the meaning of "installed" (#385); CLI surface details (#389) |
+| 4. `tingle module list` (#396) | #395; #421; #381; #378; Integrity (#370); Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
+| 5. `tingle module remove` (#397) | #396; #421; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
+| Catalog (#401) | #395; #421; sources list and index format (#400, spec and implementation) |
+| `tingle module check` (#414) | #395; #421; #381; CLI surface details (#389) |
+| `tingle module show` (#415) | #395; #401; #421; #381; #378; Metadata (#391); sources list and index format (#400); CLI surface details (#389) |
 | Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415 |
 
 [Integrity](#integrity) (#370) is resolved and is an input of sub-issues 2 to 4:
@@ -250,8 +262,9 @@ tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
 resolved and add no work, since tingle ignores images. Signing (#372) is
 deferred and adds no work.
 
-The loader can start first, as soon as #382 and Map reading edge cases (#388)
-are resolved. The install guard chain has the most blockers and in practice sets
+The Shell test harness (#421) can start as soon as #382 is resolved. The
+loader can start as soon as the harness has merged and Map reading edge cases
+(#388) is resolved. The install guard chain has the most blockers and in practice sets
 the pace for the rest.
 
 ## Layout
@@ -2225,6 +2238,8 @@ the sub-issue that owns each change.
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
+| `docs/agents/architecture.md` (harness) | "Test folder location" gains `python/tests/shell/`, the [shell test harness](#test-harness). Written by the harness sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). |
+| `AGENTS.md` and `.claude/agents/shell.md` (harness) | The `shell` agent owns `python/tests/shell/`. Written by the harness sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). |
 
 ## Technical checks (#368)
 
@@ -2297,7 +2312,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
-| Shell test harness | Where do the shell tests live, and what runs them? | [#382](https://github.com/darthjee/tingle/issues/382) | every test list; blocks implementation |
 | `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
 | Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain |
 | NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
@@ -2337,3 +2351,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Core split | One-time split of `linux`, `code_check` and `kube` into modules (each a future epic), then a one-way freeze; `install`, `uninstall`, `update`, `module` and the hub verbs stay core. See [Core split](#core-split). | [#383](https://github.com/darthjee/tingle/issues/383) |
 | Install source and the meaning of "installed" | `<source>` is the module tree, with `commands.json` and a required `module.json` `name`; a map or folder alone takes the name; any overlap with the install root is refused (check 0) and installs run on a private snapshot; `--path` zips deferred; the zip root or its single top-level folder for install by name. See [Layout](#layout), [Replacement and the drift guard](#replacement-and-the-drift-guard), [install-guard.md](install-guard.md#guard-chain) and [catalog.md](catalog.md#fetch-step-contract). | [#385](https://github.com/darthjee/tingle/issues/385) |
 | Write-procedure robustness | Interrupted replacement: a recovery step, run under the lock before the checks of `install` and `remove`, rolls a lone `.tingle-old` back (`list` reports an `interrupted replacement`). Failed write: full rollback through an EXIT trap, with `.tingle-trash` for the step-5 rollback and `remove`'s new removal order; a failed step 6 is a warning with exit 0. Concurrency: one lock for the whole root, `<root>/.tingle-update.lock/`, shared with `tingle update`, taken after the fetch, never waited for, and never taken by readers or `--check`. Writability: the root, `vendor/` and `commands/vendor/` are tested in `install` and `remove`, and staged folders get `u+w`. See [Write lock](#write-lock), the [recovery step](install-guard.md#recovery-step), [Failed write and rollback](install-guard.md#failed-write-and-rollback), [module-remove.md](module-remove.md#removal-order) and [module-list.md](module-list.md#findings). | [#386](https://github.com/darthjee/tingle/issues/386) |
+| Shell test harness | pytest driving bash under `python/tests/shell/`, a Debian bash 5 lane and an Alpine bash 3.2 lane, both in CI; the base harness is its own sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). See [Test harness](#test-harness). | [#382](https://github.com/darthjee/tingle/issues/382) |
