@@ -255,11 +255,13 @@ is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
 format and message texts.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #374, #376, #377, #379, #380, #403, #408 and Release guard
+only): #371, #376, #377, #379, #380, #403, #408 and Release guard
 (#392). The core split (#383) is resolved and adds no work to #364: each move
 is a future epic of its own (see [Core split](#core-split)). Runtime dependencies (#373) are resolved and add no work: the module
 tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
-resolved and add no work, since tingle ignores images. Signing (#372) is
+resolved and add no work, since tingle ignores images. Dependency declaration
+(#374) is resolved and adds no work: tingle checks no dependency, and a
+declaration is deferred. Signing (#372) is
 deferred and adds no work.
 
 The Shell test harness (#421) can start as soon as #382 is resolved. The
@@ -430,8 +432,24 @@ Modules are self-contained
   (like `apt remove` without `purge`).
 - `__pycache__` inside `vendor/<name>/` is harmless: it is module content for
   `list` and `remove`, and is discarded when the module is replaced.
-
-> **Open question:** Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? (#374, see README.md#open-questions)
+- tingle neither resolves nor checks a module's runtime dependencies (host
+  interpreters, host CLI tools such as `git`, `kubectl` or `docker`, Docker
+  images). It does neither at install, `list`, load or run time
+  ([#374](https://github.com/darthjee/tingle/issues/374)).
+- A module does not declare its runtime dependencies. An optional, informational
+  declaration in `module.json` is **deferred**
+  ([#374](https://github.com/darthjee/tingle/issues/374)); it could be added
+  later without breaking any module. The module's own guide documents what it
+  needs.
+- The module's entry point owns its preflight. It checks each host tool right
+  before the code path that needs it (`command -v` in shell, `shutil.which` in
+  Python), so that a tool used by one subcommand does not break the others.
+  When a tool is missing, it prints a message to stderr that names the tool and
+  the module, and exits non-zero. No exit code is reserved for this.
+- No dependency between modules is declared or resolved: `install`, `remove`
+  and replacement never install or protect another module. Run-time calls
+  through `tingle <cmd>` are
+  [#379](https://github.com/darthjee/tingle/issues/379)'s question.
 
 > **Open question:** How does tingle enforce the interpreter and library versions a module needs? (#403, see README.md#open-questions)
 
@@ -454,12 +472,10 @@ tingle neither knows nor checks which images a module uses. The module's entry
 point owns its Docker preflight, pull and run, and tingle never runs the
 container.
 
-- Whether a module may declare its images, and whether tingle reads that
-  declaration, is decided with
+- A module does not declare its images in the first version. An informational
+  declaration is deferred with the rest of
   [#374](https://github.com/darthjee/tingle/issues/374) (runtime dependencies in
-  general) and [#391](https://github.com/darthjee/tingle/issues/391)
-  (`module.json` schema). Any declaration stays optional and informational:
-  `module.json` is required only with a string `name`
+  general). `module.json` is required only with a string `name`
   ([#385](https://github.com/darthjee/tingle/issues/385)), and a module without
   an image declaration is never refused for that reason.
 - A check on declared image references was rejected, because a declaration does
@@ -594,6 +610,32 @@ Who it binds:
   route for native or heavy needs
   ([#375](https://github.com/darthjee/tingle/issues/375)).
 
+#### Dependency declaration alternatives
+
+The alternatives considered for declaring
+[runtime dependencies](#runtime-dependencies)
+([#374](https://github.com/darthjee/tingle/issues/374)).
+
+- **tingle resolves dependencies** (installs packages or tools, or pulls
+  images). **Rejected:** [#373](https://github.com/darthjee/tingle/issues/373)
+  and [#375](https://github.com/darthjee/tingle/issues/375) rule it out.
+- **A declaration with checks** (warn or refuse at install, or check at run time
+  before `exec`). **Rejected:**
+  - A declaration does not bind what the entry point runs, so a check proves
+    nothing, as with image checks in
+    [#375](https://github.com/darthjee/tingle/issues/375).
+  - A check at install is wrong, because the user may install the tool later.
+  - A check at run time duplicates the module's own preflight and adds latency
+    to every command.
+- **The module fails on its own.** **Chosen.**
+- **An optional, informational declaration** (for example a `requires` list in
+  `module.json`, shown by `list` and never checked). **Deferred:** the first
+  version needs none, because each module's guide documents its dependencies,
+  and it can be added later as optional metadata without breaking any module.
+- **An optional field that tingle never reads.** **Rejected:** the module's
+  guide already serves human readers, and a field nothing reads only adds
+  surface to [#391](https://github.com/darthjee/tingle/issues/391)'s schema.
+
 #### Docker image alternatives
 
 The alternatives considered for [Docker images](#docker-images)
@@ -635,10 +677,10 @@ Core images:
 
 What tingle does:
 
-- **An informational declaration now.** **Deferred** to
-  [#374](https://github.com/darthjee/tingle/issues/374) and
-  [#391](https://github.com/darthjee/tingle/issues/391), which own declarations
-  and the `module.json` schema.
+- **An informational declaration now.** **Deferred**, together with every
+  runtime dependency declaration
+  ([#374](https://github.com/darthjee/tingle/issues/374)); its schema would
+  belong to [#391](https://github.com/darthjee/tingle/issues/391).
 - **Install-time checks on a declaration** (refuse `latest`, warn when Docker is
   missing). **Rejected:** the pin check proves nothing about what the entry point
   runs, and a Docker check at install is wrong because the user may install
@@ -1856,10 +1898,10 @@ images a module may use.
   rejected: tingle does not know whether a module uses images, so it would print
   for every module, and it would suggest that images are a separate risk tier
   when they are not.
-- **A conditional notice** for a module that declares an image is deferred until
-  a declaration exists
-  ([#374](https://github.com/darthjee/tingle/issues/374),
-  [#391](https://github.com/darthjee/tingle/issues/391)).
+- **A conditional notice** for a module that declares an image is deferred
+  together with the declaration itself, which
+  [#374](https://github.com/darthjee/tingle/issues/374) deferred (its schema
+  would belong to [#391](https://github.com/darthjee/tingle/issues/391)).
 
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
@@ -2234,7 +2276,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -2306,7 +2348,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Dependency declaration | Does a module declare its runtime dependencies for tingle to resolve, or fail on its own when they are missing? | [#374](https://github.com/darthjee/tingle/issues/374) | metadata, `list`, `install` |
 | Compatibility | Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? | [#376](https://github.com/darthjee/tingle/issues/376) | loader, install guard chain, metadata |
 | Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
@@ -2352,3 +2393,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Install source and the meaning of "installed" | `<source>` is the module tree, with `commands.json` and a required `module.json` `name`; a map or folder alone takes the name; any overlap with the install root is refused (check 0) and installs run on a private snapshot; `--path` zips deferred; the zip root or its single top-level folder for install by name. See [Layout](#layout), [Replacement and the drift guard](#replacement-and-the-drift-guard), [install-guard.md](install-guard.md#guard-chain) and [catalog.md](catalog.md#fetch-step-contract). | [#385](https://github.com/darthjee/tingle/issues/385) |
 | Write-procedure robustness | Interrupted replacement: a recovery step, run under the lock before the checks of `install` and `remove`, rolls a lone `.tingle-old` back (`list` reports an `interrupted replacement`). Failed write: full rollback through an EXIT trap, with `.tingle-trash` for the step-5 rollback and `remove`'s new removal order; a failed step 6 is a warning with exit 0. Concurrency: one lock for the whole root, `<root>/.tingle-update.lock/`, shared with `tingle update`, taken after the fetch, never waited for, and never taken by readers or `--check`. Writability: the root, `vendor/` and `commands/vendor/` are tested in `install` and `remove`, and staged folders get `u+w`. See [Write lock](#write-lock), the [recovery step](install-guard.md#recovery-step), [Failed write and rollback](install-guard.md#failed-write-and-rollback), [module-remove.md](module-remove.md#removal-order) and [module-list.md](module-list.md#findings). | [#386](https://github.com/darthjee/tingle/issues/386) |
 | Shell test harness | pytest driving bash under `python/tests/shell/`, a Debian bash 5 lane and an Alpine bash 3.2 lane, both in CI; the base harness is its own sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). See [Test harness](#test-harness). | [#382](https://github.com/darthjee/tingle/issues/382) |
+| Dependency declaration | tingle neither resolves nor checks runtime dependencies. The module's entry point fails on its own with a clear message, and a declaration in `module.json` is explicitly deferred. See [Runtime dependencies](#runtime-dependencies). | [#374](https://github.com/darthjee/tingle/issues/374) |
