@@ -121,3 +121,7 @@ docs/agents/specs/<topic>/<feature>.md
 Example: `docs/agents/specs/add-auth/README.md` for issue #12. A
 topic's folder is removed once its split issue is done; the permanent index
 [`docs/agents/specs.md`](docs/agents/specs.md) lists the current specs.
+
+## Commit Attribution
+
+Commit co-author trailers follow arcanum's resolved `git.omit_model_coauthor` and `git.remove_coauthors` config (check them with `/arcanum-check-config`); this overrides Claude Code's own attribution reminder for every commit, including ones written by hand.
