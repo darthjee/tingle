@@ -16,6 +16,7 @@ Scope boundaries:
 - **#391 owns:** the `module.json` schema.
 - **#403 owns:** interpreter and library *version* requirements and their enforcement. #374 covers only the *presence* of a dependency. A checked version field added by #403 (for example `requires.python`) does not contradict this issue.
 - **#376 owns:** the minimum tingle version.
+- **#379 owns:** whether a module may invoke another through `tingle <cmd>`.
 - **#375 stays settled:** only its "may a module declare its images" bullet is answered here.
 
 Depends on #367.
@@ -34,6 +35,7 @@ Until this question is answered, the parts of the specs that depend on it stay u
 - `docs/agents/specs/module/` is updated:
   - `README.md` `## Runtime dependencies`: add normative bullets for the dependency table and the failure convention (see Solution). Remove the `#374` marker.
   - `README.md` `### Docker images` ("What tingle does"): answer the "whether a module may declare its images" bullet: not in the first version (deferred, #374).
+  - `README.md` sub-issue dependency notes ("questions whose answer only adds a feature later"): drop #374 from the list of unresolved questions and state that it is resolved and adds no work.
   - `README.md` `## Open questions`: replace the dependency-declaration row with a link to #374 and its outcome. Record the alternatives in the alternatives section, next to the #375 ones.
   - `README.md` `docs/guides/module.md` row (documentation plan): extend the module-author guidance with the host-tool preflight convention, next to the existing Docker preflight guidance.
   - `module-install.md`: remove the marker. State that `install` reads no dependency declaration and checks no host tool.
@@ -46,7 +48,7 @@ Until this question is answered, the parts of the specs that depend on it stay u
 ### Outcome
 - tingle neither resolves nor checks a module's runtime dependencies: not at install, `list`, load or run time.
 - A module does not declare its dependencies in the first version (deferred). Its own guide documents them, and its entry point fails on its own, following the failure convention below.
-- Module-to-module dependencies are not supported.
+- No dependency between modules is declared or resolved. Run-time calls between modules stay with #379.
 
 ### What counts as a dependency
 | Kind | Outcome |
@@ -55,7 +57,7 @@ Until this question is answered, the parts of the specs that depend on it stay u
 | Host interpreter (`python3`, `node`) | Presence: the module's own concern, failing at run time (#373). Version: #403. |
 | Host CLI tools (`git`, `kubectl`, `docker`, …) | The module's own concern. The entry point checks for them. |
 | Docker images | The module's own concern (#375). |
-| Other tingle modules | **Not supported.** Nothing a module needs lives outside `vendor/<name>/` (#373), and `remove` and replace treat each module as one independent unit. tingle does not track a module that calls `tingle <other>` at run time. When `<other>` is missing, that call fails like any other unknown command. |
+| Other tingle modules | **No declared dependency between modules.** Nothing a module needs lives outside `vendor/<name>/` (#373), and `install`, `remove` and replace treat each module as one independent unit, never installing or protecting another module. Whether a module may invoke another through `tingle <cmd>` at run time stays with #379 (Inter-module calls). |
 
 ### Alternatives
 - **tingle resolves dependencies** (installs packages or tools, or pulls images). **Rejected:** #373 and #375 rule it out.
