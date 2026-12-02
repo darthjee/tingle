@@ -93,6 +93,7 @@ this order. The first failure stops the chain.
 | — | Snapshot (not a numbered check) | the tree holds a special file (FIFO, socket, block or character device) or an unreadable entry, or the copy into the snapshot fails |
 | 1 | The command map | `commands.json` is missing at the root of the tree, or it does not parse, is not a single JSON object, declares no command, or a command has an empty or missing `path` or `short_help` |
 | 2 | Names | `module.json` is missing, or holds no string `name`; the module name (`module.json`'s `name`) does not match `^[a-z][a-z0-9-]*$`, or a command name fails `command_name_is_valid` (malformed, or a hub verb) |
+| 2a | Compatibility | `module.json`'s `min_tingle_version` is present and is not a string matching `^[0-9]+\.[0-9]+\.[0-9]+$`, or is above the installed tingle version (see [Compatibility](README.md#compatibility)) |
 | 3 | Reserved module name | the module name is a core command name |
 | 4 | Already installed | either half of the name exists (`commands/vendor/<name>.json` or `vendor/<name>/`) and no replacement was requested |
 | 5 | Free command names | a command name is a core command name, or is registered by another installed module or by another name's orphan map |
@@ -234,6 +235,35 @@ with a valid entry. Module metadata belongs in `module.json`, at the root of
 the module source tree.
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
+
+**2a. Compatibility**
+([#376](https://github.com/darthjee/tingle/issues/376)). It runs right after
+check 2 has read `module.json`'s `name`, and before any write. It reads the
+optional `min_tingle_version` key of the same `module.json` (see
+[Compatibility](README.md#compatibility)).
+
+- No key: the check passes. This is never a refusal or a warning.
+- The value is not a string, or does not match `^[0-9]+\.[0-9]+\.[0-9]+$` (for
+  example `v1.0.0`, `1.0` or `>=1.0.0`): refused, as an author error. The value
+  is never echoed raw; it goes through the
+  [untrusted-text rules](README.md#untrusted-text-on-the-terminal).
+- The installed version is `<root>/tingle.json` → `version`. The two versions
+  are compared per component, as integers, in `jq` (`split(".") |
+  map(tonumber)`, compared as arrays), which works with `jq` 1.6. `0.10.0` is
+  above `0.9.0`. An equal version passes.
+- The declared minimum is above the installed version: refused, with the
+  remedy `tingle update`.
+- The installed version is unknown (`"unknown"`, no `tingle.json` as in a git
+  checkout, or an unreadable or corrupt `tingle.json`): the check is
+  **skipped**, a warning is printed on stderr, and the install proceeds.
+  Repairing `tingle.json` is `tingle update`'s job, not `install`'s.
+- `--check` reports the same refusal, with the same exit status.
+- A refused `--replace` leaves the installed module in place, as every refusal
+  of the chain does.
+- There is no override flag. `--force` keeps its single meaning, the
+  [drift override](#replacement-and-the-drift-guard).
+
+The exact texts are in [module-install.md](module-install.md#messages).
 
 **3. Reserved module name.** The reserved set is the set of command names that
 the core maps register. It is derived at runtime from the keys of
@@ -451,7 +481,8 @@ No guard exists for the topics below. Each answer may add one.
 
 No signature guard: signing is deferred (see [Signing](README.md#signing)).
 
-> **Open question:** Does a module declare a minimum tingle version, who validates it, and what happens when it is violated at load time? (#376, see README.md#open-questions)
+The minimum tingle version now has a guard: [check 2a](#check-details)
+([#376](https://github.com/darthjee/tingle/issues/376)).
 
 No guard exists for [Docker images](README.md#docker-images) either, and this is
 settled ([#375](https://github.com/darthjee/tingle/issues/375)): tingle ignores
@@ -833,6 +864,12 @@ What is guaranteed:
 | `module.json` is missing, or has no string `name` | Refused by check 2. |
 | `module.json` `name` fails the name pattern | Refused by check 2. |
 | `module.json` `name` differs from the `vendor/<x>/` folder in the map's paths | Refused by check 6. |
+| `module.json` has no `min_tingle_version` | Check 2a passes; no warning. |
+| `min_tingle_version` equal to or below the installed version | Check 2a passes. Compared per component as integers, so an installed `0.10.0` accepts `0.9.0`. |
+| `min_tingle_version` above the installed version | Refused by check 2a; nothing written. A refused `--replace` leaves the installed module in place. |
+| `min_tingle_version` not a string, or not `X.Y.Z` | Refused by check 2a; the value is never echoed raw. |
+| Installed tingle version unknown (`"unknown"`, no `tingle.json`, or an unreadable or corrupt one) | Check 2a is skipped with a warning on stderr; the install proceeds. |
+| `module.json` holds a key tingle does not know | Not refused by the guard chain (constraint on [#391](https://github.com/darthjee/tingle/issues/391), see [Compatibility](README.md#compatibility)). |
 | `Commands.json` on a case-insensitive file system (macOS) | Known limitation, accepted. The lookup is by exact name and may match there. The file is copied with its original case. |
 | Source on another file system or mount | No special case: the snapshot and staging copy the tree, they never rename it. |
 | A setuid, setgid or sticky bit in the source | Installed without the bit. |
@@ -894,6 +931,13 @@ These tests run in the [shell test harness](README.md#test-harness).
 - `--check`: exits with the same status as the real run; the install root is
   byte-identical afterwards; the temp dir is removed; the catalog is not
   refreshed; the trust notice is printed.
+- Check 2a ([#376](https://github.com/darthjee/tingle/issues/376)), in both
+  harness lanes: no key; a value equal to, lower than and higher than the
+  installed version; the `0.10.0` vs `0.9.0` trap; a non-string, `v1.0.0`,
+  `1.0`, `>=1.0.0` and a value with control characters (refused, sanitized);
+  an `"unknown"` version, a missing and a corrupt `tingle.json` (warning, then
+  installed); `--check` with the same status; a refused `--replace` leaves the
+  old module untouched and the lock released.
 - No test needs a `/dev/tty`.
 
 Install source and the meaning of "installed"
