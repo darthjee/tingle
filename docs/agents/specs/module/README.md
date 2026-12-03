@@ -957,6 +957,7 @@ The rule applies to vendor maps only. A core `path` is not validated.
 | Install (`install/module.sh`) | any failed check | **Fail closed:** refuse and write nothing. |
 | Load (`bin/tingle`) | core map that is not a valid command map | **Fatal:** exit 1. It means a broken release. |
 | Load (`bin/tingle`) | vendor map with any defect | **Fail open:** skip the whole map, warn on stderr, continue. |
+| Run (`bin/tingle`, after dispatch) | a dispatched command's outcome: exit status, signal, crash or hang | **None:** the hub `exec`s the command and never observes it. No quarantine ([#377](https://github.com/darthjee/tingle/issues/377)). |
 
 The loader runs before everything else, including `tingle install` and
 `tingle update`. A vendor map must therefore never abort the hub, so that a
@@ -967,7 +968,20 @@ A skipped vendor map warns **on every invocation**, including invocations from
 scripts, until it is fixed or removed. This is deliberate. Warnings go only to
 stderr, never to stdout.
 
-> **Open question:** Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? (#377, see README.md#open-questions)
+Skip-at-load is the only isolation the hub applies. Tingle does not track,
+record or react to a module's runtime outcome, and keeps no state file, so the
+install root may stay read-only. A non-zero exit is normal command behaviour,
+not a fault signal, and it passes through unchanged. A signal shows as 128+n.
+The user interrupts a hang like any other command. A missing or non-executable
+`path` fails at `exec` with the shell's own error (see
+[Dispatch and `resolve`](loader.md#dispatch-and-resolve)), and
+[`tingle module list`](module-list.md#findings) reports it as **Missing file**.
+
+User-driven disabling is the separate question
+[#380](https://github.com/darthjee/tingle/issues/380). The answer to runtime
+quarantine is **rejected, not deferred**. Any future quarantine proposal must
+first justify giving up `exec`, which today passes signals, the TTY and the exit
+status to the module with no wrapper process.
 
 ### Warning and error text
 
@@ -1139,7 +1153,7 @@ Modules:
 | hub: general help, `--help <cmd>`, `resolve <cmd>`, `commands` | 0 |
 | hub: command not found | 1 |
 | hub: invalid core map, no core map, `jq` missing | 1 |
-| hub: dispatched command | the command's own status (the hub `exec`s it) |
+| hub: dispatched command | the command's own status (the hub `exec`s it; see [Failure policies](#failure-policies)) |
 | hub: a skipped vendor map | does not change the status |
 | `tingle module list`: any result, including findings and no modules | 0 |
 | `tingle module install`: module installed | 0 |
