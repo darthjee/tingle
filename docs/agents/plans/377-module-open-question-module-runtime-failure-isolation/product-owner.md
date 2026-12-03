@@ -14,7 +14,7 @@ which stays as it is today.
 - `bin/tingle:131` runs `exec "$TINGLE_FOLDER/${command_paths[$index]}" "run" "$@"`.
   After dispatch the hub process no longer exists.
 - The open question is marked in `README.md` (`## Failure policies`) and in
-  `loader.md` (just before `## The \`commands\` verb`), and listed in
+  `loader.md` (just before `` ## The `commands` verb ``), and listed in
   `README.md` `## Open questions` → `### With an issue`.
 - `module-list.md` already specifies the **Missing file** finding (a map
   entry's `path` does not exist or is not executable).
