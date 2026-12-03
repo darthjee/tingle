@@ -83,8 +83,11 @@ have them:
 - The `search <term>` subcommand (no issue yet). It is explicitly deferred by
   [#381](https://github.com/darthjee/tingle/issues/381) (see
   [Deferred](README.md#deferred)).
-- `list` flagging updates
-  ([#378](https://github.com/darthjee/tingle/issues/378)).
+- `list` flagging updates. It is explicitly deferred by
+  [#378](https://github.com/darthjee/tingle/issues/378) (see
+  [Version visibility](README.md#version-visibility)), because it waits for
+  [#400](https://github.com/darthjee/tingle/issues/400) to settle whether an
+  index lists one version of a module or several.
 
 `show` is no longer future work: [`tingle module show`](README.md#tingle-module-show)
 is specified in the README and implemented by
@@ -547,12 +550,10 @@ Which folder inside the unpacked zip is the module tree is settled by
 [zip root rule](#zip-root-rule).
 
 The [integrity record](README.md#integrity-record) holds an installed module's
-[origin](#origin-and-trust-notice) and index version. How a user learns a
-module's version is left to
-[#378](https://github.com/darthjee/tingle/issues/378) (version visibility) and
-[#391](https://github.com/darthjee/tingle/issues/391) (metadata).
-
-> **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
+[origin](#origin-and-trust-notice) and index version. That recorded version is
+the module's version, the one `tingle module list` and `show` print (see
+[Version visibility](README.md#version-visibility),
+[#378](https://github.com/darthjee/tingle/issues/378)).
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
@@ -572,7 +573,8 @@ Two parts of [curation](README.md#curation) are explicitly deferred
 ([#371](https://github.com/darthjee/tingle/issues/371)):
 
 - a "yanked"/advisory flag in the index, and a `list` warning built on it
-  (they overlap with [#378](https://github.com/darthjee/tingle/issues/378),
-  version visibility, and
+  (they overlap with update visibility, itself deferred by
+  [#378](https://github.com/darthjee/tingle/issues/378) (see
+  [Version visibility](README.md#version-visibility)), and with
   [#372](https://github.com/darthjee/tingle/issues/372), signing);
 - opening the default source to outside modules.

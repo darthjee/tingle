@@ -46,8 +46,12 @@ Other findings:
 - **Block per module**, separated by a blank line:
   - **Header line:** the module name, then its [origin](README.md#curation) in
     parentheses (`default`, `<source name>`, `path` or `unknown`), as a plain
-    value with no badge. The version slot between them is filled as
-    [#378](https://github.com/darthjee/tingle/issues/378) decides. Where
+    value with no badge. Between them goes the recorded version, from the
+    [integrity record](README.md#integrity-record): `foo  1.2.0  (default)`.
+    It is omitted when the version is `null` (a `--path` install) or the record
+    is missing or corrupt: `bar  (path)`, `baz  (unknown)` (see
+    [Version visibility](README.md#version-visibility),
+    [#378](https://github.com/darthjee/tingle/issues/378)). Where
     `module.json` metadata goes, and in what shape, follows
     [#391](https://github.com/darthjee/tingle/issues/391).
   - **Commands:** indented two spaces. The name and `short_help` are aligned in
@@ -79,6 +83,9 @@ Alternatives considered:
 - **A compact table** (`NAME VERSION ORIGIN COMMANDS`) with a separate findings
   section: rejected, because it loses the command help and puts each finding
   away from its module.
+- **Showing the declared version** (`module.json`'s `version`) in `list`, next
+  to the recorded one or as a fallback for it: rejected (see
+  [Version visibility alternatives](README.md#version-visibility-alternatives)).
 - **Plain `name: cmd…` lines:** rejected as less readable.
 - **Findings on stderr:** rejected, because findings are part of what `list`
   reports.
@@ -138,14 +145,13 @@ declare the origin that `list` shows. tingle's own
 
 For anything about integrity, that record, which says what tingle actually
 installed, is authoritative: a `version` or `source` in `module.json` is never
-used for the [index comparison](#integrity-findings). Which value `list` shows
-as a module's version is not set here; the record is available to
-[#378](https://github.com/darthjee/tingle/issues/378) (version visibility) and
-[#391](https://github.com/darthjee/tingle/issues/391) (Metadata).
+used for the [index comparison](#integrity-findings). As a module's version,
+`list` shows only the recorded one, never the `version` of `module.json`, not
+even when the record holds none; a difference between the two is not a finding
+(see [Version visibility](README.md#version-visibility),
+[#378](https://github.com/darthjee/tingle/issues/378)).
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
-
-> **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
 
 tingle has no `--version` option today.
 
@@ -296,6 +302,10 @@ See [Exit codes](README.md#exit-codes).
 |---|---|
 | No modules | Exit 0 and the `no modules installed` message on stdout. |
 | `commands/vendor/` present but empty | Same as absent. |
+| Module installed from a source | The header shows its recorded version. |
+| Module installed with `--path` (recorded version `null`) | The header shows no version, even when `module.json` declares one. |
+| Integrity record missing or corrupt | The header shows `(unknown)` and no version; the integrity finding applies. |
+| `module.json` `version` differs from the recorded version | The header shows the recorded one; no finding. |
 | Map with no folder, or folder with no map | Flagged; `remove <name>` cleans it up. |
 | Map entry whose file was deleted by hand | Flagged as missing. |
 | Install interrupted while copying | Reported as an interrupted install. |
@@ -319,6 +329,12 @@ These tests run in the [shell test harness](README.md#test-harness).
 - A map the loader skips is flagged with the loader's reason (added by these
   specs).
 - The recorded origin of a module is shown.
+- Version ([#378](https://github.com/darthjee/tingle/issues/378)):
+  - a source install shows its recorded version in the header;
+  - a `path` install shows no version, even when `module.json` declares one;
+  - a missing or corrupt record shows `(unknown)` with no version;
+  - a `module.json` `version` that differs from the record changes nothing in
+    the output and produces no finding.
 - A `source` field in `module.json` claiming `default` is ignored: the recorded
   origin is shown.
 - A module with no integrity record shows the origin `unknown`.

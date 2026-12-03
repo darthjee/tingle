@@ -267,6 +267,10 @@ the integrity record must ship with the first `install` (#395), so that
 is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
 format and message texts.
 
+[Version visibility](#version-visibility) (#378) is resolved and is an input of
+#396 and #415: it fixes the version shown by `list` and `show`. It adds no
+sub-issue.
+
 Non-blocking, each additive over the first version (local-directory install
 only): #371, #379, #380, #403, #408 and Release guard
 (#392). Failure isolation (#377) is resolved and adds no work: the hub keeps
@@ -382,7 +386,62 @@ outside it (see [Runtime dependencies](#runtime-dependencies)).
 
 > **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
-> **Open question:** How does a user learn a module's version? (#378, see README.md#open-questions)
+### Version visibility
+
+How a user learns a module's version
+([#378](https://github.com/darthjee/tingle/issues/378)). A module has two
+possible version values:
+
+- **Recorded version:** `version` in the
+  [integrity record](#integrity-record)
+  (`vendor/<name>/.tingle-integrity.json`). It **is** the module's version, and
+  the only value printed as "the version" anywhere: tingle writes it at install
+  from the catalog entry, so it says what tingle actually installed. It is
+  `null` for a `--path` install.
+- **Declared version:** an optional `version` key in
+  `vendor/<name>/module.json`. It is self-declared by the module's author, so it
+  is informational only: it is never used for integrity, compatibility or
+  catalog comparisons, and it is shown only by
+  [`show`](#tingle-module-show), labelled as declared. It is printed only when
+  it is a string, after the [untrusted-text](#untrusted-text-on-the-terminal)
+  sanitization. The schema of `module.json`
+  ([#391](https://github.com/darthjee/tingle/issues/391)) must accept an
+  optional string `version` key; its validation (the pattern, and what happens
+  to an invalid value) is #391's decision.
+
+A **mismatch** between the two is **not a finding**: authors may forget to bump
+`module.json`, and integrity already rests on the record and the zip hash.
+`show` prints both values, so a user can see the difference.
+
+| Surface | Shows |
+|---|---|
+| [`tingle module list`](module-list.md#output-format) header | The recorded version, between the name and the origin: `foo  1.2.0  (default)`. Omitted when the version is `null` or the record is missing or corrupt: `bar  (path)`, `baz  (unknown)`. |
+| [`tingle module show <name>`](#tingle-module-show) | `version: <recorded>` (or `version: -`), plus `declared version: <value> (module.json, set by the module author)` when `module.json` has a string `version`. |
+| `install` and `replace` messages | Unchanged: the recorded version, with `-` when it is missing. |
+| `remove` message | Unchanged: no version. |
+
+- **`--path` installs:** there is no recorded version. `list` shows none and
+  does not fall back to the declared version, so its version slot always means
+  "what tingle installed" and never mixes trusted and self-declared values.
+  `show` prints `version: -`, and remains the way to see the declared version of
+  such a module.
+- **Missing or corrupt record:** the origin is `unknown`, `list` shows no
+  version, and `show` prints `version: -`.
+- **No new command or flag:** `show` is the detailed view. The hub does not
+  intercept `tingle <cmd> --version`; a module's commands parse their own
+  arguments.
+- **Update visibility** (whether a newer version of an installed module is in
+  the catalog) is **explicitly deferred** by
+  [#378](https://github.com/darthjee/tingle/issues/378). `show` prints the
+  installed version next to the catalog entry for the name, so a user can
+  compare the two by hand. A `list` update flag depends on whether an index
+  lists one version of a module or several
+  ([#400](https://github.com/darthjee/tingle/issues/400)).
+- **tingle's own version** is not part of this: a core `tingle --version` is
+  tracked by [#428](https://github.com/darthjee/tingle/issues/428).
+
+The alternatives are listed under
+[Version visibility alternatives](#version-visibility-alternatives).
 
 ### Compatibility
 
@@ -585,9 +644,9 @@ This covers the images a module owns and the third-party images it uses.
   - a module image published by the tingle author is tagged with the module's
     version (`<image>:<module version>`). This carries the core convention (the
     tag is the release version) to module level: the module and its image move
-    together, and the image's version can be read from the module's version
-    ([#378](https://github.com/darthjee/tingle/issues/378),
-    [#391](https://github.com/darthjee/tingle/issues/391)).
+    together, and the image's version can be read from the module's version,
+    which is the recorded one (see [Version visibility](#version-visibility),
+    [#378](https://github.com/darthjee/tingle/issues/378)).
 - **Added sources and `--path`:** pinning is strongly recommended, and pinning
   by digest for third-party registries. tingle does not check it: the reference
   lives in the module's entry point, which tingle never reads.
@@ -808,6 +867,26 @@ Whether an index entry also repeats `min_tingle_version`, so that
 `install <name>` can choose the newest compatible version without fetching, is
 left to the "Index versions" question of
 [#400](https://github.com/darthjee/tingle/issues/400).
+
+#### Version visibility alternatives
+
+The alternatives considered for how a user learns a module's version
+([Version visibility](#version-visibility),
+[#378](https://github.com/darthjee/tingle/issues/378)).
+
+- **The declared version only.** **Rejected:** it is self-declared, can differ
+  from what the source published, and is absent from hand-placed modules.
+- **Both values in `list`.** **Rejected:** it is clutter, and it blurs trusted
+  and self-declared values in a single line.
+- **A fallback to the declared version in `list` for `--path` installs, with a
+  marker (for example `1.2.0?`).** **Rejected:** a marker is easy to miss, and
+  `show` already gives the value.
+- **A `tingle module version <name>` command, or a `list --versions` flag.**
+  **Rejected:** `show` covers it.
+- **A hub-level `tingle <cmd> --version` passthrough.** **Rejected:** the hub
+  does not own a module's argument parsing.
+- **Chosen:** the recorded version is the module's version, shown by `list` and
+  `show`; the declared version is shown only by `show`, labelled as declared.
 
 ## Precedence
 
@@ -1462,8 +1541,15 @@ feature spec file of its own: this section is its spec. It replaces `show` in
 - It shows the module's declared minimum tingle version (`min_tingle_version`
   in `module.json`, see [Compatibility](#compatibility)) when there is one,
   printed only after it is pattern-validated.
-- The version slot follows [#378](https://github.com/darthjee/tingle/issues/378);
-  the place of metadata follows
+- **Version** ([Version visibility](#version-visibility)): it prints
+  `version: <recorded>`, or `version: -` when the recorded version is `null` or
+  the record is missing or corrupt. When `module.json` has a string `version`,
+  it also prints
+  `declared version: <value> (module.json, set by the module author)`, with the
+  value sanitized (see
+  [Untrusted text on the terminal](#untrusted-text-on-the-terminal)). A
+  mismatch between the two is not a finding.
+- The place of metadata follows
   [#391](https://github.com/darthjee/tingle/issues/391).
 
 Tests:
@@ -1474,6 +1560,13 @@ Tests:
 - Catalog-only module; neither installed nor in the catalog (refused, with the
   exact text); `<source>/<name>`.
 - Never re-hashes, never fetches.
+- The recorded and the declared version are both printed, each labelled.
+- `version: -` for a `path` install, and for a missing or corrupt record.
+- No declared line without `module.json`, or without a `version` key in it.
+- A declared version that is not a string is not printed.
+- A declared version with control characters is printed with `?` in place of
+  each one.
+- Different recorded and declared versions: both are printed, with no finding.
 
 ### Output and message conventions
 
@@ -1540,7 +1633,7 @@ can grow additively, so adding any of them later breaks nothing.
 | Item | Reason |
 |---|---|
 | `search <term>` | Stays in [catalog.md → Future work](catalog.md#future-work). |
-| `upgrade [<name>]` | `install --replace <name>` covers it. Update visibility belongs to [#378](https://github.com/darthjee/tingle/issues/378). |
+| `upgrade [<name>]` | `install --replace <name>` covers it. Update visibility is explicitly deferred by [#378](https://github.com/darthjee/tingle/issues/378) (see [Version visibility](#version-visibility)). |
 | `enable` / `disable` | Belong to [#380](https://github.com/darthjee/tingle/issues/380). |
 | `--json` | The human format is not a stable interface. A machine-readable form, if it comes later, applies to `list`, `show` and `check` together. |
 | `--quiet` | Success output is one short line, and scripts can redirect stdout. No other tingle command has it. |
@@ -1559,7 +1652,8 @@ Rejected as a whole:
   in the way of scripts.
 - **An npm- or apt-style surface** (`add`, `rm`, `ls`, `outdated`, `upgrade`,
   `verify`): it brings in vocabulary tingle doesn't use elsewhere. `upgrade` and
-  `outdated` overlap with #378.
+  `outdated` overlap with update visibility, which is explicitly deferred by
+  [#378](https://github.com/darthjee/tingle/issues/378).
 - **A minimal surface** (`list`, `install`, `remove` only): the specs already
   need a command line for the explicit integrity check, and `show` fills the
   documented *Future work* gap.
@@ -1963,7 +2057,9 @@ missing from the cache still produces no finding.
   installed copies, and the guide says so. A "yanked"/advisory flag in the
   index, and a `list` warning based on it, are **explicitly deferred**
   ([#371](https://github.com/darthjee/tingle/issues/371); they overlap with
-  [#378](https://github.com/darthjee/tingle/issues/378), version visibility, and
+  update visibility, itself deferred by
+  [#378](https://github.com/darthjee/tingle/issues/378) (see
+  [Version visibility](#version-visibility)), and with
   [#372](https://github.com/darthjee/tingle/issues/372), signing).
 - **Retired names are never reused.** The default source never gives a retired
   module name to a different module, so a user still holding the old one never
@@ -2475,7 +2571,7 @@ In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
 | 12 | Install "never leaves a partial installation: either both the code and the map are present, or neither", and never produces a map without code. | A refusal writes nothing, and an interrupted fresh install registers nothing, but it can leave code without a map. An interrupted replacement can leave the old map with a missing folder or missing files. | The draft's own write procedure and edge cases. |
 | 13 | A module installed against one release keeps working after an update. | Only while the new release adds no core command or hub verb with a name that the module defines. | The loader's collision and command name rules. |
 | 14 | `docker_check` has empty default excludes and scans Dockerfiles under `vendor/`. | `docker_check` is not a subcommand and scans nothing. It is the shared base of the Docker-backed checks, each of which overrides its empty default. | `python/code_check/`. |
-| 15 | The version visibility question says `--version` reports the core version. | tingle has no `--version`: the hub reports "command not found". | `bin/tingle`. |
+| 15 | The version visibility question says `--version` reports the core version. | tingle has no `--version`: the hub reports "command not found". A core `tingle --version` is tracked by [#428](https://github.com/darthjee/tingle/issues/428). | `bin/tingle`. |
 | 16 | The `list` reasons are "invalid map, invalid or reserved command name, collision, unsafe path". | `list` reports every loader skip reason, including an invalid module name and a map with no commands. | The draft's own loader code. |
 | 17 | "Every core command name passes `command_name_is_valid`" is a `list` and `remove` test. | It is a loader test. | It tests the name rule and the core maps. |
 | 18 | The merge order is left to the specs. | [Merge order](#merge-order), with `install` adding the `tingle module` command. | Added. |
@@ -2496,7 +2592,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
 | `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
@@ -2542,3 +2637,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Dependency declaration | tingle neither resolves nor checks runtime dependencies. The module's entry point fails on its own with a clear message, and a declaration in `module.json` is explicitly deferred. See [Runtime dependencies](#runtime-dependencies). | [#374](https://github.com/darthjee/tingle/issues/374) |
 | Compatibility | Optional `min_tingle_version` (minimum only) in `module.json`, checked by the install guard chain (refuse; warn and proceed when tingle's version is unknown), never by the loader; `list` reports a violation after a downgrade. Implemented by [#424](https://github.com/darthjee/tingle/issues/424). See [Compatibility](#compatibility). | [#376](https://github.com/darthjee/tingle/issues/376) |
 | Failure isolation | No quarantine: the hub `exec`s dispatched commands and never observes their outcome; rejected, not deferred, and reopened only by a proposal that first gives up `exec`. See [Failure policies](#failure-policies). | [#377](https://github.com/darthjee/tingle/issues/377) |
+| Version visibility | The recorded version (integrity record) is the module's version, shown by `list` and `show`; the `module.json` version is shown only by `show`, labelled as declared; update visibility is deferred. See [Version visibility](#version-visibility). | [#378](https://github.com/darthjee/tingle/issues/378) |
