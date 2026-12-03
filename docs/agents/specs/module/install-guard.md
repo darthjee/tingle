@@ -17,17 +17,171 @@ procedure that writes it. The command that calls it is in
 [`install/manifest.sh`](../../../../install/manifest.sh) and
 [`install/update.sh`](../../../../install/update.sh). It runs on bash 3.2.
 
-- `tingle module install` sources it, and `install/installer.sh` sources it if
-  the installer ever needs it. The guard chain therefore has exactly one
-  implementation.
+- Every `tingle module` subcommand sources it, and `install/installer.sh` does
+  not (see [install/module.sh interface](#installmodulesh-interface)). The
+  guard chain therefore has exactly one implementation.
 - It holds its own copies of `module_name_is_valid`, `command_name_is_valid`
   and `command_path_is_safe`, which behave exactly as the hub's. See
   [Naming](README.md#naming) and [The `path` rule](README.md#the-path-rule).
 - It ships in the release zip, because `install` is in the allowlist.
 
-> **Open question:** Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? (#387, see README.md#open-questions)
+## install/module.sh interface
 
-> **Open question:** Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? (#387, see README.md#open-questions)
+What `install/module.sh` exposes to its callers, and how `install/installer.sh`
+treats it ([#387](https://github.com/darthjee/tingle/issues/387)).
+
+### Shape
+
+- The file follows the shape of
+  [`install/update.sh`](../../../../install/update.sh): it only defines
+  functions and a few empty globals, sets no shell options and runs nothing
+  when sourced.
+- Its header has a `Functions:` list. That list is the whole interface; every
+  other function is internal and may change freely.
+- Every name uses the `module_` prefix. The exceptions are `read_command_map`,
+  `command_name_is_valid` and `command_path_is_safe`, which keep the names of
+  [the hub's copies](#the-map-reading-program).
+- It sources its own dependencies,
+  [`install/manifest.sh`](../../../../install/manifest.sh) and the shared
+  [lock](#lock) library, from its own folder, via `${BASH_SOURCE[0]}`. Callers
+  source this one file. Sourcing a helper twice is harmless, because the helpers
+  only define functions.
+- Every `tingle module` subcommand (`install`, `remove`, `check`, `list` and
+  `show`) sources it. `list` and `show` use its map reader and name checks,
+  never `module_rehash`. Any record-reading helper they share also lives here,
+  and its shape is left to
+  [#395](https://github.com/darthjee/tingle/issues/395),
+  [#414](https://github.com/darthjee/tingle/issues/414) and
+  [#415](https://github.com/darthjee/tingle/issues/415).
+
+### Public functions
+
+| Function | Role | Ends with |
+|---|---|---|
+| `module_install_main <install_root> <source_tree>` | Orchestrates `tingle module install`: check 0, snapshot, lock, recovery, checks 1 to 11, then the [write procedure](#write-procedure) (or the [dry run](#dry-run)). | `exit` |
+| `module_remove_main <install_root> <name>` | Orchestrates [`tingle module remove`](module-remove.md): lock, recovery, drift guard, removal. | `exit` |
+| `module_snapshot <source_tree> <dest_dir>` | The [snapshot step](#check-details), on its own so that the snapshot guarantee can be tested at function level. | `return` |
+| `module_recover <install_root> <name> [--dry-run]` | The [recovery step](#recovery-step), shared by `install` and `remove`. With `--dry-run` it only reports what it would recover. | `return` |
+| `module_rehash <module_dir>` | The shared [re-hash routine](#the-re-hash-routine). | `return` |
+| `read_command_map <file>` | The [map reader](#the-map-reading-program). | `return` |
+| `module_name_is_valid`, `command_name_is_valid`, `command_path_is_safe` | The [name](README.md#naming) and [path](README.md#the-path-rule) checks. | `return` |
+
+`remove` is orchestrated here as well, not in `shell/module/`. It shares the
+lock, the recovery step and the drift guard with `install`, and keeping every
+write to `vendor/` in one file preserves the rule that `install/module.sh` is
+the only implementation of the write paths.
+
+### The request
+
+- The two paths are positional:
+  `module_install_main <install_root> <source_tree>`.
+- The rest of the request is passed in globals, which `install/module.sh`
+  declares empty when it is sourced:
+
+  | Global | Value |
+  |---|---|
+  | `MODULE_REPLACE` | `1` or empty: the replacement request |
+  | `MODULE_FORCE` | `1` or empty: force. `module_remove_main` reads it too. |
+  | `MODULE_DRY_RUN` | `1` or empty: the dry run |
+  | `MODULE_ORIGIN` | `path`, `default` or `<source name>` |
+  | `MODULE_ORIGIN_VERSION` | the catalog entry's `version`, for an install by name |
+  | `MODULE_ORIGIN_SHA256` | the catalog entry's `sha256`, for an install by name |
+
+- `shell/module/main.sh` owns CLI parsing, usage text and its messages
+  ([#389](https://github.com/darthjee/tingle/issues/389)). It sets the globals
+  and then calls the orchestrator.
+- For an install by name, `main.sh` runs the
+  [fetch step](catalog.md#fetch-step-contract) first and passes the chosen tree
+  as `<source_tree>`, with the origin globals set from the catalog entry.
+- `main.sh` refuses `--force` without `--replace` before calling, with the
+  message set under [Inputs](#inputs). `module_install_main` refuses that
+  combination too, as a fail-closed guard against a caller bug.
+
+### Return or exit
+
+- The step and query functions (`module_snapshot`, `module_recover`,
+  `module_rehash`, `read_command_map` and the name checks) never exit. They
+  print any refusal message on stderr and return non-zero. That way
+  [`tingle module check`](README.md#tingle-module-check) can check several
+  modules in one run, and tests can call them directly.
+- The two orchestrators exit. A refusal exits non-zero after printing its
+  message; the exact statuses belong to
+  [#389](https://github.com/darthjee/tingle/issues/389). Success exits 0.
+- The orchestrator that runs owns the single EXIT trap. In order, the trap does
+  any [rollback](#failed-write-and-rollback), releases the [lock](#lock) and
+  removes the snapshot or fetch temporary folder.
+- `shell/module/main.sh` sets no EXIT trap of its own before calling an
+  orchestrator. It registers any temporary paths of its own in
+  `MODULE_CLEANUP_PATHS`, a list that the orchestrator's trap also removes.
+- `shell/module/main.sh` runs as its own process (the `run` verb of the
+  entrypoint convention), so an orchestrator's `exit` ends only that command.
+
+### The re-hash routine
+
+`module_rehash <module_dir>` compares `<module_dir>` with its
+[integrity record](README.md#integrity-record), keeping the semantics of
+`tingle_sha256` in [`install/manifest.sh`](../../../../install/manifest.sh). It
+is introduced by [#395](https://github.com/darthjee/tingle/issues/395), which
+writes the integrity record, and reused by the
+[drift guard](#replacement-and-the-drift-guard) (`install --replace` and
+`remove`) and by `tingle module check`
+([#414](https://github.com/darthjee/tingle/issues/414)).
+
+- **Output** on stdout: NUL-terminated records `<kind><TAB><path>`, where
+  `<kind>` is `changed`, `missing` or `extra`. They come in record order, with
+  the `extra` entries last.
+- **Return status:**
+
+  | Status | Meaning |
+  |---|---|
+  | 0 | the folder matches the record |
+  | 1 | drift: at least one `changed` or `missing` record |
+  | 2 | the record is missing or corrupt, or its `format` is unknown. Nothing is printed on stdout, and a reason is printed on stderr. |
+
+- Callers sanitize the paths before printing them, per
+  [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal).
+
+### The map reading program
+
+`install/module.sh` keeps its own copy of `JQ_MAP_PROGRAM` and
+`read_command_map` (see the
+[map reading contract](README.md#map-reading-contract)), for the same reason as
+the [name checks](README.md#naming): the hub must not gain a sourced
+dependency, and [`architecture.md`](../../architecture.md) allows no shared
+internal library without a clear, recurring need. `tingle module list` and the
+install checks use the copy in `module.sh`, so there are exactly two copies in
+total: the hub's and `module.sh`'s.
+
+The copies of `JQ_MAP_PROGRAM`, `read_command_map`, `module_name_is_valid`,
+`command_name_is_valid` and `command_path_is_safe` are **byte-identical** in the
+two files. A [test](#tests) extracts each copy from both files and compares
+them. This is stronger than "behaves the same", and it makes the deliberate
+duplication safe.
+
+### Installer helper list
+
+`install/installer.sh` does **not** add `module.sh` to its helper check list.
+The list (`for helper in manifest.sh update.sh`) stays "the helpers the
+installer sources". If the installer ever sources `module.sh`, adding it to the
+list is part of that change. Instead, a release [test](#tests) asserts that the
+release zip contains `install/module.sh`, which `shell/module/main.sh` needs.
+
+### Interface alternatives considered
+
+| Rejected | Why |
+|---|---|
+| Only one entry point (`module_install_main`) | The snapshot test and the shared re-hash routine need separately callable functions. |
+| Step functions only, with `shell/module/main.sh` chaining them | The order of the chain (lock placement, recovery before the checks, the map written last) is a safety property, and it would then live in the caller. |
+| `remove` in `shell/module/` | Its lock, recovery and drift guard would be split across two files. |
+| Positional booleans (`module_install_main root tree 1 "" 1 ...`) | Unreadable at the call site and easy to misorder. |
+| `--replace`-style options re-parsed inside `module.sh` | A second parser of the same flags, which can drift from `main.sh`'s. |
+| Environment variables, as `installer.sh` uses `TINGLE_UPDATE_*` | They are exported to every child process (`jq`, `cp`, `find`) and can be inherited from the caller's environment by accident. Plain shell globals, reset when the file is sourced, cannot. |
+| Everything exits, as `update_die` does | `check` could not continue past the first module, and every unit test would need a subshell. |
+| Everything returns, with the caller owning the trap | The trap order (rollback, then unlock, then cleanup) is a safety property that would end up in the caller. |
+| The hub sources `install/module.sh` | The hub entrypoint must not gain a sourced dependency. |
+| `module.sh` asks the hub to read a map (a new hidden verb) | It adds a hub verb, a process per map, and a hub-to-installer coupling. |
+| A third file holding only the reader, sourced by both | The same objection as sourcing `module.sh` from the hub. |
+| Adding `module.sh` to the installer's helper list now | A first install or `tingle update` would fail on a file the installer never uses, and the list would no longer mean "what I source". |
 
 ## Inputs
 
@@ -79,8 +233,9 @@ The flags are set by [The `tingle module` surface](README.md#the-tingle-module-s
 ([#381](https://github.com/darthjee/tingle/issues/381)). `--force` without
 `--replace` is refused before the chain runs, with
 `tingle module install: --force requires --replace`, and nothing is written.
-How the flags reach the functions of `install/module.sh` as arguments belongs to
-[#387](https://github.com/darthjee/tingle/issues/387).
+The flags and the origin reach `install/module.sh` in the
+[request globals](#installmodulesh-interface)
+([#387](https://github.com/darthjee/tingle/issues/387)).
 
 ## Guard chain
 
@@ -196,10 +351,11 @@ It then copies the tree with `cp -RP` into a private `mktemp -d` folder outside
 the install root. A copy that fails partway (for example the disk is full, or
 the source vanishes) is a refusal: the temporary folder is removed, and nothing
 is written under the install root. The cost is one extra copy of the tree,
-accepted since a module is small next to the safety gained. The snapshot must be
-its own function of `install/module.sh`, so that it can be tested on its own
-(see [Tests](#tests)); the interface belongs to
-[#387](https://github.com/darthjee/tingle/issues/387).
+accepted since a module is small next to the safety gained. The snapshot is its
+own function of `install/module.sh`,
+[`module_snapshot`](#installmodulesh-interface), so that it can be tested on its
+own (see [Tests](#tests);
+[#387](https://github.com/darthjee/tingle/issues/387)).
 
 Snapshot alternatives considered:
 
@@ -406,8 +562,9 @@ refusal writes nothing. It is **fail closed**.
   routine. That routine is introduced by
   [#395](https://github.com/darthjee/tingle/issues/395), which already hashes
   files to write the record, and is reused by `remove` (#397) and
-  `tingle module check` (#414). Its interface belongs to
-  [#387](https://github.com/darthjee/tingle/issues/387).
+  `tingle module check` (#414). It is
+  [`module_rehash`](#the-re-hash-routine)
+  ([#387](https://github.com/darthjee/tingle/issues/387)).
 - **Drift** is a recorded file that has changed or is missing. A recorded path
   that is no longer a regular file (a folder or a symlink), or is unreadable,
   counts as changed. Symlinks are never followed.
@@ -766,6 +923,9 @@ format and field rules are set under
   [shared-install warning](README.md#trust-model) covers it too.
 - The files are hashed once, so the cost grows linearly with the size of the
   module.
+- The record is read back by the shared re-hash routine,
+  [`module_rehash`](#the-re-hash-routine)
+  ([#387](https://github.com/darthjee/tingle/issues/387)).
 
 ## Interruption guarantee
 
@@ -974,10 +1134,26 @@ its exact text and that nothing is written under the install root:
 - Snapshot guarantee, at function level: the test calls `install/module.sh`'s
   snapshot function, changes the source afterwards, runs the checks and staging
   on the snapshot, and asserts that the installed tree matches the snapshot.
-  This requires [#387](https://github.com/darthjee/tingle/issues/387) to expose
-  the snapshot step as its own function. A test-only hook in production code
+  The function is [`module_snapshot`](#installmodulesh-interface)
+  ([#387](https://github.com/darthjee/tingle/issues/387)). A test-only hook in
+  production code
   (for example `TINGLE_TEST_AFTER_SNAPSHOT`) to drive the race end to end was
   rejected, and so was leaving the guarantee untested.
+
+`install/module.sh` interface
+([#387](https://github.com/darthjee/tingle/issues/387)):
+
+- **Copies.** The hub's and `install/module.sh`'s copies of `JQ_MAP_PROGRAM`,
+  `read_command_map`, `module_name_is_valid`, `command_name_is_valid` and
+  `command_path_is_safe` are byte-identical.
+- **Re-hash.** `module_rehash` returns 0 on a match, 1 on drift and 2 on a
+  missing, corrupt or unknown-`format` record, with the documented
+  NUL-terminated records, `extra` entries last, and nothing on stdout for 2.
+- **Return, not exit.** The step and query functions return on a refusal and
+  never exit.
+- **Fail-closed guard.** `--force` without `--replace`, passed straight to
+  `module_install_main`, is refused, and nothing is written.
+- **Release.** The release zip contains `install/module.sh`.
 
 Write-procedure robustness
 ([#386](https://github.com/darthjee/tingle/issues/386)):
