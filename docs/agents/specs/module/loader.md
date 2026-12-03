@@ -286,8 +286,10 @@ Rules that follow:
   check happens at install, in the
   [install guard chain](install-guard.md#check-details) (check 2a). See
   [Compatibility](README.md#compatibility).
-
-> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+- A `tingle <cmd>` call made from inside a module is like any other
+  invocation: a full load, then `exec`
+  ([#379](https://github.com/darthjee/tingle/issues/379), see
+  [Inter-module calls](README.md#inter-module-calls)).
 
 > **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (#390, see README.md#open-questions)
 

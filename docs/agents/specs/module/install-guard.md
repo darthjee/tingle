@@ -328,7 +328,10 @@ replaced ([#385](https://github.com/darthjee/tingle/issues/385)).
 
 > **Open question:** Does the install collision check count the names declared by an installed map that the loader skips? (#390, see README.md#open-questions)
 
-> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+The collision check protects no module that another module calls, because the
+guard chain knows of no dependency between modules
+([#379](https://github.com/darthjee/tingle/issues/379), see
+[Inter-module calls](README.md#inter-module-calls)).
 
 **6. The `path` rule.** Every `path` must start with `vendor/<name>/`, where
 `<name>` is `module.json`'s `name`. A map whose paths use a different folder

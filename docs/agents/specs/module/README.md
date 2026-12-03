@@ -272,8 +272,9 @@ format and message texts.
 sub-issue.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #379, #380, #403, #408 and Release guard
-(#392). Failure isolation (#377) is resolved and adds no work: the hub keeps
+only): #371, #380, #403, #408 and Release guard
+(#392). Inter-module calls (#379) are resolved and add no work: calls are
+tolerated, not supported. Failure isolation (#377) is resolved and adds no work: the hub keeps
 `exec`ing. Compatibility (#376) is resolved and adds
 [#424](https://github.com/darthjee/tingle/issues/424), which blocks no other
 sub-issue but lands before the epic's release. The core split (#383) is resolved and adds no work to #364: each move
@@ -582,11 +583,55 @@ Modules are self-contained
   When a tool is missing, it prints a message to stderr that names the tool and
   the module, and exits non-zero. No exit code is reserved for this.
 - No dependency between modules is declared or resolved: `install`, `remove`
-  and replacement never install or protect another module. Run-time calls
-  through `tingle <cmd>` are
-  [#379](https://github.com/darthjee/tingle/issues/379)'s question.
+  and replacement never install or protect another module. For run-time calls
+  through `tingle <cmd>`, see [Inter-module calls](#inter-module-calls).
 
 > **Open question:** How does tingle enforce the interpreter and library versions a module needs? (#403, see README.md#open-questions)
+
+### Inter-module calls
+
+Calls from one module to another command are **tolerated, not supported**
+([#379](https://github.com/darthjee/tingle/issues/379)).
+
+- A module may run `tingle <cmd>`, for a core or a module command. tingle
+  declares, resolves and protects nothing between modules: `install`, `remove`
+  and replacement are unchanged.
+- A call is an undeclared runtime dependency, like a host tool. The preflight
+  rule above ([#374](https://github.com/darthjee/tingle/issues/374)) applies:
+  right before the code path that needs the callee, the module runs
+  `tingle resolve <cmd> >/dev/null 2>&1`, which exits non-zero for an unknown
+  or skipped command. On failure, it prints a message to stderr that names the
+  missing command and the module, and exits non-zero. If the deferred
+  informational declaration in `module.json` is ever added, it covers module
+  dependencies too.
+- The flat command namespace is **not** a stability constraint for module
+  commands. A module command's name and CLI are the module's own concern, and
+  tingle adds no alias, rename or deprecation mechanism. A callee may
+  disappear: it can be skipped whole on a name collision (see
+  [Precedence](#precedence)) or removed. A core command's CLI is as stable for
+  a module as for a user.
+- Only the hub route, `tingle <cmd>`, is tolerated. Running another module's
+  entry point directly (`vendor/<other>/…`, or the path that `tingle resolve`
+  prints, with the `run`/`complete` verbs) is **unsupported**: another module's
+  folder layout is internal to it. Whether a module may call core helpers is
+  [#408](https://github.com/darthjee/tingle/issues/408)'s question.
+- A module calls `tingle` from `PATH`, and the hub exports nothing for this.
+  Under a custom install root or with several installs, that may be another
+  install, where the preflight reports the callee as a missing command. An
+  exported variable (for example `TINGLE_BIN=<root>/bin/tingle`, used as
+  `"${TINGLE_BIN:-tingle}"`) is **deferred**: it is additive and would break no
+  module.
+- The hub `exec`s the callee, so a nested call passes the exit status, stdout
+  and stderr through unchanged. Call loops are not detected.
+- A module may run `tingle module install`, `tingle module remove` or
+  `tingle update`. That cannot deadlock: `install` and `remove` never run
+  module code, so the [write lock](#write-lock) is never held on a running
+  module's behalf, and a concurrent write gets the existing busy refusal.
+- A module that removes or replaces itself, or its caller, while running is
+  **unsupported**. Nothing enforces this.
+- Each nested call runs the loader again, at the calling module's cost. The
+  [trust model](#trust-model) is unchanged, since a module already runs with
+  the user's full permissions.
 
 ### Docker images
 
@@ -888,6 +933,27 @@ The alternatives considered for how a user learns a module's version
 - **Chosen:** the recorded version is the module's version, shown by `list` and
   `show`; the declared version is shown only by `show`, labelled as declared.
 
+#### Inter-module call alternatives
+
+The alternatives considered for whether a module may call another command
+([Inter-module calls](#inter-module-calls),
+[#379](https://github.com/darthjee/tingle/issues/379)).
+
+- **Supported: a declared module dependency that tingle installs or
+  protects.** **Rejected:** it needs dependency declaration and resolution,
+  which [#373](https://github.com/darthjee/tingle/issues/373) and
+  [#374](https://github.com/darthjee/tingle/issues/374) ruled out or deferred,
+  and it makes every module command name public API.
+- **Forbidden.** **Rejected:** it cannot be enforced, because the hub `exec`s
+  the entry point and cannot see the caller.
+- **Left open or deferred.** **Rejected:** tolerating calls is already the
+  current state, and nothing is missing to decide it.
+- **The hub exports `TINGLE_BIN`.** **Deferred:** calls are not supported, and
+  the variable can be added later without breaking any module.
+- **Deriving `<root>/bin/tingle` from the module's own path.** **Rejected:** it
+  would make the root layout a public contract.
+- **Chosen:** tolerated, not supported.
+
 ## Precedence
 
 Precedence is **loop order, not filename order**. There is no filename
@@ -944,9 +1010,10 @@ Reserved names:
   by another module (see
   [Obligations for each move epic](#obligations-for-each-move-epic)).
 
-> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
+Module command names carry no stability promise from tingle. Modules that call
+each other do so as described in [Inter-module calls](#inter-module-calls).
 
-> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
 Rules:
 
@@ -2150,7 +2217,9 @@ are handled differently.
   the module defines. If it does, the module is skipped whole, with a warning.
 - The `run` and `complete` flow verb contract becomes public API once
   third-party modules exist. `architecture.md` must state it as frozen before
-  the first external module is published.
+  the first external module is published. It stays a hub-to-entry-point
+  contract: running another module's entry point directly is unsupported (see
+  [Inter-module calls](#inter-module-calls)).
 - `completions/bash/tingle.sh` depends on `bin/tingle commands`. Both ship in
   the same release zip and are replaced by the same `tingle update`, so one
   install never mixes a completion and a hub from different releases.
@@ -2520,7 +2589,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). For module authors, it also covers calling other commands ([Inter-module calls](#inter-module-calls), [#379](https://github.com/darthjee/tingle/issues/379)): the `tingle resolve <cmd>` preflight with a message on stderr that names the missing command and the module; calling `tingle` from `PATH`; never running another module's entry point directly; never removing or replacing a module (itself included) from a running module command; and the cost of a nested call, which runs the loader again. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -2592,7 +2661,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
 | `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
 | Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain |
@@ -2638,3 +2706,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Compatibility | Optional `min_tingle_version` (minimum only) in `module.json`, checked by the install guard chain (refuse; warn and proceed when tingle's version is unknown), never by the loader; `list` reports a violation after a downgrade. Implemented by [#424](https://github.com/darthjee/tingle/issues/424). See [Compatibility](#compatibility). | [#376](https://github.com/darthjee/tingle/issues/376) |
 | Failure isolation | No quarantine: the hub `exec`s dispatched commands and never observes their outcome; rejected, not deferred, and reopened only by a proposal that first gives up `exec`. See [Failure policies](#failure-policies). | [#377](https://github.com/darthjee/tingle/issues/377) |
 | Version visibility | The recorded version (integrity record) is the module's version, shown by `list` and `show`; the `module.json` version is shown only by `show`, labelled as declared; update visibility is deferred. See [Version visibility](#version-visibility). | [#378](https://github.com/darthjee/tingle/issues/378) |
+| Inter-module calls | Tolerated, not supported: a module may run `tingle <cmd>` (found on `PATH`; an exported `TINGLE_BIN` is deferred), tingle declares and protects nothing between modules, module command names carry no stability promise, and direct entry-point calls are unsupported. See [Inter-module calls](#inter-module-calls). | [#379](https://github.com/darthjee/tingle/issues/379) |
