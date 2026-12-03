@@ -35,6 +35,18 @@ Alternatives considered:
 - **A y/N prompt like `tingle update`:** rejected, because it gets in the way of
   scripts and of the orphan cleanup that [`list`](module-list.md) recommends.
 
+## Implementation
+
+`remove` is orchestrated by
+[`module_remove_main <install_root> <name>`](install-guard.md#public-functions)
+in `install/module.sh`, not in `shell/module/`
+([#387](https://github.com/darthjee/tingle/issues/387)). It reads the
+[request globals](install-guard.md#the-request) `MODULE_FORCE` and
+`MODULE_DRY_RUN`. Its [lock](install-guard.md#lock), recovery step
+([`module_recover`](install-guard.md#public-functions)) and drift guard
+([`module_rehash`](install-guard.md#the-re-hash-routine)) are the same as
+`install`'s. `shell/module/main.sh` adds no write of its own.
+
 ## Which names are accepted
 
 `<name>` must pass `module_name_is_valid` (see [Naming](README.md#naming)). The

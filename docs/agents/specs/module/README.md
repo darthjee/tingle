@@ -1026,11 +1026,14 @@ Rules:
   not checked at load. A test checks that every core command name passes
   `command_name_is_valid`.
 - The hub and `install/module.sh` each hold their own copy of
-  `module_name_is_valid`, `command_name_is_valid` and
-  `command_path_is_safe`. The duplication is deliberate:
+  `module_name_is_valid`, `command_name_is_valid`, `command_path_is_safe`,
+  `JQ_MAP_PROGRAM` and `read_command_map`. The duplication is deliberate:
   [`architecture.md`](../../architecture.md) allows no shared internal library
   without a clear, recurring need, and the hub entrypoint is the wrong place
-  to gain a sourced dependency. The two copies must behave the same.
+  to gain a sourced dependency. The two copies are byte-identical, and a test
+  checks it (see
+  [install/module.sh interface](install-guard.md#the-map-reading-program),
+  [#387](https://github.com/darthjee/tingle/issues/387)).
 
 Reference form of the two name checks:
 
@@ -1172,6 +1175,10 @@ read_command_map() {
     jq -s -j "$JQ_MAP_PROGRAM" "$1" 2>/dev/null
 }
 ```
+
+- [`install/module.sh`](install-guard.md#the-map-reading-program) holds the
+  second, byte-identical copy; `list` and the install checks read maps through
+  it ([#387](https://github.com/darthjee/tingle/issues/387)).
 
 - The output is a stream of NUL-terminated fields: the header `ok`, then four
   fields per command (name, `path`, `short_help`, `long_help`), in the map's
@@ -1486,6 +1493,10 @@ feature spec file of its own: this section is its spec.
 - It re-hashes the files and compares them with `.tingle-integrity.json`. It
   reports changed and missing recorded files, and lists extra files
   separately, as information only.
+- It sources `install/module.sh` and uses
+  [`module_rehash`](install-guard.md#the-re-hash-routine). The function returns
+  and never exits, so the check continues across modules
+  ([#387](https://github.com/darthjee/tingle/issues/387)).
 - A missing, corrupt or unknown-`format` record is reported, with the remedy
   `tingle module install --replace --force`.
 - A name that fails the module name pattern is an error on stderr. An unknown
@@ -1924,8 +1935,9 @@ Re-hashing and path safety (`check` and the drift guard):
 - `--force` is a safety catch against lost edits, not a security boundary:
   anyone who can write `vendor/` can rewrite the record.
 - #381 does not change the record format: the drift guard, `check` and `show`
-  only read it. The interface of the shared re-hash routine belongs to
-  [#387](https://github.com/darthjee/tingle/issues/387); it is introduced by
+  only read it. The shared re-hash routine is
+  [`module_rehash`](install-guard.md#the-re-hash-routine)
+  ([#387](https://github.com/darthjee/tingle/issues/387)); it is introduced by
   [#395](https://github.com/darthjee/tingle/issues/395), which already hashes
   files to write the record, and reused by #397 and #414.
 

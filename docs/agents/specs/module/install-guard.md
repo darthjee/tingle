@@ -82,7 +82,7 @@ the only implementation of the write paths.
   |---|---|
   | `MODULE_REPLACE` | `1` or empty: the replacement request |
   | `MODULE_FORCE` | `1` or empty: force. `module_remove_main` reads it too. |
-  | `MODULE_DRY_RUN` | `1` or empty: the dry run |
+  | `MODULE_DRY_RUN` | `1` or empty: the dry run. `module_remove_main` reads it too, for [`remove --check`](module-remove.md#dry-run). |
   | `MODULE_ORIGIN` | `path`, `default` or `<source name>` |
   | `MODULE_ORIGIN_VERSION` | the catalog entry's `version`, for an install by name |
   | `MODULE_ORIGIN_SHA256` | the catalog entry's `sha256`, for an install by name |
