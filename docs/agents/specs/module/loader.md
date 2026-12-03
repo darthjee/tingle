@@ -287,8 +287,6 @@ Rules that follow:
   [install guard chain](install-guard.md#check-details) (check 2a). See
   [Compatibility](README.md#compatibility).
 
-> **Open question:** Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? (#377, see README.md#open-questions)
-
 > **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
 
 > **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (#390, see README.md#open-questions)
@@ -341,6 +339,15 @@ command or a module.
 - `tingle <cmd> [args...]` runs
   `exec "$TINGLE_FOLDER/<path>" "run" "$@"`: the `run` verb is prepended, the
   arguments are unchanged and the command's exit status is the hub's.
+- When a vendor command's `path` is missing or not executable, the hub `exec`s
+  it as usual. The shell prints its own error naming the path, and the status is
+  the shell's: 126 or 127, depending on the bash version (a missing file gives
+  126 on bash 3.2 and 127 on bash 5). The hub does not stat `path` before
+  dispatch: no pre-`exec` check and no tingle-specific message.
+  [`tingle module list`](module-list.md#findings) reports the state as
+  **Missing file**. The hub keeps no record of a dispatched command's outcome
+  ([#377](https://github.com/darthjee/tingle/issues/377)). See
+  [Failure policies](README.md#failure-policies).
 - `tingle resolve <cmd>` prints `$TINGLE_FOLDER/<path>`, an absolute path
   inside the install root for a vendor command.
 - `tingle <cmd> <TAB>` works unchanged: `completions/bash/commands.sh` looks
@@ -439,7 +446,11 @@ Help, verbs, dispatch and `resolve`:
 - `resolve` on a vendor command prints an absolute path inside the install root.
 - A vendor command runs with `run` prepended and receives its arguments
   unchanged.
-- A vendor command's exit status propagates.
+- A vendor command that exits with status N makes `tingle <cmd>` exit with N,
+  and the run creates no file under the install root.
+- A vendor command whose `path` is missing exits non-zero, and stderr names the
+  path. The test does not pin 126 or 127, because the status depends on the bash
+  version.
 
 Completion:
 
