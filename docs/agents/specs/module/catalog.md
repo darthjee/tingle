@@ -199,7 +199,7 @@ reuses the installer's existing tools and patterns
 |---|---|---|
 | 1 | Check the required tools: `curl`, `unzip`, `jq`, and `sha256sum` or `shasum`. That is the installer's own list, with no `wget` fallback. | refuse, nothing written |
 | 2 | Look the name up in the catalog to get its source, version, zip URL and `sha256`. If no catalog exists, refresh once first. | not found: refuse and suggest `tingle module refresh`; ambiguous: the rule from #400 |
-| 3 | Create a work folder with `mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX"`, outside the install root. An EXIT/INT/TERM trap removes it on success, failure or signal. | — |
+| 3 | Create a work folder with `mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX"`, outside the install root. An EXIT/INT/TERM trap removes it on a failure or signal during the fetch. Once the fetch succeeds, the folder is [handed over to the orchestrator's trap](install-guard.md#return-or-exit), which removes it on success, failure or signal. | — |
 | 4 | Download with `curl -q -fsSL --proto =https --proto-redir =https --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o <work>/module.zip <url>`. Only HTTPS is used, including redirects, and the user's `~/.curlrc` is ignored. | refuse |
 | 5 | Check the file with `tingle_sha256` against the catalog's `sha256`, comparing the full 64-hex strings in lowercase, never a prefix. | refuse, saying the catalog may be stale; no automatic retry or refresh |
 | 6 | Check the zip's contents before unpacking: list the entries (`unzip -Z`) and refuse an absolute path, a `..` component, or a symlink. | refuse |

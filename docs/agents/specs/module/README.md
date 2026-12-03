@@ -1179,7 +1179,6 @@ read_command_map() {
 - [`install/module.sh`](install-guard.md#the-map-reading-program) holds the
   second, byte-identical copy; `list` and the install checks read maps through
   it ([#387](https://github.com/darthjee/tingle/issues/387)).
-
 - The output is a stream of NUL-terminated fields: the header `ok`, then four
   fields per command (name, `path`, `short_help`, `long_help`), in the map's
   key order. Bash reads it with `read -r -d ''`, which bash 3.2 supports

@@ -88,11 +88,14 @@ the only implementation of the write paths.
   | `MODULE_ORIGIN_SHA256` | the catalog entry's `sha256`, for an install by name |
 
 - `shell/module/main.sh` owns CLI parsing, usage text and its messages
-  ([#389](https://github.com/darthjee/tingle/issues/389)). It sets the globals
-  and then calls the orchestrator.
+  ([#389](https://github.com/darthjee/tingle/issues/389)). It parses the flags,
+  sources `install/module.sh`, sets the globals and then calls the
+  orchestrator. The globals must be set **after** sourcing, because sourcing
+  declares them empty and would wipe earlier values.
 - For an install by name, `main.sh` runs the
-  [fetch step](catalog.md#fetch-step-contract) first and passes the chosen tree
-  as `<source_tree>`, with the origin globals set from the catalog entry.
+  [fetch step](catalog.md#fetch-step-contract) after sourcing and before setting
+  the globals. It passes the chosen tree as `<source_tree>`, with the origin
+  globals set from the catalog entry.
 - `main.sh` refuses `--force` without `--replace` before calling, with the
   message set under [Inputs](#inputs). `module_install_main` refuses that
   combination too, as a fail-closed guard against a caller bug.
@@ -109,10 +112,19 @@ the only implementation of the write paths.
   [#389](https://github.com/darthjee/tingle/issues/389). Success exits 0.
 - The orchestrator that runs owns the single EXIT trap. In order, the trap does
   any [rollback](#failed-write-and-rollback), releases the [lock](#lock) and
-  removes the snapshot or fetch temporary folder.
-- `shell/module/main.sh` sets no EXIT trap of its own before calling an
-  orchestrator. It registers any temporary paths of its own in
-  `MODULE_CLEANUP_PATHS`, a list that the orchestrator's trap also removes.
+  removes the snapshot or fetch temporary folder. It runs on success, on
+  failure and when SIGINT or SIGTERM ends the run (where those are not
+  [ignored](#failed-write-and-rollback)).
+- `MODULE_CLEANUP_PATHS` is a bash array of temporary paths that the
+  orchestrator's trap also removes. `install/module.sh` declares it empty when
+  sourced, so `main.sh` appends to it after sourcing.
+- The only trap `shell/module/main.sh` may set before calling an orchestrator
+  is the [fetch step](catalog.md#fetch-step-contract)'s work-folder trap, which
+  covers failures and signals during the fetch. Once the fetch succeeds,
+  `main.sh` appends the work folder to `MODULE_CLEANUP_PATHS`, clears its own
+  trap and calls the orchestrator, which then owns the single EXIT trap and
+  removes the folder. Any other temporary path of `main.sh` is only registered
+  in the array.
 - `shell/module/main.sh` runs as its own process (the `run` verb of the
   entrypoint convention), so an orchestrator's `exit` ends only that command.
 
