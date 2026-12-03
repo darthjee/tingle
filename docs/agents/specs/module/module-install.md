@@ -100,7 +100,13 @@ The module is installed into the folder of the running tingle.
 
 ## Behaviour
 
-1. The subcommand sources `install/module.sh`.
+1. The subcommand parses its flags, sources `install/module.sh`, sets the
+   [request globals](install-guard.md#the-request) and calls
+   [`module_install_main <install_root> <source_tree>`](install-guard.md#public-functions)
+   ([#387](https://github.com/darthjee/tingle/issues/387)). For an install by
+   name, `main.sh` runs the [fetch step](catalog.md#fetch-step-contract) after
+   sourcing and before setting the globals, including the origin globals. The
+   globals are never set before sourcing, which declares them empty.
 2. That helper runs the [guard chain](install-guard.md#guard-chain). Any failed
    check refuses the install and writes nothing. After check 0, the source is
    copied into a private snapshot outside the install root

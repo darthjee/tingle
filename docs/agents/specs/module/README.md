@@ -1026,11 +1026,14 @@ Rules:
   not checked at load. A test checks that every core command name passes
   `command_name_is_valid`.
 - The hub and `install/module.sh` each hold their own copy of
-  `module_name_is_valid`, `command_name_is_valid` and
-  `command_path_is_safe`. The duplication is deliberate:
+  `module_name_is_valid`, `command_name_is_valid`, `command_path_is_safe`,
+  `JQ_MAP_PROGRAM` and `read_command_map`. The duplication is deliberate:
   [`architecture.md`](../../architecture.md) allows no shared internal library
   without a clear, recurring need, and the hub entrypoint is the wrong place
-  to gain a sourced dependency. The two copies must behave the same.
+  to gain a sourced dependency. The two copies are byte-identical, and a test
+  checks it (see
+  [install/module.sh interface](install-guard.md#the-map-reading-program),
+  [#387](https://github.com/darthjee/tingle/issues/387)).
 
 Reference form of the two name checks:
 
@@ -1173,6 +1176,9 @@ read_command_map() {
 }
 ```
 
+- [`install/module.sh`](install-guard.md#the-map-reading-program) holds the
+  second, byte-identical copy; `list` and the install checks read maps through
+  it ([#387](https://github.com/darthjee/tingle/issues/387)).
 - The output is a stream of NUL-terminated fields: the header `ok`, then four
   fields per command (name, `path`, `short_help`, `long_help`), in the map's
   key order. Bash reads it with `read -r -d ''`, which bash 3.2 supports
@@ -1486,6 +1492,10 @@ feature spec file of its own: this section is its spec.
 - It re-hashes the files and compares them with `.tingle-integrity.json`. It
   reports changed and missing recorded files, and lists extra files
   separately, as information only.
+- It sources `install/module.sh` and uses
+  [`module_rehash`](install-guard.md#the-re-hash-routine). The function returns
+  and never exits, so the check continues across modules
+  ([#387](https://github.com/darthjee/tingle/issues/387)).
 - A missing, corrupt or unknown-`format` record is reported, with the remedy
   `tingle module install --replace --force`.
 - A name that fails the module name pattern is an error on stderr. An unknown
@@ -1924,8 +1934,9 @@ Re-hashing and path safety (`check` and the drift guard):
 - `--force` is a safety catch against lost edits, not a security boundary:
   anyone who can write `vendor/` can rewrite the record.
 - #381 does not change the record format: the drift guard, `check` and `show`
-  only read it. The interface of the shared re-hash routine belongs to
-  [#387](https://github.com/darthjee/tingle/issues/387); it is introduced by
+  only read it. The shared re-hash routine is
+  [`module_rehash`](install-guard.md#the-re-hash-routine)
+  ([#387](https://github.com/darthjee/tingle/issues/387)); it is introduced by
   [#395](https://github.com/darthjee/tingle/issues/395), which already hashes
   files to write the record, and reused by #397 and #414.
 
@@ -2662,8 +2673,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
-| `install/module.sh` interface | Which functions does `install/module.sh` expose, with which arguments (including the replacement request), do they return or exit, and does it keep its own copy of the map reading program? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain, `install` |
-| Installer helper list | Does `install/installer.sh` add `module.sh` to its helper check list while it does not source it? | [#387](https://github.com/darthjee/tingle/issues/387) (`install/module.sh` interface) | install guard chain |
 | NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
 | Field types | Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
 | Sort locale | Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | precedence, loader |
@@ -2707,3 +2716,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Failure isolation | No quarantine: the hub `exec`s dispatched commands and never observes their outcome; rejected, not deferred, and reopened only by a proposal that first gives up `exec`. See [Failure policies](#failure-policies). | [#377](https://github.com/darthjee/tingle/issues/377) |
 | Version visibility | The recorded version (integrity record) is the module's version, shown by `list` and `show`; the `module.json` version is shown only by `show`, labelled as declared; update visibility is deferred. See [Version visibility](#version-visibility). | [#378](https://github.com/darthjee/tingle/issues/378) |
 | Inter-module calls | Tolerated, not supported: a module may run `tingle <cmd>` (found on `PATH`; an exported `TINGLE_BIN` is deferred), tingle declares and protects nothing between modules, module command names carry no stability promise, and direct entry-point calls are unsupported. See [Inter-module calls](#inter-module-calls). | [#379](https://github.com/darthjee/tingle/issues/379) |
+| `install/module.sh` interface | Two orchestrators that exit (`module_install_main`, `module_remove_main`) and step and query functions that return (`module_snapshot`, `module_recover`, `module_rehash`, `read_command_map` and the name checks). Positional paths, and the request passed in `MODULE_*` globals set by `shell/module/main.sh`. The running orchestrator owns the EXIT trap. A byte-identical copy of the map reader, checked by a test. `module_rehash` returns 0, 1 or 2 and prints NUL-terminated records. `installer.sh`'s helper list is unchanged, and a release test checks the file is in the zip. See [install-guard.md](install-guard.md#installmodulesh-interface). | [#387](https://github.com/darthjee/tingle/issues/387) |
