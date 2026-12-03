@@ -183,7 +183,37 @@ used. Removing a module's images is explicitly deferred to
 be opt-in, never the default behaviour (see
 [Images left in the cache](README.md#images-left-in-the-cache)).
 
-> **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
+## Switching a module off
+
+There is no `enable` or `disable`: both are explicitly deferred by
+[#380](https://github.com/darthjee/tingle/issues/380) (see
+[Enable and disable](README.md#enable-and-disable)). A module is switched off by
+removing it:
+
+1. **Reinstallable from a source or from the original directory:** run
+   `tingle module remove <name>`, and install it again later.
+2. **Otherwise:** copy `<root>/vendor/<name>/` to a directory outside the
+   install root, delete `.tingle-integrity.json` from the copy (the
+   [install guard](install-guard.md#check-details) refuses a source tree that
+   holds it), then run `tingle module remove <name>`. Reinstall later with
+   `tingle module install --path <copy>`.
+
+Two cases need one more step:
+
+- If the [drift guard](#drift-guard) finds local changes, `remove` needs
+  `--force`; the copy keeps the edits. A missing or corrupt integrity record
+  does not require `--force` on `remove`.
+- A hand-placed module without a `module.json` needs one added to the copy, with
+  a string `name` equal to `<name>`, before it can be installed.
+
+Reinstalling from the copy records the origin as `path`: the previous source and
+recorded version are not restored. `remove` keeps `~/.tingle/<name>/` in both
+cases. The reinstall passes the full
+[guard chain](install-guard.md#guard-chain), so it is refused if one of the
+module's command names has been claimed in the meantime. The chain also applies
+to the copy's content: it must hold `commands.json` (a hand-placed module may
+lack it, and `remove` deletes the map in `commands/vendor/`), and it must hold
+no symlink and no other top-level `.tingle-*` entry.
 
 ## Dry run
 
