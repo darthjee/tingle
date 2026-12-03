@@ -1009,9 +1009,10 @@ Reserved names:
   by another module (see
   [Obligations for each move epic](#obligations-for-each-move-epic)).
 
-> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
+Module command names carry no stability promise from tingle. Modules that call
+each other do so as described in [Inter-module calls](#inter-module-calls).
 
-> **Open question:** May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? (#379, see README.md#open-questions)
+> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
 Rules:
 
