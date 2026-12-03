@@ -582,11 +582,55 @@ Modules are self-contained
   When a tool is missing, it prints a message to stderr that names the tool and
   the module, and exits non-zero. No exit code is reserved for this.
 - No dependency between modules is declared or resolved: `install`, `remove`
-  and replacement never install or protect another module. Run-time calls
-  through `tingle <cmd>` are
-  [#379](https://github.com/darthjee/tingle/issues/379)'s question.
+  and replacement never install or protect another module. For run-time calls
+  through `tingle <cmd>`, see [Inter-module calls](#inter-module-calls).
 
 > **Open question:** How does tingle enforce the interpreter and library versions a module needs? (#403, see README.md#open-questions)
+
+### Inter-module calls
+
+Calls from one module to another command are **tolerated, not supported**
+([#379](https://github.com/darthjee/tingle/issues/379)).
+
+- A module may run `tingle <cmd>`, for a core or a module command. tingle
+  declares, resolves and protects nothing between modules: `install`, `remove`
+  and replacement are unchanged.
+- A call is an undeclared runtime dependency, like a host tool. The preflight
+  rule above ([#374](https://github.com/darthjee/tingle/issues/374)) applies:
+  right before the code path that needs the callee, the module runs
+  `tingle resolve <cmd> >/dev/null 2>&1`, which exits non-zero for an unknown
+  or skipped command. On failure, it prints a message to stderr that names the
+  missing command and the module, and exits non-zero. If the deferred
+  informational declaration in `module.json` is ever added, it covers module
+  dependencies too.
+- The flat command namespace is **not** a stability constraint for module
+  commands. A module command's name and CLI are the module's own concern, and
+  tingle adds no alias, rename or deprecation mechanism. A callee may
+  disappear: it can be skipped whole on a name collision (see
+  [Precedence](#precedence)) or removed. A core command's CLI is as stable for
+  a module as for a user.
+- Only the hub route, `tingle <cmd>`, is tolerated. Running another module's
+  entry point directly (`vendor/<other>/…`, or the path that `tingle resolve`
+  prints, with the `run`/`complete` verbs) is **unsupported**: another module's
+  folder layout is internal to it. Whether a module may call core helpers is
+  [#408](https://github.com/darthjee/tingle/issues/408)'s question.
+- A module calls `tingle` from `PATH`, and the hub exports nothing for this.
+  Under a custom install root or with several installs, that may be another
+  install, where the preflight reports the callee as a missing command. An
+  exported variable (for example `TINGLE_BIN=<root>/bin/tingle`, used as
+  `"${TINGLE_BIN:-tingle}"`) is **deferred**: it is additive and would break no
+  module.
+- The hub `exec`s the callee, so a nested call passes the exit status, stdout
+  and stderr through unchanged. Call loops are not detected.
+- A module may run `tingle module install`, `tingle module remove` or
+  `tingle update`. That cannot deadlock: `install` and `remove` never run
+  module code, so the [write lock](#write-lock) is never held on a running
+  module's behalf, and a concurrent write gets the existing busy refusal.
+- A module that removes or replaces itself, or its caller, while running is
+  **unsupported**. Nothing enforces this.
+- Each nested call runs the loader again, at the calling module's cost. The
+  [trust model](#trust-model) is unchanged, since a module already runs with
+  the user's full permissions.
 
 ### Docker images
 
@@ -887,6 +931,27 @@ The alternatives considered for how a user learns a module's version
   does not own a module's argument parsing.
 - **Chosen:** the recorded version is the module's version, shown by `list` and
   `show`; the declared version is shown only by `show`, labelled as declared.
+
+#### Inter-module call alternatives
+
+The alternatives considered for whether a module may call another command
+([Inter-module calls](#inter-module-calls),
+[#379](https://github.com/darthjee/tingle/issues/379)).
+
+- **Supported: a declared module dependency that tingle installs or
+  protects.** **Rejected:** it needs dependency declaration and resolution,
+  which [#373](https://github.com/darthjee/tingle/issues/373) and
+  [#374](https://github.com/darthjee/tingle/issues/374) ruled out or deferred,
+  and it makes every module command name public API.
+- **Forbidden.** **Rejected:** it cannot be enforced, because the hub `exec`s
+  the entry point and cannot see the caller.
+- **Left open or deferred.** **Rejected:** tolerating calls is already the
+  current state, and nothing is missing to decide it.
+- **The hub exports `TINGLE_BIN`.** **Deferred:** calls are not supported, and
+  the variable can be added later without breaking any module.
+- **Deriving `<root>/bin/tingle` from the module's own path.** **Rejected:** it
+  would make the root layout a public contract.
+- **Chosen:** tolerated, not supported.
 
 ## Precedence
 
