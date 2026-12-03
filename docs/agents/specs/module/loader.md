@@ -101,9 +101,11 @@ names) and [S](technical-checks.md#s-sort-and-glob-order) (sort order).
 
 > **Open question:** How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? (#388, see README.md#open-questions)
 
-> **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
-
-Today every vendor map that is present is loaded. There is no disabled state.
+Every vendor map that is present is loaded, subject to the skip rules of
+[`register_vendor_map`](#register_vendor_map). There is no disabled state:
+disabling a module is explicitly deferred by
+[#380](https://github.com/darthjee/tingle/issues/380) (see
+[Enable and disable](README.md#enable-and-disable)).
 
 ## `read_command_map`
 

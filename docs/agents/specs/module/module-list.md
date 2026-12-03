@@ -249,8 +249,6 @@ reads `tingle module install --replace --force --path <dir>`.
 
 > **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
 
-> **Open question:** Is enabling and disabling a module without uninstalling it required? (#380, see README.md#open-questions)
-
 ### Integrity findings
 
 The last three findings come from the
