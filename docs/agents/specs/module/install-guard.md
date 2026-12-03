@@ -119,12 +119,14 @@ the only implementation of the write paths.
   orchestrator's trap also removes. `install/module.sh` declares it empty when
   sourced, so `main.sh` appends to it after sourcing.
 - The only trap `shell/module/main.sh` may set before calling an orchestrator
-  is the [fetch step](catalog.md#fetch-step-contract)'s work-folder trap, which
-  covers failures and signals during the fetch. Once the fetch succeeds,
-  `main.sh` appends the work folder to `MODULE_CLEANUP_PATHS`, clears its own
-  trap and calls the orchestrator, which then owns the single EXIT trap and
-  removes the folder. Any other temporary path of `main.sh` is only registered
-  in the array.
+  is the [fetch step](catalog.md#fetch-step-contract)'s work-folder trap, on
+  EXIT, INT and TERM, which covers failures and signals during the fetch. Once
+  the fetch succeeds, `main.sh` appends the work folder to
+  `MODULE_CLEANUP_PATHS`, leaves its trap in place and calls the orchestrator.
+  The orchestrator's trap replaces it when installed, and must cover every one
+  of EXIT, INT and TERM, so the folder is never unprotected. From then on the
+  orchestrator owns the single EXIT trap and removes the folder. Any other
+  temporary path of `main.sh` is only registered in the array.
 - `shell/module/main.sh` runs as its own process (the `run` verb of the
   entrypoint convention), so an orchestrator's `exit` ends only that command.
 
