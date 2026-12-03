@@ -268,8 +268,9 @@ is an input of #395, #396, #397, #414 and #415: it fixes their flags, output
 format and message texts.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #377, #379, #380, #403, #408 and Release guard
-(#392). Compatibility (#376) is resolved and adds
+only): #371, #379, #380, #403, #408 and Release guard
+(#392). Failure isolation (#377) is resolved and adds no work: the hub keeps
+`exec`ing. Compatibility (#376) is resolved and adds
 [#424](https://github.com/darthjee/tingle/issues/424), which blocks no other
 sub-issue but lands before the epic's release. The core split (#383) is resolved and adds no work to #364: each move
 is a future epic of its own (see [Core split](#core-split)). Runtime dependencies (#373) are resolved and add no work: the module
@@ -2495,7 +2496,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Failure isolation | Is a module that fails at runtime quarantined, beyond the loader's skip-at-load behaviour? | [#377](https://github.com/darthjee/tingle/issues/377) | failure policies, loader |
 | Version visibility | How does a user learn a module's version? | [#378](https://github.com/darthjee/tingle/issues/378) | metadata, `list`, catalog |
 | Inter-module calls | May one module invoke another through `tingle <cmd>`, and does that make the flat command namespace a stability constraint? | [#379](https://github.com/darthjee/tingle/issues/379) | precedence, naming, loader, install guard chain |
 | Enable and disable | Is enabling and disabling a module without uninstalling it required? | [#380](https://github.com/darthjee/tingle/issues/380) | loader, `list`, [`tingle module` surface](#the-tingle-module-surface) |
@@ -2541,3 +2541,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Shell test harness | pytest driving bash under `python/tests/shell/`, a Debian bash 5 lane and an Alpine bash 3.2 lane, both in CI; the base harness is its own sub-issue ([#421](https://github.com/darthjee/tingle/issues/421)). See [Test harness](#test-harness). | [#382](https://github.com/darthjee/tingle/issues/382) |
 | Dependency declaration | tingle neither resolves nor checks runtime dependencies. The module's entry point fails on its own with a clear message, and a declaration in `module.json` is explicitly deferred. See [Runtime dependencies](#runtime-dependencies). | [#374](https://github.com/darthjee/tingle/issues/374) |
 | Compatibility | Optional `min_tingle_version` (minimum only) in `module.json`, checked by the install guard chain (refuse; warn and proceed when tingle's version is unknown), never by the loader; `list` reports a violation after a downgrade. Implemented by [#424](https://github.com/darthjee/tingle/issues/424). See [Compatibility](#compatibility). | [#376](https://github.com/darthjee/tingle/issues/376) |
+| Failure isolation | No quarantine: the hub `exec`s dispatched commands and never observes their outcome; rejected, not deferred, and reopened only by a proposal that first gives up `exec`. See [Failure policies](#failure-policies). | [#377](https://github.com/darthjee/tingle/issues/377) |
