@@ -30,7 +30,7 @@ def project(tmp_path):
 
 def test_config_thresholds_and_image_apply(project, capsys, no_docker):
     path = write_config({"php_complexity": {"warn": 10, "error": 20.5, "critical": 30,
-                                            "image": "img:config"}})
+                                           "image": "img:config"}})
 
     assert run([str(project)]) == 0
 
@@ -47,7 +47,7 @@ def test_config_thresholds_and_image_apply(project, capsys, no_docker):
 
 def test_cli_overrides_config_single_values(project, capsys, no_docker):
     write_config({"php_complexity": {"warn": 10, "error": 20, "critical": 30,
-                                     "image": "img:config"}})
+                                    "image": "img:config"}})
 
     assert run([str(project), "--warn", "40", "--critical", "90", "--image", "img:cli"]) == 0
 
@@ -146,7 +146,7 @@ def test_lists_are_concatenated_config_first_and_deduplicated():
     config = {"exclude": ["generated", "test"], "ignore": ["a/**", "b/**"],
               "include": ["src/**"]}
     cli = cli_options(exclude=" test, tmp2 ,generated", ignore=["b/**", "c/**"],
-               include=["lib/**", "src/**"])
+                      include=["lib/**", "src/**"])
 
     merged = CheckPhpComplexity._merge(cli, config)
 

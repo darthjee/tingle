@@ -34,7 +34,7 @@ def project(tmp_path):
 
 def test_config_lists_reach_file_selection(project, capsys, selection_spy):
     write_config({"php_complexity": {"exclude": ["generated"], "ignore": ["tests/**"],
-                                     "include": ["src/**"], "image": "img"}})
+                                    "include": ["src/**"], "image": "img"}})
 
     assert run([str(project), "--exclude", "fixtures", "--ignore", "**/legacy/**"]) == 0
 
@@ -49,7 +49,7 @@ def test_config_lists_reach_file_selection(project, capsys, selection_spy):
 
 def test_config_no_default_excludes_drops_defaults(project, selection_spy):
     write_config({"php_complexity": {"no_default_excludes": True, "exclude": ["generated"],
-                                     "image": "img"}})
+                                    "image": "img"}})
 
     assert run([str(project)]) == 0
 

@@ -105,7 +105,7 @@ def test_other_sections_only_use_defaults_without_config_line(project, capsys, n
 
 def test_invalid_other_section_is_ignored(project, capsys, no_docker):
     write_config({"rubycritic": {"warn": -1, "bogus": 1}, "file_size": [],
-                   "js_complexity": {"ext": [".js"]}})
+                  "js_complexity": {"ext": [".js"]}})
 
     assert run([str(project), "--image", "img"]) == 0
 
