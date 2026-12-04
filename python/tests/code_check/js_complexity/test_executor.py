@@ -20,7 +20,12 @@ from code_check.js_complexity.constants import Constants
 from code_check.js_complexity.errors import JsComplexityError
 from code_check.js_complexity.executor import CheckJsComplexity
 from code_check.palette import Palette
-from tests.code_check.js_complexity.sample_output import entry, output
+from tests.code_check.js_complexity.sample_output import (
+    FIXTURE_FILES,
+    FIXTURE_OUTPUT,
+    entry,
+    output,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -284,31 +289,6 @@ def test_broken_config_file_is_skipped_with_no_config(tmp_path, capsys, no_docke
 
 
 # --- end to end (Docker mocked) ----------------------------------------------------
-
-FIXTURE_FILES = ("complex.ts", "simple.js", "empty.js", "broken.js", "latin1.js", "gone.js")
-
-FIXTURE_OUTPUT = output(
-    [
-        entry("broken.js", parse_error=True),
-        entry("complex.ts", 71.25291592210418, fta={
-            "score": 71.25291592210418, "cyclo": 136, "lines": 245,
-            "assessment": "Needs improvement",
-        }),
-        entry("empty.js"),
-        entry("gone.js"),
-        entry("latin1.js", parse_error=True),
-        entry("simple.js", 7.690944198185733, fta={
-            "score": 7.690944198185733, "cyclo": 1, "lines": 6, "assessment": "OK",
-        }),
-    ],
-    [
-        {"tool": "jscpd", "message": "jscpd failed"},
-        {"tool": "fta", "path": "latin1.js", "message": "file is not valid UTF-8"},
-        {"tool": "entrypoint", "path": "gone.js", "message": "not a regular file under /src"},
-        {"tool": "fta", "path": "broken.js", "message": "Expected ','"},
-    ],
-)
-
 
 class FakeDocker:
     """Scripted `docker`: answers info, image inspect, pull and run by sub-command."""
