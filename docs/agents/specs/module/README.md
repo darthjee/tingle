@@ -1690,11 +1690,11 @@ Alternatives considered:
 - `remove --check` prints which halves would be deleted (map, folder) and any
   drift found, and deletes nothing.
 - The exit status is the one the real run would have had: 0 when it would
-  succeed, non-zero when it would be refused. `--check` without `--force`
+  succeed, 1 when it would be refused (2 for a usage error). `--check` without `--force`
   therefore reports drift as a refusal. `--check` with `--force` is allowed and
   reports what the forced run would do.
 - `install --check` on an installed module without `--replace` reports the
-  "already installed" refusal and exits non-zero.
+  "already installed" refusal and exits 1.
 
 `install --check` (a dry run) and the
 [`tingle module check`](#tingle-module-check) subcommand (the integrity check)
