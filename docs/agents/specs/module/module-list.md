@@ -18,7 +18,9 @@ tingle module list
 
 `list` reports what is installed and what is inconsistent. It changes nothing.
 
-`list` takes no flag. It never re-hashes a file: the integrity check is
+`list` takes no flag and no argument. `list --help` prints the usage line on
+stdout and exits 0; an extra positional or an unknown option is a usage error
+(see [Exit codes](#exit-codes)). It never re-hashes a file: the integrity check is
 [`tingle module check`](README.md#tingle-module-check). What is reported is set
 below; how it is printed is set in [Output format](#output-format)
 ([#381](https://github.com/darthjee/tingle/issues/381)).
@@ -285,16 +287,23 @@ The last three findings come from the
 |---|---|
 | Modules listed, with or without findings | 0 |
 | No modules installed | 0 |
+| `list --help` | 0, usage on stdout |
+| An extra positional argument (`list x`) or an unknown option | 2, usage error: `tingle module list: unexpected argument '<x>'` or `tingle module list: unknown option '<x>'`, then the usage line, on stderr |
 
-See [Exit codes](README.md#exit-codes).
-
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
+`list` exits 0 for every result, and 2 only for a usage error, detected by
+`shell/module/main.sh` before anything else runs. See
+[Exit codes](README.md#exit-codes) and
+[Usage errors and help](README.md#usage-errors-and-help)
+([#389](https://github.com/darthjee/tingle/issues/389)).
 
 ## Completion
 
-`list` takes no argument in this spec.
-
-> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
+`list` takes no argument and no flag, so completion suggests nothing after
+`list`. The `list` subcommand itself is offered at the first level of
+`tingle module`. See [README.md → Completion](README.md#completion)
+([#389](https://github.com/darthjee/tingle/issues/389)). The `list` issue
+([#396](https://github.com/darthjee/tingle/issues/396)) adds its usage lines,
+its help line and its completion row.
 
 ## Edge cases
 
@@ -361,6 +370,10 @@ These tests run in the [shell test harness](README.md#test-harness).
 - A `.tingle-old` beside `vendor/<name>/`, a lone `.tingle-new` and a lone
   `.tingle-trash`: each reported as an interrupted install.
 - `list` never creates the lock directory, and runs while a live lock is held.
+- Usage ([#389](https://github.com/darthjee/tingle/issues/389)): `list x` and
+  `list --bogus` exit 2 with the exact first line on stderr and the usage line
+  after it; `list --help` exits 0 on stdout, also with an unknown option; and
+  completion after `list` offers nothing and exits 0.
 - An escape sequence in a catalog description, in `module.json` or in a file
   name is printed with `?` in place of each control character.
 - Compatibility ([#376](https://github.com/darthjee/tingle/issues/376)), in

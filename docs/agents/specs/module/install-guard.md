@@ -893,7 +893,7 @@ over.
 When a write step fails and the process is still alive, an EXIT trap undoes the
 work for whichever step had been reached
 ([#386](https://github.com/darthjee/tingle/issues/386)). The command then exits
-non-zero with nothing written, and the refusal follows the usual
+with status 1 and nothing written, and the refusal follows the usual
 `tingle module install: <what>; <what to do>` shape.
 
 | Step that fails | Rollback |
@@ -1027,7 +1027,7 @@ What is guaranteed:
 | `--force` with no drift | Accepted; it has no effect. |
 | Repeated flag (`--replace --replace`) | Accepted, idempotent. |
 | `--check` combined with `--force` | Allowed; reports what the forced run would do. |
-| `--check` on an installed module without `--replace` | Reports the "already installed" refusal and exits non-zero. |
+| `--check` on an installed module without `--replace` | Reports the "already installed" refusal and exits 1. |
 | `--replace` over a module whose map the loader skips | The drift guard runs on its folder, then the module is replaced (the fix `list` points to). |
 | `--force` without `--replace` | Refused, nothing written. |
 | Valid map, but `main.sh` lacks the execute bit | Refused. |
@@ -1038,7 +1038,7 @@ What is guaranteed:
 | A replacement switches between `--path` and install by name | The normal replacement rule applies. The new record replaces the old one entirely: no old `source`, `version` or `zip_sha256` survives, and no history is kept. |
 | Install root not writable | Refused before the lock is taken; nothing written. |
 | `vendor/` or `commands/vendor/` not writable (or, when absent, the install root or `commands/`) | Refused by check 10 before anything is written. |
-| `test -w` passes but a write still fails (read-only mount, ACLs, root) | The [rollback](#failed-write-and-rollback) restores the tree; non-zero exit. |
+| `test -w` passes but a write still fails (read-only mount, ACLs, root) | The [rollback](#failed-write-and-rollback) restores the tree; exit 1. |
 | Another `install`, `remove` or `tingle update` holds the lock | Refused at once with the busy text; nothing written. |
 | Lock whose pid is gone, or with no pid file, or a non-numeric pid | Stale: cleared by an atomic rename to `<lock>.stale.<pid>`, with a message, and taken. |
 | Pid reuse: a stale lock's pid now belongs to an unrelated live process | Refused as busy (known limitation, as in `tingle update`); the message says the lock can be removed by hand. |
@@ -1051,7 +1051,7 @@ What is guaranteed:
 | `vendor/<name>/` deleted by hand while a `.tingle-old` from a failed step 6 remains | Recovery brings the old code back. Harmless: recovery runs only at the start of `install --replace` or `remove`, which then overwrite or delete it, and the drift guard checks it against its own record. |
 | `remove` of a name that left only a `.tingle-old` | Recovery turns it into an orphan folder, which `remove` then deletes. |
 | A staging entry of the name is a symlink, or is not a folder | Refused with a message naming it; nothing deleted. |
-| A write step 2 to 5 fails | Rolled back; non-zero exit; the tree is as before the run. |
+| A write step 2 to 5 fails | Rolled back; exit 1; the tree is as before the run. |
 | Step 6 fails | Success line, a warning that `.tingle-old` was left behind, exit 0. |
 | The rollback itself fails | What was left is printed, with the advice to retry; the recovery step repairs it on the next run. |
 | A signal during the rollback | INT and TERM are ignored for the whole rollback. |
@@ -1230,7 +1230,7 @@ Write-procedure robustness
   A staging entry that is a symlink or not a folder: refused, the entry named,
   nothing deleted.
 - **Rollback.** Each of steps 2, 3, 4 and 5 is made to fail, on both a fresh
-  install and a replacement. Assert a non-zero exit and a tree identical to
+  install and a replacement. Assert exit 1 and a tree identical to
   before the run, including the `.tingle-trash` path of the step-5 rollback. A
   step-6 failure gives exit 0, the success line, the warning, and a leftover
   `.tingle-old` that the next run deletes.
