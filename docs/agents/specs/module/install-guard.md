@@ -107,9 +107,13 @@ the only implementation of the write paths.
   print any refusal message on stderr and return non-zero. That way
   [`tingle module check`](README.md#tingle-module-check) can check several
   modules in one run, and tests can call them directly.
-- The two orchestrators exit. A refusal exits non-zero after printing its
-  message; the exact statuses belong to
-  [#389](https://github.com/darthjee/tingle/issues/389). Success exits 0.
+- The two orchestrators exit. `module_install_main` and `module_remove_main`
+  exit 0 on success and 1 on every refusal or failure, and never 2
+  ([#389](https://github.com/darthjee/tingle/issues/389), see
+  [Exit codes](README.md#exit-codes)). Usage errors (status 2) are detected by
+  `shell/module/main.sh` before it sources `install/module.sh`, so they never
+  reach an orchestrator and never take the lock (see
+  [Usage errors and help](README.md#usage-errors-and-help)).
 - The orchestrator that runs owns the single EXIT trap. In order, the trap does
   any [rollback](#failed-write-and-rollback), releases the [lock](#lock) and
   removes the snapshot or fetch temporary folder. It runs on success, on
@@ -268,7 +272,7 @@ this order. The first failure stops the chain.
 | 1 | The command map | `commands.json` is missing at the root of the tree, or it does not parse, is not a single JSON object, declares no command, or a command has an empty or missing `path` or `short_help` |
 | 2 | Names | `module.json` is missing, or holds no string `name`; the module name (`module.json`'s `name`) does not match `^[a-z][a-z0-9-]*$`, or a command name fails `command_name_is_valid` (malformed, or a hub verb) |
 | 2a | Compatibility | `module.json`'s `min_tingle_version` is present and is not a string matching `^[0-9]+\.[0-9]+\.[0-9]+$`, or is above the installed tingle version (see [Compatibility](README.md#compatibility)) |
-| 3 | Reserved module name | the module name is a core command name |
+| 3 | Reserved module name | the module name is a core command name or a hub verb (`help`, `resolve`, `commands`) |
 | 4 | Already installed | either half of the name exists (`commands/vendor/<name>.json` or `vendor/<name>/`) and no replacement was requested |
 | 5 | Free command names | a command name is a core command name, or is registered by another installed module or by another name's orphan map |
 | 6 | The `path` rule | a `path` fails `command_path_is_safe "<name>" "<path>"`, including a `path` whose `vendor/<x>/` folder differs from `module.json`'s `name` |
@@ -278,7 +282,7 @@ this order. The first failure stops the chain.
 | 10 | Writability | the install root, `vendor/` or `commands/vendor/` is not writable; when `vendor/` or `commands/vendor/` is absent, the folder that would create it (the install root, or `commands/`) is not writable |
 | 11 | Drift guard | a replacement was requested, the module is installed, its tree has drifted from its integrity record, and `--force` was not given (see [Replacement and the drift guard](#replacement-and-the-drift-guard)) |
 
-A refusal exits with a non-zero status, prints a message on stderr and
+A refusal exits with status 1 (see [Exit codes](README.md#exit-codes)), prints a message on stderr and
 **writes nothing**: nothing is created, changed or removed, including the
 vendor folders. Two writes are exempt: the [lock](#lock), which is released on
 exit, and the [recovery step](#recovery-step), which runs before checks 1 to 11
@@ -313,8 +317,6 @@ and under `--check`, through a trap on exit.
    [rollback](#failed-write-and-rollback).
 
 `--check` takes no lock; see [Dry run](#dry-run).
-
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
 
 ### Check details
 
@@ -452,12 +454,28 @@ optional `min_tingle_version` key of the same `module.json` (see
 
 The exact texts are in [module-install.md](module-install.md#messages).
 
-**3. Reserved module name.** The reserved set is the set of command names that
-the core maps register. It is derived at runtime from the keys of
-`commands/*.json`, never from a written-out list: a written list ages, and
-would miss commands such as `code_check` and `kube`, which do not live in
-`shell.json`. If a core map cannot be read, the install is refused. The message
-names the collision.
+**3. Reserved module name.** The module name is refused when it is a core
+command name **or a hub verb** (`help`, `resolve`, `commands`). The refusal text
+is `module name '<name>' is reserved`
+([#389](https://github.com/darthjee/tingle/issues/389)).
+
+- **Core command names** are the command names that the core maps register. The
+  set is derived at runtime from the keys of `commands/*.json`, never from a
+  written-out list: a written list ages, and would miss commands such as
+  `code_check` and `kube`, which do not live in `shell.json`. If a core map
+  cannot be read, the install is refused. The message names the collision.
+- **Hub verbs** are a fixed list, as in `command_name_is_valid`. The core set
+  stays runtime-derived.
+- The hub-verb rule is install-only, like the core-name rule today. The loader
+  does not skip a vendor map whose file name is a hub verb. Such a map can only
+  appear when placed by hand, and its command names are still checked. It is not
+  part of `module_name_is_valid`, which stays a pattern check.
+- The same check applies with `--check`.
+
+| Alternative | Why not |
+|---|---|
+| Allow a module named after a hub verb | No dispatch conflict, because module names are not dispatched. But `tingle module show help` next to `tingle help` reads as an alias, and a module conventionally ships a command of its own name, which `command_name_is_valid` would then refuse anyway. |
+| Encode it in `module_name_is_valid` | The pattern check would then hold a word list, and the loader would start skipping such maps, which is a new loader rule for no gain. |
 
 Note for the future move epics: when `linux`, `code_check` or `kube` leaves
 core ([core split](README.md#core-split),
@@ -465,8 +483,6 @@ core ([core split](README.md#core-split),
 the reserved set. The epic that moves it must keep that name from being
 claimed by another module (from `--path` or a non-default source); see
 [Obligations for each move epic](README.md#obligations-for-each-move-epic).
-
-> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
 
 **4. Already installed.** A module is **installed** when both halves exist:
 `commands/vendor/<name>.json` and `vendor/<name>/`. For check 4, a name is
@@ -658,8 +674,8 @@ drift guard when `--replace` is given, but the
 - [Check 10](#check-details) runs the same writability tests as a real run.
 - The catalog is not refreshed.
 - The trust notice is printed exactly as in a real run.
-- The exit status equals the real run's: 0 when it would succeed, non-zero when
-  it would be refused. Without `--force`, drift is reported as a refusal.
+- The exit status equals the real run's: 0 when it would succeed, 1 when it
+  would be refused (a usage error is 2, as without `--check`). Without `--force`, drift is reported as a refusal.
 
 `--check` here is a dry run, not the
 [`tingle module check`](README.md#tingle-module-check) integrity check; the two
@@ -706,8 +722,7 @@ for the whole install root, shared with `tingle update`
   `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
   followed by the line `if no tingle operation is running, remove <lock> by hand`
   (exact texts in [module-install.md](module-install.md#messages) and
-  [module-remove.md](module-remove.md#messages)). The exit status is non-zero; the exact status belongs
-  to [#389](https://github.com/darthjee/tingle/issues/389). The lock path and
+  [module-remove.md](module-remove.md#messages)). The exit status is 1. The lock path and
   pid are printed with control characters replaced, per
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal).
 - **Scope.** The lock is taken right before the
@@ -1083,6 +1098,8 @@ These tests run in the [shell test harness](README.md#test-harness).
   installs, and the help text read from it holds `?` in its place.
 - Reserved module name: refused, the message names the collision, nothing
   written.
+- A hub verb (`help`, `resolve`, `commands`) as the module name: refused with
+  `module name '<name>' is reserved`, nothing written, with `--check` too.
 - Module name failing the pattern: refused.
 - Already installed without a replacement request: refused.
 - Command name owned by a core command: refused, nothing written.
