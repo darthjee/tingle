@@ -631,7 +631,7 @@ docker run --rm -i --platform linux/amd64 -v "$W/scripts:/s:ro" bash:3.2 bash /s
 | extra: `sort` of the names without `.json` | all of the above except debian `en_US.UTF-8` | maps load "in sorted order"; the locale is an open question | `a a-b a0 ab b` | recorded |
 | extra: `sort` of the names without `.json` | debian:bookworm, `en_US.UTF-8` | maps load "in sorted order"; the locale is an open question | `a a0 a-b ab b` | recorded |
 
-Only glibc under `en_US.UTF-8` differs, and there the `.json` suffix takes part in the comparison (`a` sorts first without it and fourth with it). The decision belongs to the *Map reading edge cases* issue. The Alpine run says nothing about glibc.
+Only glibc under `en_US.UTF-8` differs, and there the `.json` suffix takes part in the comparison (`a` sorts first without it and fourth with it). The decision belongs to the *Map reading edge cases* issue, which pinned both loops to `LC_ALL=C` ([#388](https://github.com/darthjee/tingle/issues/388), see [Precedence](README.md#precedence)). The Alpine run says nothing about glibc.
 
 Verdict: PASS
 
