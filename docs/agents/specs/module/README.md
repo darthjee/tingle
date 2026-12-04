@@ -288,9 +288,10 @@ resolved and add no work, since tingle ignores images. Dependency declaration
 declaration is deferred. Signing (#372) is
 deferred and adds no work.
 
-The Shell test harness (#421) can start as soon as #382 is resolved. The
-loader can start as soon as the harness has merged and Map reading edge cases
-(#388) is resolved. The install guard chain has the most blockers and in practice sets
+The Shell test harness (#421) can start as soon as #382 is resolved. Map
+reading edge cases (#388) is resolved: its answers are an input of the loader
+(#393) and of the install guard chain (#394), like the other resolved questions,
+and the loader can start as soon as the harness has merged. The install guard chain has the most blockers and in practice sets
 the pace for the rest.
 
 ## Layout
@@ -968,11 +969,7 @@ priority list anywhere.
 
 Each matched map is read exactly once: sorting never expands a file name as a
 glob again
-([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The one
-known exception is a vendor file name that holds a newline: the sort splits it
-into two entries, and the second, a relative path, is read from the current
-working directory as a vendor map
-([deviation 23](#deviations-from-364)).
+([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)).
 
 - Between core maps, the first file in sort order to define a name wins,
   silently, as today. A duplicate between core maps is a release bug, caught by
@@ -984,16 +981,36 @@ working directory as a vendor map
 - When two vendor maps define the same name, the map that sorts first keeps it
   and the second map is skipped whole.
 
+**Sort locale: pinned to `LC_ALL=C`**
+([#388](https://github.com/darthjee/tingle/issues/388)). Both loops sort with
+`LC_ALL=C sort`, so the "first map in sort order" is the first in **byte order
+of the file names**, `.json` included (`a-b.json` sorts before `a.json`), on
+every machine. That is the order every other list in these specs already uses
+(`list`, the integrity record, the install and remove messages).
+
 The order observed on each platform and locale is recorded in
 [S](technical-checks.md#s-sort-and-glob-order) and in a
 [comment on #388](https://github.com/darthjee/tingle/issues/388#issuecomment-7257586307).
 Of the platforms checked, only glibc under `en_US.UTF-8` ordered the test names
-differently. This is evidence for the first question below, not an answer to
-it.
+differently, so pinning the locale removes the only differing case. Pinning the
+order to the locale of the caller was rejected: the winner of a collision would
+depend on the machine. A test, under glibc `en_US.UTF-8`, checks that the vendor
+order of `a`, `a-b`, `a0`, `ab`, `b` matches `LC_ALL=C` and that a collision
+between two of them has the same winner as under `C`.
 
-> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (#388, see README.md#open-questions)
-
-> **Open question:** How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? (#388, see README.md#open-questions)
+**Newline in a file name: filtered before the sort**
+([#388](https://github.com/darthjee/tingle/issues/388), resolves
+[deviation 23](#deviations-from-364)). The vendor loop checks
+`module_name_is_valid` on every file name **before** the sort. A file whose name
+fails it is warned about there and dropped, and only valid names go into the
+newline-separated sort ([`loader.md`](loader.md#the-two-loops)). A valid module
+name cannot hold a newline, so the sort can no longer split a name, and nothing
+is read from the current working directory. The warning keeps the text of an
+invalid module name, with the file name printed with every control character
+replaced with `?`. Invalid-name warnings come out in glob order, before the
+sort, which affects only the order of those warning lines. The core loop only
+gains `LC_ALL=C`: core file names come with the release. Validating first needs no
+escaping of the names for the sort and no change of its separator.
 
 ## Naming
 
@@ -1025,6 +1042,12 @@ Rules:
   under a UTF-8 locale it also accepts some upper-case and accented letters.
   The reference form below was verified on macOS and Alpine bash 3.2.57 and on
   Debian bash 5.2.15 ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)).
+  [#388](https://github.com/darthjee/tingle/issues/388) makes this a rule of the
+  specs: a bracket range in `[[ =~ ]]` goes through the libc regex and can follow
+  locale collation, so the implementation must make it hold, with the explicit
+  character lists of the reference form below or with `LC_ALL=C` around the
+  match. A test, under glibc `en_US.UTF-8`, checks that both checks reject
+  upper-case and non-ASCII names.
 - The loader applies the command name rule to vendor maps only. Core maps are
   not checked at load. A test checks that every core command name passes
   `command_name_is_valid`.
@@ -1767,9 +1790,13 @@ texts).
 - When `list`, `show`, `check` or a message prints such text, every control
   character (C0, DEL, C1) is replaced with `?`. Escape sequences can therefore
   never reach the terminal.
-- The text of map fields (`short_help`) follows the field-type decision of
-  [#388](https://github.com/darthjee/tingle/issues/388). This rule covers
-  everything else.
+- The help texts of map fields are sanitized once, at read time, by the map
+  program ([#388](https://github.com/darthjee/tingle/issues/388)): in
+  `short_help` every control character is replaced with `?`, in `long_help`
+  every control character except newline and tab. A control character in a
+  command name or a `path` refuses the map. See the
+  [map reading contract](#map-reading-contract). This rule covers everything
+  else.
 - `install` (including `--check`), `remove`, `check`, `show` and `list` never
   execute a file from a module or from a downloaded zip.
 
@@ -2776,7 +2803,7 @@ In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
 | 20 | The sort expands the sorted names unquoted, with globbing on. | Sorting runs with globbing off. | A hand-placed file whose name holds glob characters (for example `a*.json`) lists other maps twice, so a valid module gets a collision warning; a name such as `[ab].json` can also drop out of the list. Re-checked: reproduced on macOS 26.3.1 arm64 bash 3.2.57 (`jq` 1.8.1), Alpine 3.22.8 amd64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 (both `jq` 1.6) ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name), [B](technical-checks.md#b-bash-primitives)). |
 | 21 | The test list. | Adds loader tests for deviations 2, 3 and 20, a `list` test for skipped maps and a `remove` test for invalid names. | They cover defects found in the draft's snippets, and behaviour the draft pins without a test. |
 | 22 | A file that does not parse or has trailing garbage produces no output at all (checked on `jq` 1.8.1). | Resolved by [#388](https://github.com/darthjee/tingle/issues/388): a file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, is refused on every version. `read_command_map` first runs the builtin `IFS= read -r -d '' _nul < "$1"` and prints nothing when it finds a NUL. No process is added, and the minimum `jq` stays 1.6. See [Minimum `jq` version](#minimum-jq-version). | Observed on Debian bookworm amd64 with `jq` 1.5, 1.6, 1.7.1 and 1.8.1, and on macOS arm64 with `jq` 1.7.1-apple and 1.8.1; `jq` 1.8.2 (Linux amd64) refused every probe ([R](technical-checks.md#r-reader-matrix), [D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub)). The pre-check was verified on bash 3.2.57; the matrix on `jq` 1.6, 1.7.1, 1.8.1, 1.8.2 and bash 3.2 and 5.2 is left to the implementation. |
-| 23 | The loader sorts the file names by piping them to `sort`, one per line. | Known gap: a vendor file name that holds a newline is split into two entries, and the second, a relative path, is read from the current working directory as a vendor map. The loader snippet is unchanged; how to handle such a name is open (#388). | Reproduced with the sort of these specs on macOS 26.3.1 arm64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The `path` rule still confines what that map registers to `vendor/<name>/`, and only someone who can write to `commands/vendor/` can create such a file name. |
+| 23 | The loader sorts the file names by piping them to `sort`, one per line. | Resolved by [#388](https://github.com/darthjee/tingle/issues/388): the vendor loop checks `module_name_is_valid` on every file name before the sort, warns about an invalid name (with control characters replaced with `?` in the file name) and drops it. A newline can no longer reach the sort, and nothing is read from the current working directory. Both loops also sort with `LC_ALL=C`. See [Precedence](#precedence) and [the two loops](loader.md#the-two-loops). | Reproduced with the sort of these specs on macOS 26.3.1 arm64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The `path` rule still confines what that map registers to `vendor/<name>/`, and only someone who can write to `commands/vendor/` can create such a file name. Verified for the fix on macOS bash 3.2.57 with `vendor/x<newline>evil.json`, `vendor/Bad.json` and a planted `./evil.json`: both invalid names are warned, `evil.json` is not read. Bash 5.2 is left to the implementation. |
 
 ## Open questions
 
@@ -2789,11 +2816,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| NUL in a map | How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
-| Field types | Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
-| Sort locale | Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | precedence, loader |
-| Raw NUL byte | Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | map reading, loader, install guard chain |
-| Newline in a file name | How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? | [#388](https://github.com/darthjee/tingle/issues/388) (Map reading edge cases) | precedence, loader |
 | Hub verbs as module names | Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | naming, install guard chain |
 | Exit codes and usage | Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | exit codes, `list`, `install`, `remove` |
 | `tingle module` completion | Does `tingle module` ship a `completion.sh`, and what does it suggest? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | `list`, `install`, `remove` |
@@ -2834,3 +2856,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Inter-module calls | Tolerated, not supported: a module may run `tingle <cmd>` (found on `PATH`; an exported `TINGLE_BIN` is deferred), tingle declares and protects nothing between modules, module command names carry no stability promise, and direct entry-point calls are unsupported. See [Inter-module calls](#inter-module-calls). | [#379](https://github.com/darthjee/tingle/issues/379) |
 | `install/module.sh` interface | Two orchestrators that exit (`module_install_main`, `module_remove_main`) and step and query functions that return (`module_snapshot`, `module_recover`, `module_rehash`, `read_command_map` and the name checks). Positional paths, and the request passed in `MODULE_*` globals set by `shell/module/main.sh`. The running orchestrator owns the EXIT trap. A byte-identical copy of the map reader, checked by a test. `module_rehash` returns 0, 1 or 2 and prints NUL-terminated records. `installer.sh`'s helper list is unchanged, and a release test checks the file is in the zip. See [install-guard.md](install-guard.md#installmodulesh-interface). | [#387](https://github.com/darthjee/tingle/issues/387) |
 | Enable and disable | Not required now: explicitly deferred, not rejected. No state is persisted and no on-disk format is reserved; a module is switched off by removing it and reinstalling it later. See [Enable and disable](#enable-and-disable). | [#380](https://github.com/darthjee/tingle/issues/380) |
+| Map reading edge cases | Five answers, all inside the map reader and the vendor loop. A stricter map program: a command value must be an object; `path`, `short_help` and `long_help` are absent, `null` or strings (anything else refuses the map); a control character in a command name or `path` refuses the map; `short_help` and `long_help` have control characters replaced with `?` (`long_help` keeps newline and tab); no field can hold a NUL. Both loops sort with `LC_ALL=C`, and the name checks match ASCII only. A raw NUL byte is refused on every `jq` by a bash-builtin pre-check in `read_command_map`, with no added process. The vendor loop drops invalid file names, with a warning, before the sort. Deviations 22 and 23 are resolved. See [Map reading contract](#map-reading-contract), [Minimum `jq` version](#minimum-jq-version), [Precedence](#precedence), [Naming](#naming) and [Untrusted text on the terminal](#untrusted-text-on-the-terminal). | [#388](https://github.com/darthjee/tingle/issues/388) |
