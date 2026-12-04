@@ -288,6 +288,16 @@ def test_load_config_no_config_does_not_read_the_file(monkeypatch):
     assert CheckJsComplexity._load_config(True) == ({}, None)
 
 
+def test_broken_config_file_is_skipped_with_no_config(tmp_path, capsys, no_docker):
+    _write_config("{ broken")
+
+    assert _run([str(tmp_path), "--image", "img", "--no-config"]) == 0
+
+    captured = capsys.readouterr()
+    assert "Config:" not in captured.out
+    assert captured.err == ""
+
+
 # --- missing file, missing section, empty section ---------------------------------
 
 
@@ -472,3 +482,15 @@ def test_print_header_without_config(tmp_path, capsys):
     )
 
     assert "Config:" not in capsys.readouterr().out
+
+
+def test_print_header(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    CheckJsComplexity._print_header(
+        Palette(), tmp_path, {"warn": 50, "error": 12.5, "critical": 75.0}, "img:1"
+    )
+
+    assert capsys.readouterr().out == (
+        f"Analyzing: {tmp_path}\nThresholds: warn=50 | error=12.5 | critical=75\nImage: img:1\n\n"
+    )
