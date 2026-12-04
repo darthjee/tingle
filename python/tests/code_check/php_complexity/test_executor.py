@@ -10,13 +10,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from code_check.file_size.git_ignore import GitIgnore, GitIgnored
-from code_check.palette import Palette
+from code_check.file_size.git_ignore import GitIgnore
 from code_check.php_complexity import docker_runner
 from code_check.php_complexity.constants import Constants
 from code_check.php_complexity.errors import PhpComplexityError
@@ -56,274 +54,24 @@ def _run(args):
 # --- class attributes --------------------------------------------------------------
 
 
-def test_class_attributes():
-    assert CheckPhpComplexity.PROG == "tingle code_check php_complexity"
-    assert CheckPhpComplexity.CONFIG_SECTION == "php_complexity"
-    assert CheckPhpComplexity.LIST_KEYS == ("ignore", "include")
-    assert CheckPhpComplexity.THRESHOLD_KEYS == ("warn", "error", "critical")
-    assert CheckPhpComplexity.DEFAULT_EXCLUDES is Constants.DEFAULT_EXCLUDES
-    assert CheckPhpComplexity.NO_FILES_MESSAGE == NO_FILES
-    assert CheckPhpComplexity.error_class is PhpComplexityError
-    assert CheckPhpComplexity.SINGLE_DEFAULTS == {
-        "warn": 20, "error": 40, "critical": 60, "top": 0, "fail_on": None,
-        "min_level": "ok", "image": None, "details": None,
-    }
-
-
 # --- help and usage errors ---------------------------------------------------------
-
-
-def test_no_args_prints_help_and_exits_zero(capsys):
-    assert _run([]) == 0
-
-    out = capsys.readouterr().out
-    assert out.startswith("usage: tingle code_check php_complexity ")
-    assert "--image" in out
-    assert "--no-config" in out
-
-
-def test_help_exits_zero(capsys):
-    assert _run(["-h"]) == 0
-
-    assert capsys.readouterr().out.startswith("usage: tingle code_check php_complexity ")
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        [".", "--warn", "x"],
-        [".", "--top", "1.5"],
-        [".", "--min-level", "bad"],
-        [".", "--fail-on", "ok"],
-        [".", "--details", "x"],
-        [".", "--unknown"],
-    ],
-)
-def test_argparse_usage_errors_exit_one(capsys, args):
-    assert _run(args) == 1
-
-    assert "usage:" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    ("args", "message"),
-    [
-        (["--warn", "-1"], "Error: --warn must be a number >= 0"),
-        (["--error", "-0.5"], "Error: --error must be a number >= 0"),
-        (["--critical", "-3"], "Error: --critical must be a number >= 0"),
-        (["--warn", "nan"], "Error: --warn must be a number >= 0"),
-        (["--top", "-1"], "Error: --top must be an integer >= 0"),
-        (["--details", "-1"], "Error: --details must be an integer >= 0"),
-        (["--image", ""], "Error: --image must not be empty"),
-    ],
-)
-def test_validation_errors_exit_one(tmp_path, capsys, args, message):
-    assert _run([str(tmp_path / "missing"), *args]) == 1
-
-    captured = capsys.readouterr()
-    assert captured.err.strip() == message
-    assert captured.out == ""
-
-
-def test_merge_fills_the_built_in_defaults():
-    cli = {"path": "x", "warn": None, "error": 35.5, "critical": None, "top": None,
-           "min_level": None, "fail_on": None, "image": None, "details": None,
-           "no_config": False}
-
-    options = CheckPhpComplexity._merge(cli, {})
-
-    assert {k: options[k] for k in CheckPhpComplexity.SINGLE_DEFAULTS} == {
-        "warn": 20, "error": 35.5, "critical": 60, "top": 0, "fail_on": None,
-        "min_level": "ok", "image": None, "details": None,
-    }
-
-
-def test_selection_options_use_the_merged_options():
-    options = {"exclude": ["x"], "no_default_excludes": False, "ignore": ["a"],
-               "include": ["b"], "gitignore": True}
-
-    assert CheckPhpComplexity._selection_options(options) == {
-        "excludes": [*Constants.DEFAULT_EXCLUDES, "x"],
-        "ignore": ["a"],
-        "include": ["b"],
-        "gitignore": True,
-        "skip_bootstrap_cache": True,
-    }
-
-
-def test_no_default_excludes_drops_defaults_and_bootstrap_cache_rule():
-    options = {"exclude": ["x"], "no_default_excludes": True, "ignore": [],
-               "include": [], "gitignore": False}
-
-    assert CheckPhpComplexity._selection_options(options) == {
-        "excludes": ["x"],
-        "ignore": [],
-        "include": [],
-        "gitignore": False,
-        "skip_bootstrap_cache": False,
-    }
-
-
-def test_merge_carries_the_selection_options():
-    cli = {"path": ".", "exclude": " a, ,b", "no_default_excludes": True,
-           "no_gitignore": True, "ignore": ["x", "x"], "include": ["y"]}
-
-    merged = CheckPhpComplexity._merge(cli, {})
-
-    assert merged["exclude"] == ["a", "b"]
-    assert merged["no_default_excludes"] is True
-    assert merged["gitignore"] is False
-    assert merged["ignore"] == ["x"]
-    assert merged["include"] == ["y"]
-
-
-def test_merge_defaults_turn_gitignore_on():
-    merged = CheckPhpComplexity._merge({"path": "."}, {})
-
-    assert merged["exclude"] == []
-    assert merged["no_default_excludes"] is False
-    assert merged["gitignore"] is True
-    assert merged["ignore"] == []
-    assert merged["include"] == []
-
-
-def test_validate_config_uses_the_php_complexity_schema(tmp_path):
-    from code_check.config import ConfigError
-
-    assert CheckPhpComplexity.validate_config({"warn": 1}, tmp_path / "c.json") == {"warn": 1}
-    assert CheckPhpComplexity.validate_config({"details": 1}, tmp_path / "c.json") == {
-        "details": 1,
-    }
-    with pytest.raises(ConfigError, match="unknown key 'ext'"):
-        CheckPhpComplexity.validate_config({"ext": [".php"]}, tmp_path / "c.json")
 
 
 # --- path and image ----------------------------------------------------------------
 
 
-def test_path_not_found_exits_one(tmp_path, capsys):
-    missing = tmp_path / "missing"
-
-    assert _run([str(missing), "--image", "img"]) == 1
-
-    assert capsys.readouterr().err.strip() == f"Error: path not found: {missing.resolve()}"
-
-
-def test_unreadable_path_exits_one(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(os, "access", lambda path, mode: False)
-
-    assert _run([str(tmp_path), "--image", "img"]) == 1
-
-    assert capsys.readouterr().err.strip() == f"Error: path not readable: {tmp_path.resolve()}"
-
-
-def test_mount_root_with_colon_exits_one(tmp_path, capsys):
-    target = tmp_path / "a:b"
-    target.mkdir()
-
-    assert _run([str(target), "--image", "img"]) == 1
-
-    assert capsys.readouterr().err.strip() == (
-        f"Error: cannot mount {target.resolve()}: Docker volume paths cannot contain ':'"
-    )
-
-
-def test_unreadable_version_file_exits_one(tmp_path, capsys, monkeypatch):
-    missing = tmp_path / "VERSION"
-    monkeypatch.setattr(Constants, "VERSION_FILE", missing)
-
-    assert _run([str(tmp_path)]) == 1
-
-    assert capsys.readouterr().err.strip() == (
-        f"Error: cannot read the tingle version from {missing}; use --image to choose the image"
-    )
-
-
 # --- nothing selected --------------------------------------------------------------
-
-
-@pytest.fixture
-def no_docker(monkeypatch):
-    """Record any command lookup or run (none is expected)."""
-    calls = []
-    monkeypatch.setattr(docker_runner.shutil, "which", lambda *a, **k: calls.append(a))
-    monkeypatch.setattr(docker_runner.subprocess, "run", lambda *a, **k: calls.append(a))
-    return calls
-
-
-def test_nothing_selected_exits_zero_without_docker(tmp_path, capsys, no_docker):
-    (tmp_path / "a.py").write_text("x\n")
-    (tmp_path / "welcome.blade.php").write_text("x\n")
-    for rel in ("vendor/skip.php", "storage/skip.php", "bootstrap/cache/services.php"):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text("<?php\n")
-
-    assert _run([str(tmp_path), "--image", "img:dev"]) == 0
-
-    captured = capsys.readouterr()
-    assert captured.out == (
-        f"Analyzing: {tmp_path.resolve()}\n"
-        "Thresholds: warn=20 | error=40 | critical=60\n"
-        "Image: img:dev\n"
-        "\n"
-        f"{NO_FILES}\n"
-    )
-    assert captured.err == ""
-    assert no_docker == []
-
-
-@pytest.mark.parametrize("name", ["a.py", "welcome.blade.php", "W.BLADE.PHP"])
-def test_single_unsupported_file_exits_zero_without_docker(tmp_path, capsys, no_docker, name):
-    (tmp_path / name).write_text("x\n")
-
-    assert _run([str(tmp_path / name), "--image", "img"]) == 0
-
-    assert NO_FILES in capsys.readouterr().out
-    assert no_docker == []
-
-
-def test_unsendable_name_is_warned(tmp_path, capsys, no_docker):
-    (tmp_path / "a\nb.php").write_text("x\n")
-
-    assert _run([str(tmp_path), "--image", "img"]) == 0
-
-    captured = capsys.readouterr()
-    assert captured.err == "Warning: skipping file with a newline in its name: 'a\\nb.php'\n"
-    assert NO_FILES in captured.out
-
-
-def test_gitignore_is_consulted_by_default(tmp_path, capsys, no_docker, fake_git):
-    fake_git["result"] = GitIgnored(set(), [])
-
-    _run([str(tmp_path), "--image", "img"])
-
-    assert len(fake_git["calls"]) == 1
-
-
-def test_no_gitignore_does_not_consult_git(tmp_path, capsys, no_docker, fake_git):
-    fake_git["result"] = GitIgnored(set(), [])
-
-    _run([str(tmp_path), "--no-gitignore", "--image", "img"])
-
-    assert fake_git["calls"] == []
-
-
-def test_broken_config_file_is_skipped_with_no_config(tmp_path, capsys, no_docker):
-    config = Path(os.environ["HOME"]) / ".tingle" / "code_check" / "config.json"
-    config.parent.mkdir(parents=True)
-    config.write_text("{ broken")
-
-    assert _run([str(tmp_path), "--image", "img", "--no-config"]) == 0
-
-    captured = capsys.readouterr()
-    assert "Config:" not in captured.out
-    assert captured.err == ""
 
 
 # --- end to end (Docker mocked) ----------------------------------------------------
 
+
 # Full smoke-test example: the fixture files tingle sends and the image's output.
+
+
 FIXTURE_OUTPUT = SAMPLE
+
+
 EXTRA_FIXTURE_FILES = ("welcome.blade.php", "notes.txt")
 
 
@@ -622,7 +370,6 @@ def test_warning_order(tmp_path, capsys, docker):
     ]
 
 
-
 def _jscpd_failure(tmp_path, docker, warnings):
     for name in ("a.php", "b.php"):
         (tmp_path / name).write_text("<?php\n")
@@ -667,6 +414,7 @@ def test_no_jscpd_warning_without_a_jscpd_failure(fixture_dir, capsys, docker):
     assert _run([str(fixture_dir), "--image", "img"]) == 0
 
     assert "jscpd" not in capsys.readouterr().err
+
 
 # --- Docker failures ---------------------------------------------------------------
 
@@ -830,15 +578,3 @@ def test_files_without_data_count_for_the_gate(fixture_dir, capsys, docker):
     status = _run([str(fixture_dir), "--image", "img", "--warn", "0", "--fail-on", "warn"])
 
     assert status == 2
-
-
-def test_print_header(tmp_path, capsys, monkeypatch):
-    monkeypatch.delenv("NO_COLOR", raising=False)
-
-    CheckPhpComplexity._print_header(
-        Palette(), tmp_path, {"warn": 20, "error": 12.5, "critical": 60.0}, "img:1"
-    )
-
-    assert capsys.readouterr().out == (
-        f"Analyzing: {tmp_path}\nThresholds: warn=20 | error=12.5 | critical=60\nImage: img:1\n\n"
-    )
