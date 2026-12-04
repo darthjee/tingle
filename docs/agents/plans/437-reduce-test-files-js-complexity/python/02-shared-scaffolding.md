@@ -1,18 +1,17 @@
-# Shared and per-language scaffolding
+# Per-check scaffolding
 
-Add only what #436 left missing and what is duplicated on `main`. Do it in one commit, before any js module moves.
+One commit, before any test moves. Nothing is added to the shared `tests/code_check/conftest.py` or `support/`.
 
-- **Default Docker output.** If #436 did not solve this already:
-  - move `FIXTURE_FILES` and `FIXTURE_OUTPUT` from `test_executor.py` into `js_complexity/sample_output.py`, since they are data;
-  - add `tests/code_check/js_complexity/conftest.py`, which overrides `docker` (via `support.install_docker`, default stdout `json.dumps(FIXTURE_OUTPUT)`, `state` exposed) and `fixture_dir` (via `make_fixture_dir` with `FIXTURE_FILES` and payload `"const a = 1;\n"`).
+- Move `FIXTURE_FILES` and `FIXTURE_OUTPUT` from `test_executor.py` into `js_complexity/sample_output.py`, unchanged. Keep importing them in `test_executor.py` until step 03 deletes it.
+- Add `js_complexity/conftest.py`, modelled on `php_complexity/conftest.py`, with the four providers:
+  - `docker_stdout` → `json.dumps(FIXTURE_OUTPUT)`;
+  - `echo_render` → `lambda lines: json.dumps(output([entry(line, 1.0) for line in lines])).encode()` (the score literal is `1.0`, as in today's js `EchoDocker`);
+  - `fixture_dir` → `make_fixture_dir(tmp_path / "fixture", FIXTURE_FILES, "const a = 1;\n")`;
+  - `selection_target` → `code_check.js_complexity.executor`.
 
-  If #436 used another mechanism, use that instead.
-- **`no_git_env`.** The php and js copies are identical. If #436 kept it local, move it to `tests/code_check/conftest.py` as a non-autouse fixture. Each selection module opts in with `pytestmark`.
-- **`EchoDocker`.** If #436 kept it local, move it to `support.py`. Its constructor takes a `render(lines) -> bytes` callable. Calls whose `args[0]` is not `"docker"` must still pass through to the real `subprocess.run`, saved at import time.
-- **`_touch` and `_git`.** Do the same as #436 did for php. If php kept them local, js keeps them local.
+  The local `docker`/`fixture_dir` in today's modules shadow the conftest ones, so the suite stays green in this commit.
 
 ## Files to Change
-- `python/tests/code_check/js_complexity/sample_output.py` — gains `FIXTURE_FILES` and `FIXTURE_OUTPUT`, if needed
-- `python/tests/code_check/js_complexity/conftest.py` — new, holding the js `docker`/`fixture_dir` defaults, if needed
-- `python/tests/code_check/conftest.py` — `no_git_env`, if not already shared
-- `python/tests/code_check/support.py` — `EchoDocker`, if not already shared
+- `python/tests/code_check/js_complexity/sample_output.py` — gains `FIXTURE_FILES` and `FIXTURE_OUTPUT`
+- `python/tests/code_check/js_complexity/conftest.py` — new, the four provider fixtures
+- `python/tests/code_check/js_complexity/test_executor.py` — imports the moved data

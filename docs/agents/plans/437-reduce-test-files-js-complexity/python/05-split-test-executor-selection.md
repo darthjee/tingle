@@ -1,13 +1,18 @@
 # Split test_executor_selection.py
 
-Replace `js_complexity/test_executor_selection.py` (371 lines) with two modules. Neither may ever get `fake_git`: they run real git under `no_git_env`.
+Split `js_complexity/test_executor_selection.py` (371 lines) into two modules, matching php. Neither may ever get `fake_git`: they run real git under `no_git_env`.
 
-- `test_executor_selection_filters.py`: `--exclude`, `--no-default-excludes`, minified bundles (with its local `_write_config` replaced by `support.write_config`), `--ignore`/`--include`.
-- `test_executor_selection_paths.py`: `.gitignore` (with the `repo` fixture), filter order, single-file `<path>`, symlinks, `test_default_excludes_constant_is_used`.
+- `test_executor_selection.py` (kept, trimmed): `--exclude`, `--no-default-excludes`, minified bundles, `--ignore`/`--include`, single-file `<path>`, symlinks, `test_default_excludes_constant_is_used`.
+- `test_executor_selection_gitignore.py` (new): `.gitignore` (with the `repo` fixture) and filter order.
 
-The modules keep a local `docker` fixture that installs `EchoDocker` (shared or local, per step 02). It deliberately shadows the conftest `docker`, because git calls must reach the real `subprocess.run`. `_run(*args)` becomes `run_exit_code(CheckJsComplexity, [*args, "--image", "img"])`. The `needs_git` skipif marker and `REAL_RUN` stay in the modules that use them. Opt in to `no_git_env` with `pytestmark` if it moved to conftest.
+Changes in both:
+
+- Drop the local `EchoDocker` and `docker`; tests take the shared `echo_docker` instead (`docker.stdin()` → `echo_docker.stdin()`). The `echo_render` provider from step 02 reproduces today's output.
+- Keep `no_git_env` local in each module, as php does, but non-autouse: `pytestmark = pytest.mark.usefixtures("no_git_env")`.
+- `_run(*args)` becomes `run([*args, "--image", "img"])` (php uses an `IMAGE_ARGS` constant; either is fine).
+- The minified-bundle tests replace their local `_write_config` with `support.files.write_config`.
+- `_touch` stays local where used. `_git`, `REAL_RUN` and `needs_git` move with the gitignore tests.
 
 ## Files to Change
-- `python/tests/code_check/js_complexity/test_executor_selection.py` — deleted
-- `python/tests/code_check/js_complexity/test_executor_selection_filters.py` — new
-- `python/tests/code_check/js_complexity/test_executor_selection_paths.py` — new
+- `python/tests/code_check/js_complexity/test_executor_selection.py` — trimmed, scaffolding removed
+- `python/tests/code_check/js_complexity/test_executor_selection_gitignore.py` — new

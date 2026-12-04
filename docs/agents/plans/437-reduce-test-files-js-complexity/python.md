@@ -5,16 +5,21 @@ Issue: [437-reduce-test-files-js-complexity.md](../../issues/437-reduce-test-fil
 ## Overview
 
 Port `js_complexity/test_executor.py`, `test_executor_config.py`, `test_executor_selection.py` and `test_executor_sfc.py` to the shared helpers from #436:
-- plain helpers come from `tests/code_check/support.py`;
-- fixtures come from `tests/code_check/conftest.py`.
+- plain helpers come from the `tests/code_check/support/` package (`cli`, `docker`, `fakes`, `files`);
+- fixtures come from `tests/code_check/conftest.py`, fed by provider fixtures in a new `js_complexity/conftest.py`.
 
-The three oversized modules are then split by their existing comment banners. Test names, assertions and production coverage stay unchanged.
+The three oversized modules are then split into php's layout (`errors`, `merge`, `wiring`, `config`, `end_to_end`, `docker_failures`, `gate`, `selection`, `selection_gitignore`), plus a js-only `details` module. Test names, assertions and production coverage stay unchanged.
 
 ## Context
 
-- #436 must be merged first. It creates `support.py` with `run_exit_code`, `make_fixture_dir`, `FakeDocker`, `install_docker`, `write_config`, `config_path`, `cli_options` and the fixture file lists. It also adds the non-autouse `docker`, `no_docker`, `fake_git` and `selection_spy` fixtures to `conftest.py`.
-- For the php twin of every js module, #437 makes the same choices #436 made (module names, how sections were mapped, what stayed local).
-- Sizes on `main` at 668da25:
+- #436 is merged (a07b4df). What it delivered, and the js target for every banner, are in the issue file.
+- Key signatures:
+  - `run_exit_code(args, executor=...)`; bind once per module with `run = partial(run_exit_code, executor=CheckJsComplexity)`.
+  - `make_fixture_dir(root, names, content)`; `root` is the fixture folder itself.
+  - `write_config(content)`, `config_path()`, `cli_options(**overrides)`.
+  - `docker.configure(...)`, `docker.get()`, `docker.state`; `echo_docker.stdin()`; `fake_git["calls"]`/`["result"]`.
+- Reference implementation: the php modules under `python/tests/code_check/php_complexity/` and `php_complexity/conftest.py`.
+- Sizes on `main` at a07b4df:
 
   | Module | Lines |
   | --- | --- |
@@ -23,12 +28,10 @@ The three oversized modules are then split by their existing comment banners. Te
   | `test_executor_selection.py` | 371 |
   | `test_executor_sfc.py` | 94 |
 
-- The full design, with the target modules for every banner and the pinned edge cases, is in the issue file.
-
 ## Steps
 
-- [01 — Baseline and #436 check](python/01-baseline-and-436-check.md)
-- [02 — Shared and per-language scaffolding](python/02-shared-scaffolding.md)
+- [01 — Baseline](python/01-baseline-and-436-check.md)
+- [02 — Per-check scaffolding](python/02-shared-scaffolding.md)
 - [03 — Split test_executor.py](python/03-split-test-executor.md)
 - [04 — Split test_executor_config.py](python/04-split-test-executor-config.md)
 - [05 — Split test_executor_selection.py](python/05-split-test-executor-selection.md)
@@ -42,9 +45,7 @@ The three oversized modules are then split by their existing comment banners. Te
 
 ## Notes
 
-- Pure refactor. Do not rename test classes or functions, and do not delete or weaken any assertion.
-- Atomic commits:
-  - one commit for any `support.py`/`conftest.py` additions, placed first so a rebase against #438/#439 stays isolated;
-  - then one commit per original module.
-- If #436 is not merged when work starts, stop. This issue depends on it.
-- Risk: #438/#439 may add to `support.py`/`conftest.py` in parallel. Whichever PR lands second rebases and removes any duplicate it introduced.
+- Pure refactor. Do not rename test classes or functions, and do not delete or weaken any assertion. Renaming a fixture parameter (`docker` → `echo_docker` in the selection modules) is allowed.
+- Do not touch `tests/code_check/conftest.py`, `tests/code_check/support/` or any other check's tests.
+- Atomic commits: one for step 02, then one per original module (steps 03–06). Steps 03 and 04 both feed `errors`, `merge`, `wiring` and `config`: step 03 creates them, step 04 appends.
+- Risk: #438/#439 run in parallel and may also add per-check conftests. They touch other packages, so conflicts are unlikely; whichever lands second rebases.

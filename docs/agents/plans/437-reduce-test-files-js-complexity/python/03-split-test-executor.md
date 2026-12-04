@@ -1,31 +1,36 @@
 # Split test_executor.py
 
-Replace `js_complexity/test_executor.py` (759 lines) with seven modules, one per banner group. Remove its local `fake_git`, `_run`, `no_docker`, `FakeDocker`, `fixture_dir` and `docker`. Every module that used the autouse `fake_git` gets `pytestmark = pytest.mark.usefixtures("fake_git")`. `_run(args)` becomes `run_exit_code(CheckJsComplexity, args)`.
+Delete `js_complexity/test_executor.py` (759 lines) and distribute its tests. Drop its local `fake_git`, `_run`, `no_docker`, `FakeDocker`, `fixture_dir` and `docker`; the conftest fixtures replace them. Every target module gets `pytestmark = pytest.mark.usefixtures("fake_git")` and `run = partial(run_exit_code, executor=CheckJsComplexity)`; `_run(args)` becomes `run(args)`.
 
 | Lines today | Target |
 | --- | --- |
-| help/usage errors, `_merge`, `_selection_options` (47–165) | `test_executor_contract.py` |
-| path and image, nothing selected (167–285) | `test_executor_run.py` |
-| end to end (286–455), plus `test_print_header` | `test_end_to_end_js.py` |
-| Docker failures (455–540) | `test_executor_docker_failures.py` |
-| duplication (jscpd) (540–591) | `test_executor_duplication.py` |
-| details (escomplex) (591–704) | `test_executor_details.py` |
-| gate (704–750) | `test_executor_gate.py` |
+| help and usage errors (47–100) | `test_executor_errors.py` (new) |
+| `_merge`/`_selection_options` tests (100–165) | `test_executor_merge.py` (new) |
+| path and image (167–207) | `test_executor_errors.py` |
+| nothing selected, gitignore consultation (208–273) | `test_executor_wiring.py` (new) |
+| `test_broken_config_file_is_skipped_with_no_config` (274) | `test_executor_config.py` (`--no-config` banner) |
+| end to end (286–455, minus scaffolding) | `test_executor_end_to_end.py` (new) |
+| Docker failures (455–540) | `test_executor_docker_failures.py` (new) |
+| duplication (jscpd) (540–591) | `test_executor_end_to_end.py` |
+| details (escomplex) (591–704) | `test_executor_details.py` (new) |
+| gate (704–749) | `test_executor_gate.py` (new) |
+| `test_print_header` (750) | `test_executor_config.py` (header banner) |
 
 Pinned:
 
-- `DETAIL_FUNCTIONS`, `_fn_line` and `_details_out` stay local to `test_executor_details.py`.
-- `test_jscpd_warning_comes_before_escomplex` stays in `details`.
+- Keep the banner comments in the targets, in php's order.
+- `DETAIL_FUNCTIONS`, `_fn_line` and `_details_out` stay local to `test_executor_details.py`; `_details_out` calls `run`. `test_jscpd_warning_comes_before_escomplex` stays there too.
 - `test_gitignore_is_consulted_by_default` and `test_no_gitignore_does_not_consult_git` take `fake_git` as a parameter to read `["calls"]`.
 - `test_docker_not_on_path` keeps mutating `docker.state["which"]`.
-- Keep each module's docstring header, noting that HOME is isolated by the conftest.
+- Each new module gets a one-line docstring like its php twin.
 
 ## Files to Change
 - `python/tests/code_check/js_complexity/test_executor.py` — deleted
-- `python/tests/code_check/js_complexity/test_executor_contract.py` — new
-- `python/tests/code_check/js_complexity/test_executor_run.py` — new
-- `python/tests/code_check/js_complexity/test_end_to_end_js.py` — new
-- `python/tests/code_check/js_complexity/test_executor_docker_failures.py` — new
-- `python/tests/code_check/js_complexity/test_executor_duplication.py` — new
+- `python/tests/code_check/js_complexity/test_executor_errors.py` — new
+- `python/tests/code_check/js_complexity/test_executor_merge.py` — new
+- `python/tests/code_check/js_complexity/test_executor_wiring.py` — new
+- `python/tests/code_check/js_complexity/test_executor_end_to_end.py` — new
 - `python/tests/code_check/js_complexity/test_executor_details.py` — new
+- `python/tests/code_check/js_complexity/test_executor_docker_failures.py` — new
 - `python/tests/code_check/js_complexity/test_executor_gate.py` — new
+- `python/tests/code_check/js_complexity/test_executor_config.py` — gains two tests
