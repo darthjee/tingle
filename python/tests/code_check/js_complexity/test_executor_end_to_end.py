@@ -118,6 +118,7 @@ def test_end_to_end_pulls_missing_image(fixture_dir, capsys, docker):
 
 # --- duplication (jscpd) ----------------------------------------------------------------
 
+
 @pytest.mark.parametrize(("duplication", "shown"), [({"lines": 22}, "22"), ({"lines": 0}, "0")])
 def test_dup_column_shows_the_duplicated_lines(fixture_dir, capsys, docker, duplication, shown):
     files = [entry("complex.ts", 10.0, duplication=duplication)]

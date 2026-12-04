@@ -18,6 +18,7 @@ run = partial(run_exit_code, executor=CheckJsComplexity)
 
 # --- details (escomplex) ----------------------------------------------------------------
 
+
 DETAIL_FUNCTIONS = [
     {"name": f"f{i}", "line": i, "cyclo": i, "sloc": 2 * i} for i in range(1, 8)
 ]
