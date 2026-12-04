@@ -72,8 +72,10 @@ Other findings:
 - **Untrusted text:** catalog text, `module.json` metadata and file names are
   printed with every control character (C0, DEL, C1) replaced with `?` (see
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).
-  The text of `short_help` follows
-  [#388](https://github.com/darthjee/tingle/issues/388).
+  The `short_help` of a command is already sanitized by the map reader: every
+  control character is replaced with `?` at read time (see the
+  [map reading contract](README.md#map-reading-contract),
+  [#388](https://github.com/darthjee/tingle/issues/388)).
 - **Stability:** this human format is not a stable interface and may change. A
   machine-readable form, if it comes later, applies to `list`, `show` and
   `check` together.

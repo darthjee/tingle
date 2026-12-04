@@ -164,7 +164,12 @@ the [name checks](README.md#naming): the hub must not gain a sourced
 dependency, and [`architecture.md`](../../architecture.md) allows no shared
 internal library without a clear, recurring need. `tingle module list` and the
 install checks use the copy in `module.sh`, so there are exactly two copies in
-total: the hub's and `module.sh`'s.
+total: the hub's and `module.sh`'s. Both carry the raw NUL pre-check at the top
+of `read_command_map` (`IFS= read -r -d '' _nul < "$1"`, which makes the
+function print nothing for a file that holds a NUL byte), and the same stricter
+program, so the copies stay byte-identical
+([#388](https://github.com/darthjee/tingle/issues/388), see
+[Minimum `jq` version](README.md#minimum-jq-version)).
 
 The copies of `JQ_MAP_PROGRAM`, `read_command_map`, `module_name_is_valid`,
 `command_name_is_valid` and `command_path_is_safe` are **byte-identical** in the
@@ -386,11 +391,23 @@ reject as `not a valid command map` (see the
 the loader about `short_help`, which the loader replaces with
 `(no description)`.
 
-> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
+The shared reader's rules
+([#388](https://github.com/darthjee/tingle/issues/388)) therefore refuse a map
+at install, with the existing "not a valid command map" refusal and nothing
+written, when:
 
-> **Open question:** Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? (#388, see README.md#open-questions)
+- a command value is not an object;
+- `path`, `short_help` or `long_help` is neither absent, `null` nor a string;
+- a command name or a `path` holds a control character (C0 including NUL, DEL,
+  C1);
+- the file holds a raw NUL byte, on every `jq` version.
 
-> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
+A control character in `short_help` or `long_help` is **not** a refusal: the
+reader has already replaced it with `?`, so the check sees the sanitized text.
+The "empty `short_help`" refusal of the table below applies to what the reader
+returns. The install check reads the map through the same `read_command_map`
+as the loader, so the install side and the loader cannot disagree on what a
+valid map is.
 
 **2. Names.** The module name is the `name` key of `module.json`, at the root
 of the tree. A missing `module.json`, one that does not parse (a folder of that
@@ -1057,6 +1074,13 @@ These tests run in the [shell test harness](README.md#test-harness).
 
 - Valid module: code and map both present, the map written last.
 - Invalid JSON: nothing written.
+- Map refusals of the shared reader, each refused with nothing written (on `jq`
+  1.6, 1.7.1, 1.8.1 and 1.8.2, and bash 3.2 and 5.2): a command value that is
+  not an object; a number, boolean, array or object in `path`, `short_help` or
+  `long_help`; a `\u0000`, ESC, DEL or C1 character in a command name or in
+  `path`; a raw NUL byte (probes X01 to X04).
+- A control character in `short_help` or `long_help` is not a refusal: the map
+  installs, and the help text read from it holds `?` in its place.
 - Reserved module name: refused, the message names the collision, nothing
   written.
 - Module name failing the pattern: refused.
