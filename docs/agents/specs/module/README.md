@@ -1166,7 +1166,7 @@ status to the module with no wrapper process.
 
 | Condition | stderr line |
 |---|---|
-| invalid module name | `Warning: skipping command map '<file>': module name '<module>' is not valid.` |
+| invalid module name | `Warning: skipping command map '<file>': module name '<module>' is not valid.` (printed by the vendor loop before the sort, with every control character of `<file>` and `<module>` replaced with `?`) |
 | any other vendor defect | `Warning: skipping command map '<file>': <reason>.` |
 | core map invalid (exit 1) | `Error: failed to parse '<file>' as JSON.` |
 | no core map at all (exit 1) | `Error: no command mapping files found in <commands dir>` |
@@ -1175,7 +1175,7 @@ status to the module with no wrapper process.
 
 | `<reason>` | Meaning |
 |---|---|
-| `not a valid command map` | the file does not parse, holds trailing garbage or several JSON documents, is not a single object, or cannot be read |
+| `not a valid command map` | the file does not parse, holds trailing garbage, several JSON documents or a raw NUL byte, is not a single object, cannot be read, or breaks a [field rule](#map-reading-contract) (a non-object command value, a non-string `path`, `short_help` or `long_help`, or a control character in a command name or `path`) |
 | `invalid or reserved command name '<name>'` | a key fails `command_name_is_valid` (including the empty string) |
 | `redefines core command '<name>'` | a core map registered the name |
 | `redefines module command '<name>'` | an earlier vendor map registered the name |

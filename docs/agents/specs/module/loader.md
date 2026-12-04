@@ -50,7 +50,7 @@ have opposite failure policies.
 ```bash
 shopt -s nullglob
 core_files=("$COMMANDS_DIR"/*.json)
-vendor_files=("$COMMANDS_DIR"/vendor/*.json)
+vendor_candidates=("$COMMANDS_DIR"/vendor/*.json)
 shopt -u nullglob
 
 if [ ${#core_files[@]} -eq 0 ]; then
@@ -58,10 +58,25 @@ if [ ${#core_files[@]} -eq 0 ]; then
     exit 1
 fi
 
-# Deterministic order. set -f keeps the file names from being globbed again.
+# Vendor file names: an invalid module name is warned about and dropped before
+# the sort, so no name that holds a newline ever reaches it.
+vendor_files=()
+for cmd_file in ${vendor_candidates[@]+"${vendor_candidates[@]}"}; do
+    module="${cmd_file##*/}"
+    module="${module%.json}"
+    if module_name_is_valid "$module"; then
+        vendor_files+=("$cmd_file")
+    else
+        # The file name is printed with every control character replaced with ?.
+        echo "Warning: skipping command map '${cmd_file//[[:cntrl:]]/?}': module name '${module//[[:cntrl:]]/?}' is not valid." >&2
+    fi
+done
+
+# Deterministic order: byte order of the file names, in every locale.
+# set -f keeps the file names from being globbed again.
 set -f
-IFS=$'\n' core_files=($(printf '%s\n' "${core_files[@]}" | sort))
-IFS=$'\n' vendor_files=($(printf '%s\n' ${vendor_files[@]+"${vendor_files[@]}"} | sort))
+IFS=$'\n' core_files=($(printf '%s\n' "${core_files[@]}" | LC_ALL=C sort))
+IFS=$'\n' vendor_files=($(printf '%s\n' ${vendor_files[@]+"${vendor_files[@]}"} | LC_ALL=C sort))
 unset IFS
 set +f
 
@@ -80,10 +95,27 @@ done
 - No core map is a release bug and stays fatal. No vendor map is not an error:
   no message is printed.
 - Each matched file is read exactly once. An oddly named file never changes how
-  another map is loaded. The one known exception is a vendor file name that
-  holds a newline: the sort splits it, and the second part, a relative path, is
-  read from the current working directory as a vendor map
-  ([deviation 23](README.md#deviations-from-364)).
+  another map is loaded.
+- **Both sorts run as `LC_ALL=C sort`**
+  ([#388](https://github.com/darthjee/tingle/issues/388)). The order is the
+  byte order of the file names, `.json` included, so `a-b.json` sorts before
+  `a.json`, and the winner of a collision is the same on every machine and
+  locale. The `LC_ALL=C` is an environment prefix of `sort`: it adds no
+  process.
+- **The vendor loop validates every module name before the sort**
+  ([#388](https://github.com/darthjee/tingle/issues/388),
+  [deviation 23](README.md#deviations-from-364)). A file name that fails
+  `module_name_is_valid` is warned about and dropped, with the same warning
+  text as before, and only valid names are sorted. A valid module name holds no
+  newline, so a line of the sort is always one whole, valid file name, and
+  nothing is ever read from the current working directory. The invalid name is
+  the only text in a loader warning that can hold a control character, so the
+  file name (and the module name) is printed with every control character
+  replaced with `?`. The warnings of invalid names come out before the sort, in
+  glob order. This is the only module-name check of the loader:
+  [`register_vendor_map`](#register_vendor_map) receives valid names only. The
+  core loop only gains `LC_ALL=C`, because core file names come with the
+  release.
 - `core_count` is assigned once, between the two loops. Indices below it are
   core commands; the rest are vendor commands. Only the vendor loop and the
   help output read it.
@@ -95,11 +127,20 @@ This block was checked on bash 3.2.57 and 5.2.15: see
 [B](technical-checks.md#b-bash-primitives) (the sort with and without `set -f`),
 [D2](technical-checks.md#d2-set--u-and-empty-arrays) (empty arrays),
 [D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name) (odd file
-names) and [S](technical-checks.md#s-sort-and-glob-order) (sort order).
+names) and [S](technical-checks.md#s-sort-and-glob-order) (sort order). The
+`LC_ALL=C` prefix and the filtering loop were
+verified in the prototype of
+[#388](https://github.com/darthjee/tingle/issues/388) (macOS bash 3.2.57, with
+`vendor/x<newline>evil.json`, `vendor/Bad.json` and a planted `./evil.json`: both
+invalid names warned as `vendor/x?evil.json`, `evil.json` not read, valid names
+in the order `a-b a a0 ab b`). The exact spelling of the control-character
+replacement (`${var//[[:cntrl:]]/?}` above) was **not** checked: it must be
+verified on bash 3.2 and 5.2, under a UTF-8 locale too, when the loader is
+written, and replaced by an equivalent form if it fails.
 
-> **Open question:** Is the sort order of the maps pinned to one locale (for example `LC_ALL=C`), so that the winner of a collision is the same on every machine? (#388, see README.md#open-questions)
-
-> **Open question:** How is a vendor file name that holds a newline handled, given that the sort splits it and a map can be read from the current working directory? (#388, see README.md#open-questions)
+The [naming checks](README.md#naming) match ASCII only, whatever the locale, so
+a bracket range in them must not follow the locale's collation. The loader
+implementation makes that hold (see the [README](README.md#naming)).
 
 Every vendor map that is present is loaded, subject to the skip rules of
 [`register_vendor_map`](#register_vendor_map). There is no disabled state:
@@ -117,9 +158,17 @@ program and its output are in the README's
 - one `jq -s -j` process per map file;
 - NUL-terminated fields: the header `ok`, then name, `path`, `short_help` and
   `long_help` for each command;
-- no output at all for a file that is not exactly one JSON object, with one
-  known exception for a raw NUL byte below `jq` 1.8.2
-  ([deviation 22](README.md#deviations-from-364)).
+- no output at all for a file that is not exactly one JSON object, that breaks
+  a field rule, or that holds a raw NUL byte. A bash-builtin pre-check
+  (`IFS= read -r -d '' _nul < "$1"`) refuses the raw NUL byte on every `jq`
+  version, with no added process
+  ([deviation 22](README.md#deviations-from-364),
+  [#388](https://github.com/darthjee/tingle/issues/388));
+- the field rules, enforced inside the `jq` program: a command value must be an
+  object; `path`, `short_help` and `long_help` are absent, `null` (both `""`) or
+  strings; a control character in a command name or `path` refuses the map;
+  control characters in the help texts become `?` (`long_help` keeps newline and
+  tab). No field can hold a NUL, so the framing cannot shift.
 
 The loader replaces `jq empty`, `keys_unsorted[]` and the per-field `jq` calls
 with it. It runs at most one `jq` process per map file, whatever the number of
@@ -127,10 +176,6 @@ commands: 3 per hub invocation with the released maps, against 24 today
 ([P](technical-checks.md#p-process-count)). Bash 3.2 reading the stream is
 checked in [B](technical-checks.md#b-bash-primitives), and the reader on several
 `jq` versions in [R](technical-checks.md#r-reader-matrix).
-
-> **Open question:** How is a map handled whose key or value holds a NUL character (`\u0000` is legal JSON and shifts the field framing)? (#388, see README.md#open-questions)
-
-> **Open question:** Is a map file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, refused, or accepted as a known limitation? (#388, see README.md#open-questions)
 
 ## `append_command`
 
@@ -183,7 +228,14 @@ fatal, while today they load. See
 [deviation 5](README.md#deviations-from-364) and
 [D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub).
 
-> **Open question:** Must `path`, `short_help` and `long_help` be strings, may they hold newlines or other control characters, and what happens to a command whose value is not an object? (#388, see README.md#open-questions)
+The field rules of the [map reading contract](README.md#map-reading-contract)
+apply to core maps too
+([#388](https://github.com/darthjee/tingle/issues/388)). A core map that breaks
+one (a non-object command value, a non-string field, a control character in a
+command name or `path`) has no `ok` header, so it is fatal with the unchanged
+message `Error: failed to parse '<file>' as JSON.`. For core maps the rules are
+a release-time safety net: the released maps load byte for byte as before, and a
+test keeps it so.
 
 ## `register_vendor_map`
 
@@ -192,18 +244,21 @@ entry into local arrays first, and appends only when nothing failed. On the
 first failure it prints one warning on stderr, registers nothing from that map
 and returns 0. A module is never half loaded.
 
+The function receives only file names whose module name already passed
+`module_name_is_valid`: the [vendor loop](#the-two-loops) checks it before the
+sort
+([#388](https://github.com/darthjee/tingle/issues/388)), so a map with an
+invalid name costs no `jq` process and is never passed here.
+
 Validation order:
 
-1. **Module name.** The map's file name without `.json` must pass
-   `module_name_is_valid`. This runs before `jq`, so a map with an invalid name
-   costs no `jq` process.
-2. **Header.** `read_command_map` must produce `ok`.
-3. Then, for each command in the map's key order:
+1. **Header.** `read_command_map` must produce `ok`.
+2. Then, for each command in the map's key order:
    1. **Command name:** must pass `command_name_is_valid`.
    2. **Collision:** must not be registered already. A match below `core_count`
       is a core command; any other match is another module's command.
    3. **Path:** must pass `command_path_is_safe "<module>" "<path>"`.
-4. **Not empty.** The map must declare at least one command.
+3. **Not empty.** The map must declare at least one command.
 
 The three checks are defined in the README, under [Naming](README.md#naming)
 and [The `path` rule](README.md#the-path-rule). The warning texts are under
@@ -215,12 +270,9 @@ register_vendor_map() {
     local existing_index reason="" i
     local -a names=() paths=() shorts=() longs=()
 
-    module="$(basename "$cmd_file" .json)"
-
-    if ! module_name_is_valid "$module"; then
-        echo "Warning: skipping command map '$cmd_file': module name '$module' is not valid." >&2
-        return 0
-    fi
+    # The vendor loop has already checked the module name.
+    module="${cmd_file##*/}"
+    module="${module%.json}"
 
     {
         if ! IFS= read -r -d '' header || [ "$header" != "ok" ]; then
@@ -397,6 +449,15 @@ file: 3 `jq` calls with the released maps, against 6 today
 | Vendor command completion prints `__tingle_files__` | The existing sentinel fallback applies, unchanged. |
 | Integrity record of a module missing or corrupt | No effect: the loader never reads it. |
 | Core map not a valid command map | Exit 1 with the "failed to parse" error. |
+| A `\u0000` in a command name or in `path` | The map is not valid: a vendor map is skipped whole, a core map is fatal. |
+| A `\u0000` in `short_help` or `long_help` | Replaced with `?`; the map loads. |
+| ESC, DEL or a C1 character in `short_help` | Replaced with `?`; in `long_help` too (newline and tab are kept there). |
+| ESC, DEL or a C1 character in a command name or `path` | The map is not valid. |
+| A command value that is not an object, or a non-string `path`, `short_help` or `long_help` | The map is not valid (`null` and absent read as `""`). |
+| Unknown extra key in a command object | Ignored. |
+| Map file holds a raw NUL byte | The map is not valid, on every `jq` version. |
+| Vendor file name that holds a newline, for example `x<newline>evil.json` | Warned about (file name shown with `?`) and dropped before the sort; nothing is read from the current working directory. |
+| Collision between two vendor maps under glibc `en_US.UTF-8` | The same winner as under `LC_ALL=C`: the first map in byte order of the file names. |
 | No core map | Exit 1 with "no command mapping files found". |
 
 ## Tests
@@ -438,6 +499,38 @@ Registration:
   meaningful on macOS or a system with a similar collation.
 - A vendor file name holding glob characters does not change how other maps
   load (added by these specs).
+
+Map reading edge cases
+([#388](https://github.com/darthjee/tingle/issues/388)). The reader rows run on
+`jq` 1.6, 1.7.1, 1.8.1 and 1.8.2, and the shell cases on bash 3.2 and 5.2. The
+prototypes were checked on `jq` 1.8.1 and bash 3.2.57 only, so none of this
+matrix has been run yet; in particular, `index([$c])` on arrays must be checked
+on `jq` 1.6.
+
+- `\u0000` in a command name, in `path`, in `short_help` and in `long_help`:
+  the first two refuse the map, the other two give `?`.
+- ESC, DEL and a C1 character in each of the four fields: refused in a name and
+  in `path`, replaced with `?` in the help texts.
+- A number, boolean, array or object in `path`, `short_help` and `long_help`
+  (one case per type and field): the map is refused. `null` and an absent field
+  read as `""`.
+- A command value that is a string, number, boolean, array or `null`: the map
+  is refused.
+- An unknown extra key in a command object: ignored.
+- `long_help` keeps its newlines and tabs; `short_help` loses them (`?`).
+- A raw NUL byte (probes X01 to X04): the map is refused on every `jq` version.
+- Sort: under glibc `en_US.UTF-8`, the vendor order of `a`, `a-b`, `a0`, `ab`,
+  `b` matches `LC_ALL=C`, and a collision between two of them has the same
+  winner as under `C`.
+- Name checks: `module_name_is_valid` and `command_name_is_valid` reject
+  upper-case and non-ASCII names under `en_US.UTF-8`.
+- A vendor file name with a newline, next to `vendor/Bad.json` and a map planted
+  in the working directory: both invalid names are warned about (`?` in place of
+  the newline), the planted map is not read, and the valid maps load in byte
+  order.
+- Process count unchanged (P): one `jq` per map, and the NUL check adds none.
+- The three released core maps produce the same output as with the previous
+  program.
 
 Help, verbs, dispatch and `resolve`:
 
