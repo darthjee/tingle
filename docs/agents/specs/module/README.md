@@ -1021,7 +1021,11 @@ escaping of the names for the sort and no change of its separator.
 
 Reserved names:
 
-- **Hub verbs** `help`, `resolve` and `commands`: never a vendor command name.
+- **Hub verbs** `help`, `resolve` and `commands`: never a vendor command name,
+  and never a module name at install
+  ([#389](https://github.com/darthjee/tingle/issues/389), check 3 of the
+  [guard chain](install-guard.md#guard-chain)). The hub verbs are a fixed list,
+  as in `command_name_is_valid`.
 - **Core command names:** never a module name at install, and never a vendor
   command name (the loader's collision rule). The set is derived at runtime
   from the keys of `commands/*.json`. It is never a written-out list.
@@ -1033,9 +1037,13 @@ Reserved names:
 Module command names carry no stability promise from tingle. Modules that call
 each other do so as described in [Inter-module calls](#inter-module-calls).
 
-> **Open question:** Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? (#389, see README.md#open-questions)
-
 Rules:
+
+- **A hub verb as a module name is refused at install only.** The refusal text
+  is the one of check 3: `module name '<name>' is reserved`. The loader does not
+  skip a vendor map whose file name is a hub verb: such a map can only appear
+  when placed by hand, and its command names are still checked. The set of core
+  command names stays runtime-derived, while the hub verbs are a fixed list.
 
 - Both patterns match ASCII characters only, **whatever the caller's locale**.
   A `case` range such as `[a-z]` is not enough by itself: on macOS bash 3.2
@@ -1060,6 +1068,14 @@ Rules:
   checks it (see
   [install/module.sh interface](install-guard.md#the-map-reading-program),
   [#387](https://github.com/darthjee/tingle/issues/387)).
+
+Alternatives considered for a module named after a hub verb
+([#389](https://github.com/darthjee/tingle/issues/389)):
+
+| Alternative | Why not |
+|---|---|
+| Allow it | There is no dispatch conflict, because module names are not dispatched. But `tingle module show help` next to `tingle help` reads as an alias, and a module conventionally ships a command of its own name, which `command_name_is_valid` would then refuse anyway. |
+| Encode it in `module_name_is_valid` | The pattern check would then hold a word list, and the loader would start skipping such maps, which is a new loader rule for no gain. |
 
 Reference form of the two name checks:
 
@@ -1399,6 +1415,15 @@ Modules:
 
 ## Exit codes
 
+Statuses of `tingle module` and the install guard chain
+([#389](https://github.com/darthjee/tingle/issues/389)):
+
+| Status | Meaning |
+|---|---|
+| 0 | Success, `--help`, and every case the table below lists as 0. |
+| 1 | Any refusal or failure: every guard-chain check (0 to 11 and 2a), the drift guard, the lock being held, an unknown or invalid name for `remove`, `check` and `show`, drift found by `check`, a failed fetch, a failed write. |
+| 2 | Usage error, detected by `shell/module/main.sh` before anything else runs (see [Usage errors and help](#usage-errors-and-help)). |
+
 | Invocation | Status |
 |---|---|
 | hub: general help, `--help <cmd>`, `resolve <cmd>`, `commands` | 0 |
@@ -1406,21 +1431,35 @@ Modules:
 | hub: invalid core map, no core map, `jq` missing | 1 |
 | hub: dispatched command | the command's own status (the hub `exec`s it; see [Failure policies](#failure-policies)) |
 | hub: a skipped vendor map | does not change the status |
+| `tingle module --help`, `tingle module <subcommand> --help` | 0 |
+| `tingle module`: no subcommand, an unknown subcommand | 2 |
+| `tingle module <subcommand>`: an unknown option, a missing or unexpected argument, an invalid flag combination | 2 |
 | `tingle module list`: any result, including findings and no modules | 0 |
 | `tingle module install`: module installed | 0 |
-| `tingle module install`: any guard check fails | non-zero, nothing written |
-| `tingle module install --replace`: refused by the drift guard (no `--force`) | non-zero, nothing written |
-| `tingle module install --check` | the status the real run would have had, nothing written |
+| `tingle module install`: any guard check fails | 1, nothing written |
+| `tingle module install --replace`: refused by the drift guard (no `--force`) | 1, nothing written |
+| `tingle module install --check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing written |
 | `tingle module remove`: module or orphan half removed | 0 |
-| `tingle module remove`: unknown or invalid name | non-zero, nothing deleted |
-| `tingle module remove`: refused by the drift guard (no `--force`) | non-zero, nothing deleted |
-| `tingle module remove --check` | the status the real run would have had, nothing deleted |
+| `tingle module remove`: unknown or invalid name | 1, nothing deleted |
+| `tingle module remove`: refused by the drift guard (no `--force`) | 1, nothing deleted |
+| `tingle module remove --check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing deleted |
 | `tingle module check`: every checked module matches its record, or nothing installed | 0 |
-| `tingle module check`: drift, a missing or corrupt record, or an unknown or invalid name | non-zero |
+| `tingle module check`: drift, a missing or corrupt record, or an unknown or invalid name | 1 |
 | `tingle module show`: module installed or in the local catalog | 0 |
-| `tingle module show`: neither installed nor in the catalog | non-zero |
+| `tingle module show`: neither installed nor in the catalog | 1 |
 
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
+- `module_install_main` and `module_remove_main` exit only 0 or 1. Usage errors
+  never reach them, because `shell/module/main.sh` detects them first.
+- `tingle module check` uses one non-zero status (1) for drift, a missing or
+  corrupt record and an unknown name alike.
+- Status 2 for usage errors matches the argparse-based Python commands and the
+  POSIX convention. `tingle update` and `tingle linux` keep their current 1 (see
+  [Backward compatibility](#backward-compatibility)).
+
+| Alternative | Why not |
+|---|---|
+| 1 for everything, as `tingle update` and `tingle linux` do | Scripts could not tell "I called it wrong" from "tingle refused". `tingle module` is the first command designed for scripted use (`--replace` idempotent, no prompts), so the distinction matters. |
+| Distinct codes per refusal (drift, lock, collision, ...) | No consumer needs them. `--check` and the stderr text already say which check failed. The codes would become a frozen contract for every future check. Deferred, not reserved. |
 
 ## The `tingle module` surface
 
@@ -1456,10 +1495,108 @@ tingle module source list|add|remove      # #400
   parsing.
 - Long forms only, as in `tingle update`. There are no short forms.
 - A repeated flag (`--replace --replace`) is accepted and idempotent.
-- An unknown flag is a usage error. Its status and text belong to
-  [#389](https://github.com/darthjee/tingle/issues/389), together with `--help`
-  and completion (which now also covers `--replace`, `--force`, `--check`,
-  `check` and `show`).
+- An unknown flag is a usage error: status 2, with the text of
+  [Usage errors and help](#usage-errors-and-help).
+- A repeated `--path` with two different values is an unexpected argument
+  (status 2).
+
+### Usage errors and help
+
+All parsing and usage text live in `shell/module/main.sh`, which already owns
+"CLI parsing, usage text and its messages"
+([#389](https://github.com/darthjee/tingle/issues/389)). Messages follow
+`tingle update`'s form: `tingle module[ <sub>]: <message>`, then the relevant
+`usage:` lines, all on stderr.
+
+| Invocation | Output | Status |
+|---|---|---|
+| `tingle module` (no subcommand) | `tingle module: missing subcommand`, then the full usage block, on stderr | 2 |
+| `tingle module <unknown>` | `tingle module: unknown subcommand '<x>'`, then the full usage block, on stderr | 2 |
+| `tingle module <sub> --<unknown>` | `tingle module <sub>: unknown option '<x>'`, then `<sub>`'s usage lines, on stderr | 2 |
+| Missing required argument (`remove`, `show`, `install` with neither `--path` nor a name, `--path` with no value) | `tingle module <sub>: missing <what>`, then `<sub>`'s usage lines, on stderr | 2 |
+| Unexpected extra positional (`list x`, `remove a b`, `show a b`, `install a b`, `install --path d a`) | `tingle module <sub>: unexpected argument '<x>'`, then `<sub>`'s usage lines, on stderr | 2 |
+| Invalid flag combination (`install --force` without `--replace`) | `tingle module install: --force requires --replace`, then usage, on stderr | 2 |
+| First version: `install <name>` before catalog support | `install by name is not supported yet` on stderr | 2 |
+| `tingle module --help` | Full usage block, one line per subcommand with a short description, on stdout | 0 |
+| `tingle module <sub> --help` | `<sub>`'s usage lines and one line per flag, on stdout | 0 |
+| `tingle --help module` | The hub's `long_help` for `module`, unchanged hub behaviour | 0 |
+
+- **`--help` wins.** If it appears anywhere before `--`, help is printed and
+  nothing else is validated or run, so `--help` with an unknown flag or a
+  missing argument still prints help and exits 0. After `--` it is a
+  positional argument.
+- **No aliases.** `tingle module help` is not a subcommand. It is an unknown
+  subcommand (status 2), because the surface allows no aliases (see
+  [Deferred](#deferred)).
+- **Invalid names are refusals.** An invalid module name given to `remove`,
+  `check` or `show` is a refusal (status 1), not a usage error: the argument is
+  well-formed CLI-wise. `remove -- --x` is a refusal for the same reason.
+- **Untrusted words.** Any user-supplied word echoed in a message (`<x>`) has
+  its control characters replaced with `?`, per
+  [Untrusted text on the terminal](#untrusted-text-on-the-terminal).
+- **Before anything runs.** Usage errors are detected before `install/module.sh`
+  is sourced, so a malformed call never takes the lock or touches the install
+  root.
+- The stream, status and structure above are normative. The exact wording of
+  the help descriptions is left to the implementation.
+
+| Alternative | Why not |
+|---|---|
+| Bare `tingle module` prints help and exits 0, like bare `tingle` | A script with an empty variable (`tingle module $action`) would succeed silently. The hub is the interactive entry point, and `tingle module` is a management command. |
+| `tingle module help` as a synonym of `--help` | Contradicts the no-aliases rule of [#381](https://github.com/darthjee/tingle/issues/381). |
+
+Tests (shell harness, both bash lanes): one test per row of the table, asserting
+status, stream and the first line of the message; `--help` precedence, and
+`--help` after `--`; a control character in an unknown subcommand or option is
+printed as `?`.
+
+### Completion
+
+`tingle module` ships `shell/module/completion.sh`
+([#389](https://github.com/darthjee/tingle/issues/389)), following the
+`complete` flow verb protocol of `shell/linux/completion.sh`: only committed
+words are inspected, there is no strict parsing, and the exit status is always
+0. It is called as `main.sh complete <words...> <cur>`.
+
+| Position | Suggestions |
+|---|---|
+| No committed word | the subcommands: `list install remove check show refresh source` |
+| `install` | `--check`, `--replace`, `--path`, and `--force` only once `--replace` is committed. A flag already committed is not offered again. No module names. |
+| `install ... --path` | `__tingle_files__` (native file and folder completion) |
+| `remove` | `--check`, `--force` (not repeated), and installed module names |
+| `check` | installed module names, minus those already committed |
+| `show` | installed module names |
+| `source` | `list add remove` |
+| `list`, `refresh`, after `--`, any other position | nothing |
+
+- **Installed module names** come from the file names of `commands/vendor/*.json`
+  and the folder names of `vendor/*/`. Their union covers orphan halves, which
+  `remove` cleans. Each name is kept only if it passes `module_name_is_valid`,
+  which excludes `.tingle-*` staging entries and any control character, and the
+  list is sorted with `LC_ALL=C`. No file is read or parsed.
+- An absent `commands/vendor/` or `vendor/` offers no names and prints no error.
+- **Deferred:** catalog names for `install` and `show`, and source names for
+  `refresh`, are explicitly deferred. The catalog and source formats belong to
+  [#400](https://github.com/darthjee/tingle/issues/400) and
+  [#401](https://github.com/darthjee/tingle/issues/401), and the existing rule
+  that completion never reads `sources/` or the cache stands. #400 and #401 may
+  extend `completion.sh` when they land.
+- `--help` is not offered, as in `linux`'s completion.
+- Completion only globs two folders: no `jq`, no hashing, no lock, no network,
+  no catalog or `sources/` read, and no module code run. It stays within the
+  "completion never runs module code" rule of the [loader](loader.md). No
+  control character from a hand-made file name reaches the terminal, because
+  every offered name passes `module_name_is_valid`.
+
+| Alternative | Why not |
+|---|---|
+| No `completion.sh` (native file completion everywhere) | `tingle module <TAB>` would list files of the current folder, which is wrong at every position except after `--path`. |
+| Read each map with `jq` to list names | Slower, runs `jq` on hand-placeable files at every TAB, and still could not offer more than the file name gives. |
+
+Tests (shell harness, both bash lanes): each row of the table, called as
+`main.sh complete <words...> <cur>`, including orphan halves, `.tingle-*`
+entries hidden, invalid names hidden, missing vendor folders, and exit 0 in
+every case.
 
 ### Replacement and the drift guard
 
@@ -1553,11 +1690,11 @@ Alternatives considered:
 - `remove --check` prints which halves would be deleted (map, folder) and any
   drift found, and deletes nothing.
 - The exit status is the one the real run would have had: 0 when it would
-  succeed, non-zero when it would be refused. `--check` without `--force`
+  succeed, 1 when it would be refused (2 for a usage error). `--check` without `--force`
   therefore reports drift as a refusal. `--check` with `--force` is allowed and
   reports what the forced run would do.
 - `install --check` on an installed module without `--replace` reports the
-  "already installed" refusal and exits non-zero.
+  "already installed" refusal and exits 1.
 
 `install --check` (a dry run) and the
 [`tingle module check`](#tingle-module-check) subcommand (the integrity check)
@@ -1600,9 +1737,13 @@ feature spec file of its own: this section is its spec.
   name prints `<name>: not installed`.
 - With no argument and nothing installed, it prints `no modules installed` and
   exits 0.
-- Exit status: 0 when every checked module matches its record. Non-zero on
-  drift, on a missing or corrupt record, or on an unknown or invalid name. The
-  exact codes belong to [#389](https://github.com/darthjee/tingle/issues/389).
+- Exit status: 0 when every checked module matches its record. 1 on drift, on a
+  missing or corrupt record, or on an unknown or invalid name (see
+  [Exit codes](#exit-codes)). A usage error exits 2 (see
+  [Usage errors and help](#usage-errors-and-help)): `check` takes only names
+  and `--help`, so any other option is an unknown option.
+- Completion offers the installed module names that are not already committed
+  (see [Completion](#completion)).
 - Read-only: it never writes and never fetches. It shares its re-hash routine
   with the drift guard of `install --replace` and `remove`. It never takes the
   [write lock](#write-lock)
@@ -1675,8 +1816,7 @@ protocol, the stale-lock rule and the rejected alternatives are in
   for:
   `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
   then `if no tingle operation is running, remove <lock> by hand`. The exit
-  status is non-zero; the exact status belongs to
-  [#389](https://github.com/darthjee/tingle/issues/389).
+  status is 1 (see [Exit codes](#exit-codes)).
 - **`tingle update`'s busy message is generalized**, since the holder may now be
   a module command:
   `another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
@@ -1711,7 +1851,10 @@ feature spec file of its own: this section is its spec. It replaces `show` in
     ambiguity rule of [#400](https://github.com/darthjee/tingle/issues/400),
     labelled as not the installed origin.
 - **Not installed but in the local catalog:** the catalog entry only.
-- **Neither:** refused, non-zero. `<source>/<name>` narrows the catalog lookup.
+- **Neither:** refused, status 1. `<source>/<name>` narrows the catalog lookup.
+- A missing name, or a second positional argument, is a usage error (status 2,
+  see [Usage errors and help](#usage-errors-and-help)). Completion offers the
+  installed module names (see [Completion](#completion)).
 - It never re-hashes, and never fetches or refreshes the catalog.
 - It shows the module's declared minimum tingle version (`min_tingle_version`
   in `module.json`, see [Compatibility](#compatibility)) when there is one,
@@ -1759,7 +1902,8 @@ Tests:
 - **Stability:** the message texts are normative for the specs and tests, but
   they are not a promise to scripts. The human format of `list`, `show` and
   `check` is **not** a stable interface. Exit statuses, which scripts may rely
-  on, belong to [#389](https://github.com/darthjee/tingle/issues/389).
+  on, are fixed in [Exit codes](#exit-codes)
+  ([#389](https://github.com/darthjee/tingle/issues/389)).
 
 Each feature spec holds the texts of its own subcommand:
 [module-install.md](module-install.md#messages),
@@ -2365,6 +2509,17 @@ differs only by the new `module` core command. See
 [Deviations from #364](#deviations-from-364) for the malformed core maps that
 are handled differently.
 
+### Usage status
+
+`tingle module` is new, so nothing existing changes: the hub, `tingle update`,
+`tingle linux` and the Python commands keep their statuses
+([#389](https://github.com/darthjee/tingle/issues/389)). Usage errors of
+`tingle module` exit 2, while those of `tingle update` and `tingle linux` exit 1
+(see [Exit codes](#exit-codes)). That difference is accepted, and those commands
+are not changed: aligning them would be a separate, user-visible change, not
+part of #364. The new check 3 rule (hub verbs) refuses no module that exists
+today, because none is installable yet.
+
 ### Module commands across releases
 
 - A module installed against one release keeps working after `tingle update`,
@@ -2816,9 +2971,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Hub verbs as module names | Is a module name that equals a hub verb (`help`, `resolve`, `commands`) refused at install? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | naming, install guard chain |
-| Exit codes and usage | Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | exit codes, `list`, `install`, `remove` |
-| `tingle module` completion | Does `tingle module` ship a `completion.sh`, and what does it suggest? | [#389](https://github.com/darthjee/tingle/issues/389) (CLI surface details) | `list`, `install`, `remove` |
 | Names claimed by skipped maps | Does the install collision check count the names declared by an installed map that the loader skips? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | install guard chain |
 | Source of skip reasons | How does `list` obtain the loader's skip reason without a second copy of the loader policy? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, loader |
 | Invalid-named leftovers | `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
@@ -2857,3 +3009,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | `install/module.sh` interface | Two orchestrators that exit (`module_install_main`, `module_remove_main`) and step and query functions that return (`module_snapshot`, `module_recover`, `module_rehash`, `read_command_map` and the name checks). Positional paths, and the request passed in `MODULE_*` globals set by `shell/module/main.sh`. The running orchestrator owns the EXIT trap. A byte-identical copy of the map reader, checked by a test. `module_rehash` returns 0, 1 or 2 and prints NUL-terminated records. `installer.sh`'s helper list is unchanged, and a release test checks the file is in the zip. See [install-guard.md](install-guard.md#installmodulesh-interface). | [#387](https://github.com/darthjee/tingle/issues/387) |
 | Enable and disable | Not required now: explicitly deferred, not rejected. No state is persisted and no on-disk format is reserved; a module is switched off by removing it and reinstalling it later. See [Enable and disable](#enable-and-disable). | [#380](https://github.com/darthjee/tingle/issues/380) |
 | Map reading edge cases | Five answers, all inside the map reader and the vendor loop. A stricter map program: a command value must be an object; `path`, `short_help` and `long_help` are absent, `null` or strings (anything else refuses the map); a control character in a command name or `path` refuses the map; `short_help` and `long_help` have control characters replaced with `?` (`long_help` keeps newline and tab); no field can hold a NUL. Both loops sort with `LC_ALL=C`, and the name checks match ASCII only. A raw NUL byte is refused on every `jq` by a bash-builtin pre-check in `read_command_map`, with no added process. The vendor loop drops invalid file names, with a warning, before the sort. Deviations 22 and 23 are resolved. See [Map reading contract](#map-reading-contract), [Minimum `jq` version](#minimum-jq-version), [Precedence](#precedence), [Naming](#naming) and [Untrusted text on the terminal](#untrusted-text-on-the-terminal). | [#388](https://github.com/darthjee/tingle/issues/388) |
+| CLI surface details | Three answers, all text in `shell/module/main.sh`, the guard chain and `completion.sh`. A hub verb (`help`, `resolve`, `commands`) is refused as a module name at install by check 3, install-only, with a fixed list. Statuses are 0 (success and `--help`), 1 (any refusal or failure) and 2 (usage error, detected by `main.sh` before `install/module.sh` is sourced); `--check` keeps the real run's status; the usage table covers no subcommand, an unknown subcommand or option, a missing or extra argument and `--help`. `tingle module` ships `completion.sh` with the subcommands, the flags, files after `--path` and installed module names (from a glob of the two vendor folders); catalog and source names are explicitly deferred to #400 and #401. No new implementation issue: the work lands in #395 to #397, #400, #401, #414 and #415 through the specs they implement. See [Naming](#naming), [Exit codes](#exit-codes), [Usage errors and help](#usage-errors-and-help), [Completion](#completion) and [install-guard.md](install-guard.md#guard-chain). | [#389](https://github.com/darthjee/tingle/issues/389) |

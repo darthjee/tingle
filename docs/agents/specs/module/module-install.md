@@ -35,9 +35,9 @@ The forms that install a module by name are described in
 | Part | Contract |
 |---|---|
 | Registration | a `module` entry in `commands/shell.json`, with `path` `shell/module/main.sh` and `short_help` and `long_help` written in the style of the existing entries |
-| `shell/module/main.sh` | thin dispatcher: reads the flow verb and forwards the rest of the arguments |
+| `shell/module/main.sh` | reads the flow verb, owns all CLI parsing, usage text and usage errors (see [Usage errors and help](README.md#usage-errors-and-help)), and forwards the rest to the subcommand |
 | `shell/module/executor.sh` | runs the subcommand, for `run` |
-| `shell/module/completion.sh` | argument completion, for `complete`, if the command has any |
+| `shell/module/completion.sh` | argument completion, for `complete` (see [Completion](README.md#completion)) |
 | `README.md` table | the new command is listed |
 
 - The tree follows the entrypoint convention of
@@ -49,12 +49,15 @@ The forms that install a module by name are described in
 - Because `module` is a core command, a vendor map that defines it is skipped,
   and a module named `module` is refused.
 
-> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
-
-Without a `completion.sh`, the completion hub offers its native file and folder
-completion for every argument. Completion now also has to cover `--replace`,
-`--force`, `--check`, `check` and `show`; it stays owned by
-[#389](https://github.com/darthjee/tingle/issues/389).
+`tingle module` **ships** `shell/module/completion.sh`
+([#389](https://github.com/darthjee/tingle/issues/389)). What it suggests is set
+in [README.md → Completion](README.md#completion). This feature
+creates it with the subcommand level and the `install` rows (`--check`,
+`--replace`, `--path`, `--force` once `--replace` is committed, and
+`__tingle_files__` after `--path`). It also creates `main.sh` with the full
+parser skeleton: no subcommand, an unknown subcommand and the top-level
+`--help`. Each later subcommand issue adds its own usage lines, help line and
+completion row.
 
 ## Usage
 
@@ -77,9 +80,26 @@ forms.
 
 In this feature's first version, `--path <dir>` is the only accepted form.
 `<dir>` is a local directory. A bare argument is
-refused with "install by name is not supported yet".
+refused with "install by name is not supported yet" (a usage error, status 2).
 [catalog.md](catalog.md#install-argument) adds install by name later, without
 changing `--path`.
+
+Usage errors ([#389](https://github.com/darthjee/tingle/issues/389)) are
+detected by `main.sh` before `install/module.sh` is sourced, print
+`tingle module install: <message>` and the `install` usage lines on stderr, and
+exit 2 (see [Usage errors and help](README.md#usage-errors-and-help)):
+
+| Case | Message |
+|---|---|
+| neither `--path` nor a name | `missing <dir>` |
+| `--path` with no value | `missing <dir>` |
+| a second positional argument, or `--path <dir>` together with a name | `unexpected argument '<x>'` |
+| `--force` without `--replace` | `--force requires --replace` |
+| an unknown option | `unknown option '<x>'` |
+| a bare name, in this first version | `install by name is not supported yet` |
+
+`install --help` prints the usage lines and one line per flag on stdout and
+exits 0. `--help` wins over every other check, before `--`.
 
 The module is installed into the folder of the running tingle.
 
@@ -227,7 +247,7 @@ usual. See the
 
 A write step that fails while the process is alive is
 [rolled back](install-guard.md#failed-write-and-rollback): the command exits
-non-zero and the install root is as it was before the run. Only a failure to
+1 and the install root is as it was before the run. Only a failure to
 delete `.tingle-old` at the very end (step 6) is a success with a warning.
 
 `install` takes the [lock](install-guard.md#lock) shared with `tingle update`
@@ -273,8 +293,8 @@ Refusals (stderr):
 | Case | Text |
 |---|---|
 | already installed | `tingle module install: <name> is already installed; use --replace to replace it` |
-| `--force` without `--replace` | `tingle module install: --force requires --replace` |
-| reserved name | `tingle module install: '<name>' is a reserved name` |
+| `--force` without `--replace` (a usage error: status 2, with the `install` usage lines after the message) | `tingle module install: --force requires --replace` |
+| reserved name (a core command name or a hub verb) | `tingle module install: module name '<name>' is reserved` |
 | command collision | `tingle module install: command '<cmd>' is already provided by <owner>` (`<owner>` is a module name or `core`) |
 | drift guard | `tingle module install: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to replace it anyway` |
 | invalid name | `tingle module install: invalid module name '<name>'` |
@@ -310,18 +330,22 @@ that owns the step.
 | Result | Status |
 |---|---|
 | Module installed | 0 |
-| Any guard check fails | non-zero, nothing written |
-| Refused by the drift guard (no `--force`) | non-zero, nothing written |
-| `--force` without `--replace` | non-zero, nothing written |
-| `--check` | the status the real run would have had, nothing written |
-| A write step fails | non-zero, rolled back, nothing written |
-| Lock held by a running process | non-zero, nothing written |
-| A folder is not writable | non-zero, nothing written |
+| `install --help` | 0, usage on stdout |
+| Any guard check fails (0 to 11 and 2a) | 1, nothing written |
+| Refused by the drift guard (no `--force`) | 1, nothing written |
+| `--force` without `--replace` | 2 (usage error, detected by `main.sh`), nothing written |
+| Missing argument, unexpected argument, unknown option, install by name in the first version | 2 (usage error), nothing written |
+| `--check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing written |
+| A write step fails | 1, rolled back, nothing written |
+| Lock held by a running process | 1, nothing written |
+| A folder is not writable | 1, nothing written |
 | Step 6 (deleting `.tingle-old`) fails | 0, with a warning on stderr |
 
-See [Exit codes](README.md#exit-codes).
-
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
+See [Exit codes](README.md#exit-codes)
+([#389](https://github.com/darthjee/tingle/issues/389)). `module_install_main`
+exits only 0 or 1: usage errors never reach it. It still refuses `--force`
+without `--replace` itself, with status 1, as a fail-closed guard against a
+caller bug.
 
 ## Edge cases
 
@@ -337,8 +361,11 @@ At command level:
 | Reinstall without a replacement request | Refused, also for the same version and zip hash. |
 | `--force` with no drift | Accepted; it has no effect. |
 | Repeated flag (`--replace --replace`) | Accepted, idempotent. |
+| `--path` repeated with two different values | Usage error: unexpected argument (2). |
+| `--help` with an unknown flag or a missing argument | Prints help and exits 0. After `--`, `--help` is a positional argument. |
+| A hub verb (`help`, `resolve`, `commands`) as the module name, with or without `--check` | Refused by check 3 (1), nothing written. |
 | `--check` combined with `--force` | Allowed; reports what the forced run would do. |
-| `--check` on an installed module without `--replace` | Reports the "already installed" refusal and exits non-zero. |
+| `--check` on an installed module without `--replace` | Reports the "already installed" refusal and exits 1. |
 | `--replace` with the same version and zip hash | Proceeds as a reinstall. With `--force`, this is the documented way to repair a drifted module. |
 | `--replace` over a module whose map the loader skips | The drift guard runs on its folder, then the module is replaced (the fix `list` points to). |
 | Install on a git checkout | The module files are untracked and git-ignored. |
@@ -371,7 +398,7 @@ These tests run in the [shell test harness](README.md#test-harness).
   when run through `tingle module install`.
 - A valid module: exit 0, code and map both present, and its commands
   registered on the next invocation.
-- A refused install: non-zero exit, nothing written.
+- A refused install: exit 1, nothing written.
 - A module name that collides with a core command, and a map whose command
   names collide with a core command or another module's command, are refused,
   using sets derived at runtime.
@@ -391,7 +418,20 @@ These tests run in the [shell test harness](README.md#test-harness).
 - `--replace` with a missing or corrupt record: refused; with `--force`:
   replaced.
 - `--replace` with only an extra run-time file: replaced (not drift).
-- `--force` without `--replace`: refused with the exact text.
+- `--force` without `--replace`: a usage error with the exact text and the
+  `install` usage lines on stderr, exit 2, nothing written.
+- Usage errors, one test per row of the
+  [usage table](README.md#usage-errors-and-help) that applies to `install`
+  (missing `--path` value or name, an extra positional, `--path` with a name, an
+  unknown option, install by name in the first version): exit 2, the message on
+  stderr, nothing written, and `install/module.sh` is never sourced. `install
+  --help` exits 0 on stdout, also when combined with an unknown flag.
+- A hub verb as the module name: refused by check 3 with
+  `module name '<name>' is reserved`, with `--check` too.
+- Completion for the `install` rows (see
+  [Completion](README.md#completion)): the flags, `--force` only after
+  `--replace`, no repeated flag, `__tingle_files__` after `--path`, and exit 0
+  in every case.
 - `--replace` with the same version and zip hash: reinstalled.
 - `--replace` from `--path` to install by name, and back: the origin in the
   record is updated.
@@ -411,10 +451,10 @@ These tests run in the [shell test harness](README.md#test-harness).
     `--replace` recovers then installs; `--check` prints
     `Would recover <name> from an interrupted replacement` and leaves the tree
     byte-identical;
-  - a failing step 2, 3, 4 or 5, on a fresh install and a replacement: non-zero
-    exit and a tree identical to before the run; a failing step 6: exit 0, the
+  - a failing step 2, 3, 4 or 5, on a fresh install and a replacement: exit 1
+    and a tree identical to before the run; a failing step 6: exit 0, the
     success line and the exact warning;
-  - a lock held by a live pid: the exact busy text, non-zero exit, nothing
+  - a lock held by a live pid: the exact busy text, exit 1, nothing
     written; a stale lock: cleared with a message and taken; `--check` creates
     no lock directory and reports a live lock;
   - for an install by name, the fetch step runs before the lock is taken;

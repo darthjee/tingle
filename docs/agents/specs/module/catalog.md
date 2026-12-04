@@ -309,7 +309,7 @@ download (`--proto =https --proto-redir =https`).
 | An entry's `version` is `latest` (in any casing) or another non-version | It fails the version pattern, so the entry is invalid and the whole index is rejected. |
 | An entry's `sha256` is in uppercase hex | Accepted: it is compared case-insensitively and stored in lowercase. A hash that is not exactly 64 hex characters is malformed. |
 | Index declares an unknown major `format` version | The whole index is rejected and the previous copy is kept. |
-| Some sources succeed and some fail | The successful sources are updated, and `refresh` **exits non-zero** so that scripts notice. |
+| Some sources succeed and some fail | The successful sources are updated, and `refresh` **exits 1** so that scripts notice. |
 | A cache file has no matching source file (the source was removed by hand) | It is ignored when the catalog is read, and deleted by the next `refresh`. |
 
 ### Install by name edge cases
@@ -478,7 +478,7 @@ These tests run in the [shell test harness](README.md#test-harness).
 - An uppercase `sha256` is accepted and stored in lowercase.
 - A `sha256` of 63 or 65 characters, or one that is not hex, rejects the whole
   index.
-- A partial failure exits non-zero, and the successful sources are updated.
+- A partial failure exits 1, and the successful sources are updated.
 - A cache file with no matching source is deleted.
 - A leftover temporary file from an interrupted refresh is removed.
 

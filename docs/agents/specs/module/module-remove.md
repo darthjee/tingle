@@ -25,6 +25,15 @@ Flags follow the [flag syntax](README.md#flag-syntax) set by
 [The `tingle module` surface](README.md#the-tingle-module-surface)
 ([#381](https://github.com/darthjee/tingle/issues/381)).
 
+Usage errors ([#389](https://github.com/darthjee/tingle/issues/389)) exit 2,
+detected by `shell/module/main.sh` before anything else runs, with the message
+and the `remove` usage lines on stderr (see
+[Usage errors and help](README.md#usage-errors-and-help)): a missing `<name>`
+(`tingle module remove: missing <name>`), a second positional argument
+(`unexpected argument '<x>'`) and an unknown option (`unknown option '<x>'`).
+`remove --help` prints the usage lines and one line per flag on stdout and exits
+0, and wins over every other check, before `--`.
+
 There is no confirmation prompt: the command is the consent. `remove` stays
 scriptable, needs no `/dev/tty`, and ignores `TINGLE_ASSUME_YES`.
 
@@ -62,7 +71,7 @@ check runs first, so a name such as `../x` never reaches a path.
 - A **half** is `commands/vendor/<name>.json` or `vendor/<name>/`.
 - Removal does not depend on the map being valid. A map the loader skips is
   removed like any other.
-- A refusal exits non-zero and deletes nothing.
+- A refusal exits 1 and deletes nothing.
 
 > **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
 
@@ -113,7 +122,7 @@ Before deleting anything, `remove` re-hashes `vendor/<name>/` against its
   counts as changed. Symlinks are never followed.
 - Extra (unrecorded) files are run-time files, not drift.
 - On drift without `--force`, `remove` refuses, lists the drifted files on
-  stderr (see [Messages](#messages)), deletes nothing, and exits non-zero.
+  stderr (see [Messages](#messages)), deletes nothing, and exits 1.
 - With `--force`, it removes the module. `--force` with no drift has no effect.
 - **Unlike `install --replace`**, a missing, corrupt, unknown-`format` or
   unsafe-path record does **not** require `--force`: the module is removed.
@@ -281,33 +290,47 @@ printed with every control character replaced with `?` (see
 | Result | Status |
 |---|---|
 | Module or orphan half removed | 0 |
-| Unknown name (neither half exists) | non-zero, nothing deleted |
-| Name failing the module name pattern | non-zero, nothing deleted |
-| Refused by the drift guard (no `--force`) | non-zero, nothing deleted |
-| `--check` | the status the real run would have had, nothing deleted |
-| Lock held by a running process | non-zero, nothing deleted |
-| A folder is not writable | non-zero, nothing deleted |
-| Deleting the map, or renaming the folder to `.tingle-trash`, fails | non-zero |
+| `remove --help` | 0, usage on stdout |
+| Missing name, extra positional argument, unknown option | 2, usage error, nothing deleted |
+| Unknown name (neither half exists) | 1, nothing deleted |
+| Name failing the module name pattern (also `remove -- --x`) | 1, nothing deleted |
+| Refused by the drift guard (no `--force`) | 1, nothing deleted |
+| `--check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing deleted |
+| Lock held by a running process | 1, nothing deleted |
+| A folder is not writable | 1, nothing deleted |
+| Deleting the map, or renaming the folder to `.tingle-trash`, fails | 1 |
 | Deleting `.tingle-trash` fails (step 3) | 0, with a warning on stderr |
 
-See [Exit codes](README.md#exit-codes).
-
-> **Open question:** Which non-zero statuses do `tingle module` and the install guard chain use, and what are the output and status of a missing argument, an unknown subcommand, no subcommand and `--help`? (#389, see README.md#open-questions)
+See [Exit codes](README.md#exit-codes)
+([#389](https://github.com/darthjee/tingle/issues/389)). `module_remove_main`
+exits only 0 or 1: usage errors never reach it. An invalid module name is a
+refusal (1), not a usage error, because the argument is well-formed CLI-wise.
 
 ## Completion
 
-> **Open question:** Does `tingle module` ship a `completion.sh`, and what does it suggest? (#389, see README.md#open-questions)
+After `remove`, completion suggests `--check`, `--force` (each not repeated) and
+the installed module names. Names include orphan halves, because `remove` cleans
+them: they come from the file names of `commands/vendor/*.json` and the folder
+names of `vendor/*/`, kept only when they pass `module_name_is_valid`, so
+`.tingle-*` staging entries and control characters never appear. See
+[README.md → Completion](README.md#completion)
+([#389](https://github.com/darthjee/tingle/issues/389)). The `remove` issue
+([#397](https://github.com/darthjee/tingle/issues/397)) adds its usage lines, its
+help line and its completion row.
 
 ## Edge cases
 
 | Case | Behaviour |
 |---|---|
-| Unknown name | Refused, non-zero exit, nothing deleted. |
+| Unknown name | Refused, exit 1, nothing deleted. |
+| `remove -- --x` | Refused as an invalid module name (1), not a usage error: after `--`, `--x` is a positional argument. |
+| No name, a second name, or an unknown option | Usage error (2), nothing deleted. |
+| `--help` with an unknown option or no name | Prints help, exits 0. |
 | Core command name, for example `update`, with no vendor half | Refused as unknown; nothing in the core is touched. |
 | Map with no folder, or folder with no map | The half that exists is removed. |
 | Interrupted after deleting the map | An orphan folder remains; [`list`](module-list.md) flags it, and `remove <name>` deletes it. |
 | Interrupted after renaming the folder to `.tingle-trash` | Nothing is registered; the next `install` or `remove` of the name deletes the trash folder. |
-| Step 2 (the rename to `.tingle-trash`) fails | Non-zero; an orphan folder remains whose record still matches, so a retry works without `--force`. |
+| Step 2 (the rename to `.tingle-trash`) fails | Exit 1; an orphan folder remains whose record still matches, so a retry works without `--force`. |
 | Step 3 (deleting `.tingle-trash`) fails | Success line, warning, exit 0. |
 | A replacement of the name was interrupted (only `.tingle-old`, no `vendor/<name>/`) | The recovery step rolls it back first; `remove` then removes the old module (or, with no map, the orphan folder). |
 | Another `install`, `remove` or `tingle update` holds the lock | Refused at once with the busy text; nothing deleted. |
@@ -330,7 +353,15 @@ These tests run in the [shell test harness](README.md#test-harness).
 
 - Removing a module deletes both the map and the code folder, the map first.
 - Removing an orphan map or an orphan folder deletes the half that exists.
-- Removing an unknown name: refused, non-zero exit, nothing deleted.
+- Removing an unknown name: refused, exit 1, nothing deleted.
+- Usage ([#389](https://github.com/darthjee/tingle/issues/389)): no name, two
+  names and an unknown option exit 2 with the exact first line on stderr and the
+  `remove` usage lines after it, deleting nothing; `remove --help` exits 0 on
+  stdout, also with an unknown option; `remove -- --x` exits 1.
+- Completion after `remove`: `--check`, `--force` (not repeated) and the
+  installed names, including an orphan map and an orphan folder; `.tingle-*`
+  entries and invalid names are hidden; absent vendor folders offer no names;
+  exit 0 in every case.
 - Removing a name that fails the module name pattern: refused, nothing deleted
   (added by these specs).
 - Unchanged module: removed with no prompt and no tty needed.
@@ -353,7 +384,7 @@ These tests run in the [shell test harness](README.md#test-harness).
     `vendor/.<name>.tingle-trash/`, then the trash folder is deleted;
   - a failing step 3 (through a `PATH` shim of `rm`): exit 0, the success line,
     the exact warning, and a `.tingle-trash` that the next run deletes;
-  - a failing step 2: non-zero, an orphan folder whose record matches, and a
+  - a failing step 2: exit 1, an orphan folder whose record matches, and a
     retry that succeeds without `--force`;
   - recovery before removal, for each recovery state of the install guard
     chain tests built on disk: `.tingle-old` with no folder is rolled back and
@@ -361,7 +392,7 @@ These tests run in the [shell test harness](README.md#test-harness).
     as an orphan folder; a lone `.tingle-new` or `.tingle-trash` is deleted;
     `--check` prints `Would recover <name> from an interrupted replacement` and
     leaves the tree byte-identical;
-  - lock: a lock held by a live pid gives the exact busy text, non-zero exit,
+  - lock: a lock held by a live pid gives the exact busy text, exit 1,
     nothing deleted; a stale lock is cleared with a message and taken;
     `--check` creates no lock directory and reports a live lock;
   - writability: a non-writable install root, `vendor/` or `commands/vendor/`
