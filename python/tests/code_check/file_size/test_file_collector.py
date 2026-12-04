@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import pytest
 
 from code_check.file_size.file_collector import FileCollector
-from code_check.file_size.git_ignore import GitIgnore, GitIgnored
+from tests.code_check.file_size.projects import make_tree, rel
 
 
 def test_collect_single_file_not_binary_returns_it(tmp_path):
@@ -113,229 +112,6 @@ def test_collect_skips_permission_denied_subdirectory(tmp_path):
     assert results == [tmp_path / "visible.py"]
 
 
-def _make_tree(root, *rel_paths):
-    for rel in rel_paths:
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x\n")
-
-
-def _rel(root, paths):
-    return {p.relative_to(root).as_posix() for p in paths}
-
-
-def test_collect_ignore_drops_unanchored_matches(tmp_path):
-    _make_tree(tmp_path, "a.test.js", "src/b.TEST.js", "src/c.js")
-
-    collector = FileCollector([], None, ignore=["*.test.js"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"src/c.js"}
-
-
-def test_collect_ignore_anchored_pattern(tmp_path):
-    _make_tree(tmp_path, "tests/fixtures/a.json", "tests/fixtures/x/b.json",
-               "lib/tests/fixtures/c.json", "tests/test_a.py")
-
-    collector = FileCollector([], None, ignore=["tests/fixtures/**"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {
-        "lib/tests/fixtures/c.json", "tests/test_a.py",
-    }
-
-
-def test_collect_ignore_is_repeatable(tmp_path):
-    _make_tree(tmp_path, "docs/guide.txt", "README.md", "src/a.py")
-
-    collector = FileCollector([], None, ignore=["docs/**", "*.md"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"src/a.py"}
-
-
-def test_collect_include_keeps_only_matches(tmp_path):
-    _make_tree(tmp_path, "src/a.py", "src/x/b.js", "lib/c.py", "d.py")
-
-    collector = FileCollector([], None, include=["src/**"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"src/a.py", "src/x/b.js"}
-
-
-def test_collect_empty_include_list_keeps_everything(tmp_path):
-    _make_tree(tmp_path, "a.py", "b.js")
-
-    collector = FileCollector([], None, include=[""])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"a.py", "b.js"}
-
-
-def test_collect_include_and_ext_are_combined_with_and(tmp_path):
-    _make_tree(tmp_path, "src/a.py", "src/b.js", "lib/c.py")
-
-    collector = FileCollector([], [".py"], include=["src/**"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"src/a.py"}
-
-
-def test_collect_ignore_wins_over_include(tmp_path):
-    _make_tree(tmp_path, "src/a.py", "src/vendor/b.py", "lib/c.py")
-
-    collector = FileCollector([], None, include=["src/**"], ignore=["src/vendor/"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"src/a.py"}
-
-
-def test_collect_globs_still_skip_binary_files(tmp_path):
-    _make_tree(tmp_path, "src/a.py")
-    (tmp_path / "src" / "b.png").write_bytes(b"\x00\x01")
-
-    collector = FileCollector([], None, include=["src/**"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"src/a.py"}
-
-
-def test_collect_single_file_ignore_matches_on_name(tmp_path):
-    file_path = tmp_path / "main.py"
-    file_path.write_text("x\n")
-
-    assert FileCollector([], None, ignore=["main.*"]).collect(file_path) == []
-    assert FileCollector([], None, ignore=["other.*"]).collect(file_path) == [file_path]
-
-
-def test_collect_single_file_include_matches_on_name(tmp_path):
-    file_path = tmp_path / "main.py"
-    file_path.write_text("x\n")
-
-    assert FileCollector([], None, include=["*.py"]).collect(file_path) == [file_path]
-    assert FileCollector([], None, include=["*.js"]).collect(file_path) == []
-
-
-def test_collect_exclude_ignores_components_above_target(tmp_path):
-    target = tmp_path / "build" / "proj"
-    _make_tree(target, "a.py", "src/b.py")
-
-    collector = FileCollector(["build"], None)
-
-    assert _rel(target, collector.collect(target)) == {"a.py", "src/b.py"}
-
-
-def test_collect_exclude_matches_whole_components_only(tmp_path):
-    _make_tree(tmp_path, "build/x.js", "a/build/y.js", "builder/z.js", "a/rebuild.js")
-
-    collector = FileCollector(["build"], None)
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"builder/z.js", "a/rebuild.js"}
-
-
-def test_collect_exclude_is_case_insensitive_both_ways(tmp_path):
-    _make_tree(tmp_path, "Build/x.js", "a/BUILD/y.js", "keep.js")
-
-    assert _rel(tmp_path, FileCollector(["build"], None).collect(tmp_path)) == {"keep.js"}
-    assert _rel(tmp_path, FileCollector(["BuIlD"], None).collect(tmp_path)) == {"keep.js"}
-
-
-def test_collect_single_file_inside_excluded_dir_is_returned(tmp_path):
-    _make_tree(tmp_path, "node_modules/pkg/index.js")
-    file_path = tmp_path / "node_modules" / "pkg" / "index.js"
-
-    collector = FileCollector(["node_modules"], None)
-
-    assert collector.collect(file_path) == [file_path]
-
-
-@pytest.fixture
-def fake_git(monkeypatch):
-    """Mock GitIgnore.ignored_paths; returns the list of roots it was called with."""
-    state = {"calls": [], "result": None}
-
-    def ignored_paths(root):
-        state["calls"].append(root)
-        return state["result"]
-
-    monkeypatch.setattr(GitIgnore, "ignored_paths", staticmethod(ignored_paths))
-    return state
-
-
-def test_collect_gitignore_drops_ignored_files_and_directories(tmp_path, fake_git):
-    _make_tree(tmp_path, "main.py", "debug.log", "dist/app.js", "dist/x/y.js")
-    root = tmp_path.resolve()
-    fake_git["result"] = GitIgnored({root / "debug.log"}, [root / "dist"])
-
-    results = FileCollector([], None).collect(tmp_path)
-
-    assert _rel(tmp_path, results) == {"main.py"}
-    assert fake_git["calls"] == [root]
-
-
-def test_collect_gitignore_disabled_keeps_files_and_skips_git(tmp_path, fake_git):
-    _make_tree(tmp_path, "main.py", "debug.log", "dist/app.js")
-    root = tmp_path.resolve()
-    fake_git["result"] = GitIgnored({root / "debug.log"}, [root / "dist"])
-
-    results = FileCollector([], None, gitignore=False).collect(tmp_path)
-
-    assert _rel(tmp_path, results) == {"main.py", "debug.log", "dist/app.js"}
-    assert fake_git["calls"] == []
-
-
-def test_collect_gitignore_none_drops_nothing(tmp_path, fake_git):
-    _make_tree(tmp_path, "main.py", "debug.log")
-
-    results = FileCollector([], None).collect(tmp_path)
-
-    assert _rel(tmp_path, results) == {"main.py", "debug.log"}
-    assert len(fake_git["calls"]) == 1
-
-
-def test_collect_gitignore_single_file_uses_parent(tmp_path, fake_git):
-    _make_tree(tmp_path, "debug.log", "main.py")
-    root = tmp_path.resolve()
-    fake_git["result"] = GitIgnored({root / "debug.log"}, [])
-
-    assert FileCollector([], None).collect(tmp_path / "debug.log") == []
-    assert FileCollector([], None).collect(tmp_path / "main.py") == [tmp_path / "main.py"]
-    assert fake_git["calls"] == [root, root]
-
-
-def test_collect_gitignore_single_file_disabled(tmp_path, fake_git):
-    _make_tree(tmp_path, "debug.log")
-    fake_git["result"] = GitIgnored({tmp_path.resolve() / "debug.log"}, [])
-
-    collector = FileCollector([], None, gitignore=False)
-
-    assert collector.collect(tmp_path / "debug.log") == [tmp_path / "debug.log"]
-    assert fake_git["calls"] == []
-
-
-def test_collect_gitignore_called_once_per_collect(tmp_path, fake_git):
-    _make_tree(tmp_path, "a.py", "b.py", "sub/c.py", "sub/d.py")
-
-    collector = FileCollector([], None)
-    collector.collect(tmp_path)
-    collector.collect(tmp_path)
-
-    assert len(fake_git["calls"]) == 2
-
-
-def test_collect_gitignore_runs_after_excludes_and_before_globs(tmp_path, fake_git):
-    _make_tree(tmp_path, "keep.py", "gen.py", "vendor/lib.py")
-    root = tmp_path.resolve()
-    fake_git["result"] = GitIgnored({root / "gen.py"}, [])
-
-    collector = FileCollector(["vendor"], None, include=["*.py"])
-
-    assert _rel(tmp_path, collector.collect(tmp_path)) == {"keep.py"}
-
-
-def test_collect_gitignore_relative_target(tmp_path, fake_git, monkeypatch):
-    _make_tree(tmp_path, "main.py", "debug.log")
-    fake_git["result"] = GitIgnored({tmp_path.resolve() / "debug.log"}, [])
-    monkeypatch.chdir(tmp_path)
-
-    results = FileCollector([], None).collect(Path("."))
-
-    assert {p.as_posix() for p in results} == {"main.py"}
-    assert fake_git["calls"] == [tmp_path.resolve()]
-
-
 def _non_utf8_rb(path):
     path.write_bytes(b"puts '\xff\xfe'\n")
     return path
@@ -386,7 +162,7 @@ def test_collect_binary_check_false_still_applies_extension_filter(tmp_path):
 
 def _symlink_tree(tmp_path):
     project = tmp_path / "project"
-    _make_tree(tmp_path, "outside.py", "project/a.py")
+    make_tree(tmp_path, "outside.py", "project/a.py")
     (project / "in.py").symlink_to("a.py")
     (project / "out.py").symlink_to(tmp_path / "outside.py")
     (project / "dangling.py").symlink_to(tmp_path / "missing.py")
@@ -398,7 +174,7 @@ def test_collect_outside_symlinks_default_keeps_outside_links(tmp_path):
 
     results = FileCollector([], None, gitignore=False).collect(project)
 
-    assert _rel(project, results) == {"a.py", "in.py", "out.py"}
+    assert rel(project, results) == {"a.py", "in.py", "out.py"}
 
 
 def test_collect_outside_symlinks_false_drops_outside_and_dangling(tmp_path):
@@ -407,7 +183,7 @@ def test_collect_outside_symlinks_false_drops_outside_and_dangling(tmp_path):
     collector = FileCollector([], None, gitignore=False, outside_symlinks=False)
     results = collector.collect(project)
 
-    assert _rel(project, results) == {"a.py", "in.py"}
+    assert rel(project, results) == {"a.py", "in.py"}
     # The link path itself is returned, not its target.
     assert project / "in.py" in results
 
@@ -427,4 +203,4 @@ def test_collect_outside_symlinks_false_filters_on_link_path(tmp_path):
         [], None, ignore=["a.py"], gitignore=False, outside_symlinks=False
     )
 
-    assert _rel(project, collector.collect(project)) == {"in.py"}
+    assert rel(project, collector.collect(project)) == {"in.py"}
