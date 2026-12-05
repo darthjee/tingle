@@ -53,9 +53,9 @@ Other findings:
     It is omitted when the version is `null` (a `--path` install) or the record
     is missing or corrupt: `bar  (path)`, `baz  (unknown)` (see
     [Version visibility](README.md#version-visibility),
-    [#378](https://github.com/darthjee/tingle/issues/378)). Where
-    `module.json` metadata goes, and in what shape, follows
-    [#391](https://github.com/darthjee/tingle/issues/391).
+    [#378](https://github.com/darthjee/tingle/issues/378)). `list` shows no
+    `module.json` metadata (no description, no declared version);
+    [`show`](README.md#tingle-module-show) is the detailed view.
   - **Commands:** indented two spaces. The name and `short_help` are aligned in
     columns, in the style of `tingle help`.
   - **Findings** for the module come after its commands. Each is an indented
@@ -93,6 +93,9 @@ Alternatives considered:
 - **Showing the declared version** (`module.json`'s `version`) in `list`, next
   to the recorded one or as a fallback for it: rejected (see
   [Version visibility alternatives](README.md#version-visibility-alternatives)).
+- **Showing the `description`** of `module.json` in `list` (on its own indented
+  line under the header, or at the end of the header line): rejected (see
+  [Metadata alternatives](README.md#metadata-alternatives)).
 - **Plain `name: cmd…` lines:** rejected as less readable.
 - **Findings on stderr:** rejected, because findings are part of what `list`
   reports.
@@ -106,7 +109,7 @@ Alternatives considered:
 | `tingle commands --status`, run as `"$TINGLE_ROOT/bin/tingle" commands --status 2>/dev/null` | the registered vendor commands (module, name, `short_help`) and the skipped maps with the loader's own reason: the **only** source of both ([#390](https://github.com/darthjee/tingle/issues/390), see [`commands --status`](loader.md#commands---status)) |
 | `commands/vendor/*.json` | which map files exist (orphan maps, unmanaged names, symlinks); never parsed by `list` |
 | `vendor/<name>/` | orphan folders and referenced files |
-| `vendor/<name>/module.json` | metadata (required at install; may be absent from a hand-placed module) |
+| `vendor/<name>/module.json` | only for its [findings](#findings) (required at install; may be absent from a hand-placed module); no metadata is displayed |
 | `<root>/tingle.json` | the installed tingle version, for the `Requires newer tingle` finding |
 | `vendor/<name>/.tingle-integrity.json` | the [integrity findings](#integrity-findings) and the recorded origin |
 | `sources/cache/` | only to compare an installed module's recorded zip hash; never fetched, never refreshed |
@@ -161,7 +164,6 @@ For each module, `list` reports:
 
 - the module name;
 - the commands it registers;
-- the metadata found in `vendor/<name>/module.json`, when that file is present;
 - its [origin](README.md#curation): `default`, `<source name>` or `path`.
 
 The origin is the `source` field of the
@@ -176,8 +178,18 @@ shows `unknown`; tingle never guesses or backfills it. The layout is set in
 `tingle module install` requires `vendor/<name>/module.json`, with a string
 `name` ([#385](https://github.com/darthjee/tingle/issues/385)), but a module
 placed by hand may lack it. Its absence is not a finding. It is
-the only place for the module author's module-level metadata (version, source,
-description), which never appears as a top-level key of the command map.
+the only place for the module author's module-level metadata (version,
+description, min_tingle_version), which never appears as a top-level key of the
+command map. Its schema is in
+[Module metadata](README.md#module-metadata)
+([#391](https://github.com/darthjee/tingle/issues/391)).
+
+`list` reads `module.json` **only for its findings** (`Invalid module.json`,
+`Requires newer tingle` and `Invalid min_tingle_version`), in one `jq` read per
+module and never through a symlink. It displays none of its metadata. It never
+compares the `name` of `module.json` with the folder: once installed, the
+folder name is the module name, and tampering is the job of
+[`tingle module check`](README.md#tingle-module-check).
 
 Because the module's author writes this file, a `source` field in it is
 self-declared: it is never used as the module's origin, so a module cannot
@@ -191,8 +203,6 @@ used for the [index comparison](#integrity-findings). As a module's version,
 even when the record holds none; a difference between the two is not a finding
 (see [Version visibility](README.md#version-visibility),
 [#378](https://github.com/darthjee/tingle/issues/378)).
-
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
 tingle has no `--version` option today.
 
@@ -228,6 +238,7 @@ that reason.
 | Symlink | `vendor/<name>` or `commands/vendor/<name>.json` is a symlink (also dangling, or to another module) | `tingle module remove <name>` unlinks it; the target is not touched |
 | Interrupted replacement | `vendor/.<name>.tingle-old/` is present and `vendor/<name>/` is absent | `tingle module install --replace <name>`, or `tingle module remove <name>`; both recover first |
 | Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-trash/` folder is left under `vendor/`, a `.<name>.tingle-old/` beside `vendor/<name>/`, or a staged map `commands/vendor/.<name>.json.tingle-new` | `tingle module remove <name>` cleans it up (installing the same name again also does) |
+| Invalid module.json | `vendor/<name>/module.json` is present and does not parse, has a root that is not an object, or has a `version` or `description` that is not a string | `tingle module install --replace --force <name>` |
 | Missing integrity record | `vendor/<name>/` has no `.tingle-integrity.json` | `tingle module install --replace --force <name>` |
 | Corrupt integrity record | the record is not valid JSON, has an unknown `format`, has an unsafe path, or has the wrong shape | `tingle module install --replace --force <name>` |
 | Index changed for an installed version | the record's `source` is a source (not `path`) whose local cache lists the same name and `version` with a different `sha256` | check with the source, then `tingle module install --replace --force <name>` |
@@ -273,6 +284,21 @@ reads `tingle module install --replace --force --path <dir>`.
   [unmanaged entry](#unmanaged-entries) instead.
 - A skipped map registers nothing, so none of its commands is reported as
   registered.
+- **Invalid module.json**
+  ([#391](https://github.com/darthjee/tingle/issues/391)). `list` prints
+  `! invalid module.json: <reason>`, with one of the fixed reasons
+  `not valid JSON`, `not an object`, `version is not a string` or
+  `description is not a string`. The value is never echoed. A file that does not
+  parse or is not an object gets one line, and no metadata of it is used: no
+  compatibility finding is produced for that module. When only a key has the
+  wrong type, that key is ignored and the rest is used, and a module with
+  several wrong keys gets one line per reason, in the order above. An invalid
+  `min_tingle_version` keeps its own finding. A missing `module.json` is not a
+  finding. The exit status stays 0, and the module's commands still run (the
+  loader never reads `module.json`). After a validated install this state is
+  reachable only by a hand edit or a hand-placed module, so the recovery is the
+  replacement of the module (with `--path <dir>` for a `path` or `unknown`
+  origin, as above).
 - **Compatibility findings**
   ([#376](https://github.com/darthjee/tingle/issues/376)). `Requires newer
   tingle` prints `! requires newer tingle: <min> (installed: <installed>)`;
@@ -468,6 +494,10 @@ its help line and its completion row.
 | tingle downgraded below a module's `min_tingle_version` | Flagged as `Requires newer tingle`; the module is still registered; exit 0. |
 | `min_tingle_version` not a string, or not `X.Y.Z` (placed by hand, or edited after install) | Flagged as `Invalid min_tingle_version`; the value is sanitized; exit 0. |
 | Installed tingle version unknown, or no `module.json` | No compatibility finding. |
+| `module.json` does not parse, or its root is not an object | Flagged as `Invalid module.json`; no metadata is used, so no compatibility finding; exit 0. |
+| `module.json` has a `version` or `description` that is not a string | Flagged as `Invalid module.json` (one line per reason); only that key is ignored; exit 0. |
+| `module.json` has no `description`, or holds unknown keys | Nothing is shown and nothing is flagged. |
+| `module.json` `name` differs from the folder | Not compared; no finding. |
 
 ## Tests
 
@@ -479,7 +509,8 @@ These tests run in the [shell test harness](README.md#test-harness).
   - with findings (an orphan folder, an orphan map with live commands, leftovers),
     the message first, a blank line, then `Other findings:`, exit 0.
 - One module with two commands: both listed.
-- Metadata from `vendor/<name>/module.json` is shown when present.
+- No `module.json` metadata is shown: not the `description`, and not the
+  declared `version`.
 - An orphan folder, an orphan map, a missing or non-executable file and
   leftover staging folders are each flagged.
 - A map the loader skips is flagged with the loader's reason (added by these
@@ -543,7 +574,23 @@ These tests run in the [shell test harness](README.md#test-harness).
   after it; `list --help` exits 0 on stdout, also with an unknown option; and
   completion after `list` offers nothing and exits 0.
 - An escape sequence in a catalog description, in `module.json` or in a file
-  name is printed with `?` in place of each control character.
+  name is printed with `?` in place of each control character. An escape
+  sequence in a `description` is never printed by `list`.
+- Invalid `module.json` ([#391](https://github.com/darthjee/tingle/issues/391)),
+  in both harness lanes:
+  - one test per reason, with the exact line and its remedy, exit 0: not valid
+    JSON, a root that is an array, a string or `null` (`not an object`), a
+    non-string `version` and a non-string `description` (the value is never
+    echoed);
+  - a file that does not parse gives no compatibility finding, even when it
+    holds a `min_tingle_version` text;
+  - a wrong-typed `version` is ignored while a valid `min_tingle_version` is
+    still used (for example `Requires newer tingle` still appears);
+  - an invalid `min_tingle_version` keeps its own finding;
+  - several wrong keys give one line per reason;
+  - no `module.json`: no finding;
+  - a `name` that differs from the folder: no finding;
+  - unknown keys: no finding.
 - Compatibility ([#376](https://github.com/darthjee/tingle/issues/376)), in
   both harness lanes:
   - after `tingle.json`'s version is lowered by hand below a module's
