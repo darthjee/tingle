@@ -25,6 +25,18 @@ loader feeds it. This answers topic 2 and removes its marker.
 - Remove the #390 marker at `loader.md` ("How does `list` obtain the loader's
   skip reason…").
 
+- **Contract details (issue section 9).** `--status` is internal and unversioned:
+  `list` runs the `bin/tingle` of its own tree, so the two cannot be out of
+  step. No record field is ever empty (`short_help` falls back to
+  `(no description)`), so a reader can use `IFS=<TAB> read` without empty
+  fields collapsing. A reader ignores a record kind it does not know. The
+  loader never exits non-zero because of a bad map.
+- **Extra test.** A map whose `short_help` holds a tab and a newline yields
+  exactly one record, with `?` in their place.
+- **Cost.** One more hub invocation per `list` is one load (at most one `jq`
+  process per map), the same cost as `tingle <TAB>` already accepted in
+  `loader.md`; say so, and say there is no caching.
+
 ## Files to Change
 - `docs/agents/specs/module/loader.md` — new `commands --status` section, updated `commands` verb rules, note on check 5, tests, marker removed.
 - `docs/agents/specs/module/README.md` — hub verbs table: the `--status` form of `commands`.

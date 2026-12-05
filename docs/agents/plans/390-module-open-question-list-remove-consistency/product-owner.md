@@ -23,6 +23,12 @@ considered, and the list of tests to specify. Summary:
 6. Symlinks: never followed; `list` flags them, `remove` unlinks and never
    touches the target, `install` refuses a symlinked half (no override).
 
+The issue's sections 9 to 12 add edge cases (tab or newline in `short_help`,
+dangling symlinks, a link to another module, a staged map next to an installed
+module), the `--status` contract (internal, unversioned, unknown kinds ignored,
+non-zero exit makes `list` exit 1), the refusal text of check 5, the edit order
+and the topic-to-issue hand-off. They are folded into the steps below.
+
 ## Steps
 
 - [01 — Loader and hub verb](product-owner/01-loader-and-hub-verb.md)

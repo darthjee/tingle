@@ -16,6 +16,13 @@ Close the open questions in `README.md` and check the specs against each other.
   texts of the messages and findings are identical wherever they appear; check
   that every relative link and anchor added by steps 01 to 04 resolves.
 
+- **Order and hand-off (issue section 12).** Steps run in the numbered order, so
+  each cross-reference points at text that already exists. Do not post comments
+  on #393 to #397 from this issue; the issue body's table maps each topic to the
+  implementation issues (#393 loader, #394 install guard, #395 `install`, #396
+  `list`, #397 `remove`), and a comment can follow once the specs merge.
+- Nothing is deferred: no answer is "not now", so no deferral note is needed.
+
 ## Files to Change
 - `docs/agents/specs/module/README.md` — open-questions table, resolved row, trust model, layout and symlink text.
 - `docs/agents/specs/module/*.md` — only the fixes the consistency pass finds.

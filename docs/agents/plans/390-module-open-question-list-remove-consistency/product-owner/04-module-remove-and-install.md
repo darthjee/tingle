@@ -24,6 +24,15 @@ the three #390 markers of `module-remove.md`.
   staged map (exit 0, `--check` writes nothing); symlinked folder and map with
   the target and its sentinel file intact; invalid names still refused.
 
+- **Edge cases (issue section 9).** Dangling symlink: unlinked, since `-L` is
+  tested before `-e`. A symlink to another module's folder: `remove b` leaves
+  `vendor/a` and its integrity record intact (test with a sentinel file). A staged
+  map next to an installed module is removed by the recovery step, and `remove`
+  then goes on to remove the module as asked.
+- **Compatibility (issue section 11).** `docs/guides/` and `examples/` hold
+  nothing about `tingle module`, so the new exit 0 for a leftover-only name needs
+  no change there; only this spec and its tests change.
+
 ## Files to Change
 - `docs/agents/specs/module/module-remove.md` — names accepted, messages, exit codes, edge cases, dry run, removal order, tests; three markers removed.
 - `docs/agents/specs/module/module-install.md` — message for a symlinked half.

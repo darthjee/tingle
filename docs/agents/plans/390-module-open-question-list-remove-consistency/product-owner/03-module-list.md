@@ -29,5 +29,15 @@ Apply topics 2 to 6 to `module-list.md` and remove its four #390 markers.
   consistency test (run each remedy `list` prints, other than "by hand", and
   assert that the finding is gone).
 
+- **Failure of `--status` (issue section 9).** If `commands --status` exits
+  non-zero, `list` prints a one-line message and exits 1. It ignores a record
+  kind it does not know.
+- **Staged map next to an installed module.** The leftover is reported in the
+  module's own block, under the interrupted install finding.
+- **Dangling symlink and link to another module.** Flagged as `! symlink`, like
+  any link; `list` tests `-L` before `-e` and reads nothing through it.
+- **Extra tests.** Dangling symlink; `vendor/b` linked to `vendor/a` (the finding
+  is for `b`, `a` is unaffected); `commands --status` failure gives exit 1.
+
 ## Files to Change
 - `docs/agents/specs/module/module-list.md` — what it reads, empty registry, output example, findings table and bullets, tests; four markers removed.
