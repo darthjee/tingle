@@ -389,6 +389,20 @@ def test_missing_version_without_image_still_fails(project, capsys, monkeypatch)
 # --- header -----------------------------------------------------------------------
 
 
+def test_print_header(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    options = {"warn": 100, "error": 12.5, "critical": 400.0}
+
+    CheckRubycritic._print_header(Palette(), tmp_path, options, "img:1")
+
+    assert capsys.readouterr().out == (
+        f"Analyzing: {tmp_path}\n"
+        "Thresholds: warn=100 | error=12.5 | critical=400\n"
+        "Image: img:1\n"
+        "\n"
+    )
+
+
 def test_print_header_with_config(tmp_path, capsys):
     config = tmp_path / "config.json"
 
