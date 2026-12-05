@@ -422,9 +422,10 @@ What these checks guarantee, and what they do not, is set under
   outside the update manifest, never hashed or pruned, the same as `vendor/` and
   `commands/vendor/`. If `sources` joins the release zip allowlist, those
   `.gitignore` entries are load-bearing.
-- The release guard
-  ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
-  folders too.
+- `scripts/release_cli.sh build` refuses any packaged `sources/vendor/` or
+  `sources/cache/` path, whether or not `sources` is in the allowlist yet (see
+  [Release guard](README.md#release-guard),
+  [#392](https://github.com/darthjee/tingle/issues/392)).
 - A module's code and command map look the same on disk whether it was installed
   by name or with `--path`, so there is no migration; only the `source`,
   `version` and `zip_sha256` of its

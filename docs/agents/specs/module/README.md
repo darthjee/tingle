@@ -2851,9 +2851,18 @@ untracked git-ignored files by default.
   `vendor/` or `commands/vendor/` path is in the zip or the `MANIFEST`.
 - `scripts/release_cli.sh build` in a checkout with added sources and a cache:
   no `sources/vendor/` or `sources/cache/` path is in the zip or the
-  `MANIFEST`. The release guard
-  ([#392](https://github.com/darthjee/tingle/issues/392)) should refuse both
-  folders too.
+  `MANIFEST`.
+- The [release guard](#release-guard)
+  ([#392](https://github.com/darthjee/tingle/issues/392), implemented by
+  [#452](https://github.com/darthjee/tingle/issues/452)) is tested against a
+  temporary git repository that holds a copy of the script and a minimal tree:
+  - a force-tracked `commands/vendor/x.json` makes `build` exit 1, with the
+    path on stderr and no zip or `.sha256` in `dist/`;
+  - force-tracked files under `vendor/`, `sources/vendor/` and
+    `sources/cache/`, with `INCLUDES` widened in the test copy of the script,
+    are refused the same way, which tests the guard independently of the
+    allowlist;
+  - a nested `<included dir>/foo/vendor/x` is not refused and is packaged.
 
 These tests run in the [shell test harness](#test-harness).
 
