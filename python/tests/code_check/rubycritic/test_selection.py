@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from code_check.file_size.git_ignore import GitIgnore, GitIgnored
+from code_check.file_size.git_ignore import GitIgnored
 from code_check.rubycritic.constants import Constants
 from code_check.rubycritic.selection import (
     Selection,
@@ -17,18 +17,7 @@ from code_check.rubycritic.selection import (
 
 NON_UTF8 = b"bad\xff.rb".decode("utf-8", "surrogateescape")
 
-
-@pytest.fixture(autouse=True)
-def fake_git(monkeypatch):
-    """Stub GitIgnore.ignored_paths (no real git); returns the roots it was called with."""
-    state = {"calls": [], "result": None}
-
-    def ignored_paths(root):
-        state["calls"].append(root)
-        return state["result"]
-
-    monkeypatch.setattr(GitIgnore, "ignored_paths", staticmethod(ignored_paths))
-    return state
+pytestmark = pytest.mark.usefixtures("fake_git")
 
 
 def _touch(root, *rel_paths, content="x = 1\n"):
