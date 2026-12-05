@@ -82,6 +82,10 @@ SAMPLE: dict = {
 
 SENT = ["broken.rb", "complex.rb", "dup_a.rb", "empty.rb"]
 
+FIXTURE_FILES = (
+    "complex.rb", "dup_a.rb", "dup_b.rb", "constants_only.rb", "empty.rb", "simple.rb", "broken.rb",
+)
+
 
 def sample(**changes) -> dict:
     """Return a deep copy of SAMPLE with top-level `changes` applied."""
@@ -93,3 +97,22 @@ def sample(**changes) -> dict:
 def dumps(data: dict | None = None) -> str:
     """Serialise `data` (default: SAMPLE) as the container would."""
     return json.dumps(SAMPLE if data is None else data)
+
+
+def module(path, complexity, rating, smells, duplication):
+    """Build an analysed module holding `smells` method smells and one DuplicateCode smell."""
+    return {"path": path, "complexity": complexity, "rating": rating,
+            "smells": [{"type": "TooManyStatements"}] * smells + [{"type": "DuplicateCode"}],
+            "duplication": duplication}
+
+
+FIXTURE_OUTPUT = sample(
+    analysed_modules=[
+        module("complex.rb", 72.25, "B", 14, 0),
+        module("dup_a.rb", 15.11, "C", 11, 39),
+        module("dup_b.rb", 15.11, "C", 11, 39),
+        module("constants_only.rb", 0.0, "A", 0, 0),
+        module("empty.rb", 0.0, "A", 0, 0),
+        module("simple.rb", 0.0, "A", 1, 0),
+    ],
+)
