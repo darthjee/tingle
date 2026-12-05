@@ -8,13 +8,72 @@ import pytest
 
 from code_check.palette import Palette
 from code_check.rubycritic import executor
+from code_check.rubycritic.constants import Constants
 from code_check.rubycritic.executor import CheckRubycritic
 from code_check.rubycritic.selection import Selection
 from tests.code_check.support.cli import run_exit_code
+from tests.code_check.support.files import write_config
 
 pytestmark = pytest.mark.usefixtures("fake_git")
 
 run = partial(run_exit_code, executor=CheckRubycritic)
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    return root
+
+
+# --- config lists and booleans reaching select_files -------------------------------------
+
+
+def test_config_lists_reach_file_selection(project, capsys, selection_spy):
+    write_config({"rubycritic": {"exclude": ["db"], "ignore": ["spec/fixtures/**"],
+                                 "include": ["app/**"], "image": "img"}})
+
+    assert run([str(project), "--exclude", "tmp2", "--ignore", "**/legacy/**"]) == 0
+
+    assert selection_spy == {
+        "excludes": [*Constants.DEFAULT_EXCLUDES, "db", "tmp2"],
+        "ignore": ["spec/fixtures/**", "**/legacy/**"],
+        "include": ["app/**"],
+        "gitignore": True,
+    }
+
+
+def test_config_no_default_excludes_drops_defaults(project, selection_spy):
+    write_config({"rubycritic": {"no_default_excludes": True, "exclude": ["db"],
+                                 "image": "img"}})
+
+    assert run([str(project)]) == 0
+
+    assert selection_spy["excludes"] == ["db"]
+
+
+def test_cli_no_default_excludes_wins_over_config(project, selection_spy):
+    write_config({"rubycritic": {"no_default_excludes": False, "image": "img"}})
+
+    assert run([str(project), "--no-default-excludes", "--exclude", "x"]) == 0
+
+    assert selection_spy["excludes"] == ["x"]
+
+
+def test_config_gitignore_false_turns_it_off(project, selection_spy):
+    write_config({"rubycritic": {"gitignore": False, "image": "img"}})
+
+    assert run([str(project)]) == 0
+
+    assert selection_spy["gitignore"] is False
+
+
+def test_cli_no_gitignore_wins_over_config(project, selection_spy):
+    write_config({"rubycritic": {"gitignore": True, "image": "img"}})
+
+    assert run([str(project), "--no-gitignore"]) == 0
+
+    assert selection_spy["gitignore"] is False
 
 
 # --- no files to analyse -----------------------------------------------------------------

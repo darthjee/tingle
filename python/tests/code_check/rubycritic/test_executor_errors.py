@@ -7,13 +7,22 @@ from functools import partial
 
 import pytest
 
+from code_check.palette import Colors, Palette
 from code_check.rubycritic.constants import Constants
 from code_check.rubycritic.executor import CheckRubycritic
 from tests.code_check.support.cli import run_exit_code
+from tests.code_check.support.files import write_config
 
 pytestmark = pytest.mark.usefixtures("fake_git")
 
 run = partial(run_exit_code, executor=CheckRubycritic)
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    return root
 
 
 # --- help and usage errors ---------------------------------------------------------------
@@ -101,3 +110,61 @@ def test_run_unreadable_version_file_exits_one(tmp_path, capsys, monkeypatch):
     assert capsys.readouterr().err.strip() == (
         f"Error: cannot read the tingle version from {missing}; use --image to choose the image"
     )
+
+
+# --- config errors -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("[1, 2]", "top level must be an object"),
+        ({"rubycritic": []}, "'rubycritic' must be an object"),
+        ({"rubycritic": {"ext": [".rb"]}}, "unknown key 'ext'"),
+        ({"rubycritic": {"warn": -1}}, "'warn' must be a number >= 0"),
+        ({"rubycritic": {"warn": True}}, "'warn' must be a number >= 0"),
+        ('{"rubycritic": {"critical": NaN}}', "'critical' must be a number >= 0"),
+        ({"rubycritic": {"image": " "}}, "'image' must be a non-empty string"),
+        ({"rubycritic": {"details": -2}}, "'details' must be an integer >= 0 or null"),
+    ],
+)
+def test_config_errors_exit_one_before_anything_else(tmp_path, capsys, no_docker, content, reason):
+    path = write_config(content)
+    missing = tmp_path / "missing"
+
+    # A missing path would be another error: the config is checked first.
+    assert run([str(missing)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err.strip() == f"Error: {path}: {reason}"
+    assert captured.out == ""
+    assert no_docker == []
+
+
+def test_invalid_json_exits_one(project, capsys, no_docker):
+    path = write_config("{not json")
+
+    assert run([str(project), "--image", "img"]) == 1
+
+    err = capsys.readouterr().err.strip()
+    assert err.startswith(f"Error: {path}: invalid JSON: ")
+    assert no_docker == []
+
+
+def test_config_error_is_red(project, capsys, monkeypatch):
+    monkeypatch.setattr(Palette, "supports_color", staticmethod(lambda stream: True))
+    path = write_config({"rubycritic": {"ext": []}})
+
+    assert run([str(project)]) == 1
+
+    assert capsys.readouterr().err == (
+        f"{Colors.RED}Error: {path}: unknown key 'ext'{Colors.RESET}\n"
+    )
+
+
+def test_cli_validation_still_applies_after_merge(tmp_path, capsys):
+    write_config({"rubycritic": {"warn": 10}})
+
+    assert run([str(tmp_path / "missing"), "--top", "-1"]) == 1
+
+    assert capsys.readouterr().err.strip() == "Error: --top must be an integer >= 0"
