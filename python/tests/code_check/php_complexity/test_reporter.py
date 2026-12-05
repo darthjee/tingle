@@ -6,13 +6,7 @@ import pytest
 
 from code_check.php_complexity.output_parser import FileResult, parse
 from code_check.php_complexity.reporter import Reporter
-from tests.code_check.php_complexity.reporter_support import (
-    _fn,
-    _parsed,
-    _r,
-    _reporter,
-    _unit,
-)
+from tests.code_check.php_complexity.reporter_support import _fn, _parsed, _r, _reporter, _unit
 from tests.code_check.php_complexity.sample_output import LINES, dumps
 from tests.code_check.support.streams import out_lines
 

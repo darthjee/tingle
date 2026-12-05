@@ -9,10 +9,7 @@ from code_check.rubycritic.output_parser import (
     FileResult,
     parse,
 )
-from tests.code_check.rubycritic.parser_support import (
-    _module,
-    _reason,
-)
+from tests.code_check.rubycritic.parser_support import _module, _reason
 from tests.code_check.rubycritic.sample_output import SENT, dumps, sample
 
 # --- the sample --------------------------------------------------------------------

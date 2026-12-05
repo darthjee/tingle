@@ -13,10 +13,7 @@ from code_check.rubycritic.output_parser import (
     normalize_path,
     parse,
 )
-from tests.code_check.rubycritic.parser_support import (
-    _module,
-    _reason,
-)
+from tests.code_check.rubycritic.parser_support import _module, _reason
 from tests.code_check.rubycritic.sample_output import SAMPLE, SENT, dumps, sample
 
 # --- path mapping ------------------------------------------------------------------

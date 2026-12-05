@@ -6,11 +6,7 @@ from code_check.file_size.file_analyzer import FileAnalyzer
 from code_check.palette import Colors, Palette
 from code_check.rubycritic.output_parser import FileResult
 from code_check.rubycritic.reporter import Reporter
-from tests.code_check.rubycritic.reporter_support import (
-    HEADER,
-    _parsed,
-    _reporter,
-)
+from tests.code_check.rubycritic.reporter_support import HEADER, _parsed, _reporter
 from tests.code_check.support.streams import FakeTTY, out_lines
 
 SEPARATOR = f"{'─' * 16} {'─' * 10}  {'─' * 6}  {'─' * 6}  {'─' * 11}  {'─' * 50}"

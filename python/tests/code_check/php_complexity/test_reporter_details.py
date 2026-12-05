@@ -5,13 +5,7 @@ from __future__ import annotations
 from code_check.palette import Colors, Palette
 from code_check.php_complexity.output_parser import parse
 from code_check.php_complexity.reporter import Reporter
-from tests.code_check.php_complexity.reporter_support import (
-    _fn,
-    _parsed,
-    _r,
-    _reporter,
-    _unit,
-)
+from tests.code_check.php_complexity.reporter_support import _fn, _parsed, _r, _reporter, _unit
 from tests.code_check.php_complexity.sample_output import DETAILED, LINES, dumps
 from tests.code_check.support.streams import FakeTTY, out_lines
 

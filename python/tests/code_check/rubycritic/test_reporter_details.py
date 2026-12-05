@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from code_check.palette import Colors, Palette
 from code_check.rubycritic.output_parser import FileResult, MethodResult
-from tests.code_check.rubycritic.reporter_support import (
-    HEADER,
-    _parsed,
-    _reporter,
-)
+from tests.code_check.rubycritic.reporter_support import HEADER, _parsed, _reporter
 from tests.code_check.support.streams import FakeTTY, out_lines
 
 # --- method details ----------------------------------------------------------------

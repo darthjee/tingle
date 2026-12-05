@@ -7,11 +7,7 @@ import pytest
 from code_check.js_complexity.output_parser import FileResult
 from code_check.js_complexity.reporter import Reporter
 from code_check.palette import Colors, Palette
-from tests.code_check.js_complexity.reporter_support import (
-    _parsed,
-    _r,
-    _reporter,
-)
+from tests.code_check.js_complexity.reporter_support import _parsed, _r, _reporter
 from tests.code_check.support.streams import FakeTTY, out_lines
 
 # --- summary -----------------------------------------------------------------------
