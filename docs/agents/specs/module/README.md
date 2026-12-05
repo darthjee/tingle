@@ -560,7 +560,7 @@ A module may declare the minimum tingle version it needs
 - **Constraint on [#391](https://github.com/darthjee/tingle/issues/391)
   (agreed):** a module-capable tingle must not refuse a `module.json` because it
   holds a key that tingle does not know, so that modules can adopt new optional
-  keys and a tingle that predates a key ignores it. #391 owns the rest of the
+  keys and a tingle that predates a key ignores it. #391 defines the rest of the
   schema; #376 fixes only the name, format and semantics of
   `min_tingle_version`. [#391](https://github.com/darthjee/tingle/issues/391)
   adopted this constraint (see [Module metadata](#module-metadata)).

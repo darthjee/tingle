@@ -276,7 +276,8 @@ Two cases need one more step:
   `--force`; the copy keeps the edits. A missing or corrupt integrity record
   does not require `--force` on `remove`.
 - A hand-placed module without a `module.json` needs one added to the copy, with
-  a string `name` equal to `<name>`, before it can be installed.
+  a string `name` equal to `<name>` (see
+  [Module metadata](README.md#module-metadata)), before it can be installed.
 
 Reinstalling from the copy records the origin as `path`: the previous source and
 recorded version are not restored. `remove` keeps `~/.tingle/<name>/` in both

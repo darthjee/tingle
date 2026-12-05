@@ -107,8 +107,9 @@ The module is installed into the folder of the running tingle.
 ([#385](https://github.com/darthjee/tingle/issues/385); see
 [Layout](README.md#layout)):
 
-- it holds `commands.json` (the command map) and `module.json` (with a string
-  `name`, the module name) at its root;
+- it holds `commands.json` (the command map) and `module.json` (a JSON object
+  with a string `name`, the module name; the other keys are in
+  [Module metadata](README.md#module-metadata)) at its root;
 - `<dir>` itself becomes `vendor/<name>/`, with no wrapper folder, and is copied
   as is, `commands.json` included;
 - it is resolved to a physical path with `pwd -P` before any check, so a
@@ -309,6 +310,7 @@ Refusals (stderr):
 | lock held by a running process | `tingle module install: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`, then `if no tingle operation is running, remove <lock> by hand` |
 | folder not writable | `tingle module install: <folder> is not writable; fix its permissions` |
 | module needs a newer tingle (check 2a) | `tingle module install: <name> requires tingle >= <min>; this is tingle <installed>. Run 'tingle update' first.` |
+| `version` or `description` of `module.json` is not a string (check 2b) | `tingle module install: module.json: <key> is not a string; fix module.json in the module`, where `<key>` is `version` or `description`; the value is never echoed |
 | invalid `min_tingle_version` (check 2a) | `tingle module install: <name> has an invalid min_tingle_version <value>; use a plain X.Y.Z version`, where `<value>` is the value as compact JSON (`jq -c`), never echoed raw: it goes through the [untrusted-text rules](README.md#untrusted-text-on-the-terminal) |
 | staging entry is a symlink or not a folder | `tingle module install: <entry> is a symlink or not a folder; remove it by hand and retry` |
 | a write step failed (rolled back) | `tingle module install: <what failed>; nothing was changed`; when the rollback itself fails, the line instead lists what was left behind and says to retry |
@@ -387,8 +389,9 @@ At command level:
 | `min_tingle_version` above the installed version | Refused with the "requires tingle" text; nothing written. The remedy is `tingle update`; there is no override flag. |
 | `min_tingle_version` not a string, or not `X.Y.Z` (`v1.0.0`, `1.0`, `>=1.0.0`) | Refused with the invalid-value text; the value is never echoed raw; nothing written. |
 | Installed tingle version unknown (`"unknown"`, no `tingle.json` as in a git checkout, or an unreadable or corrupt `tingle.json`) | The compatibility check is skipped with the warning on stderr; the install proceeds. |
+| `version` or `description` is not a string (a number, an object, an array, a boolean or `null`) | Refused by check 2b with the metadata text; the value is never echoed raw; nothing written. An unknown key, an empty `description` or control characters in the strings do not refuse the install. |
 | `--replace` refused for compatibility | The installed module stays in place, untouched; the lock is released. |
-| `--check` with an incompatible or invalid `min_tingle_version` | Reports the same refusal, with the same exit status; nothing written. |
+| `--check` with an incompatible or invalid `min_tingle_version`, or an invalid `version` or `description` | Reports the same refusal, with the same exit status; nothing written. |
 | The source ships a read-only folder (`0555`) | Installed with owner-writable folders; files keep their bits; it can later be replaced and removed with no leftovers. |
 
 ## Tests
@@ -467,10 +470,13 @@ These tests run in the [shell test harness](README.md#test-harness).
 - Install source and the meaning of "installed"
   ([#385](https://github.com/darthjee/tingle/issues/385)), each refusal with its
   exact text and nothing written under the install root:
-  - `commands.json` missing, `module.json` missing, or no string `name`:
-    refused. After install, `commands.json` and `module.json` are in
-    `vendor/<name>/` and in the integrity record, and the registered map is
-    byte-identical to `commands.json`.
+  - `commands.json` missing, `module.json` missing, a root that is not an
+    object, or no string `name`: refused. A `version` or `description` that is
+    not a string is refused by check 2b (the cases are in the
+    [install guard tests](install-guard.md#tests)). After install,
+    `commands.json` and `module.json` are in `vendor/<name>/` and in the
+    integrity record, and the registered map is byte-identical to
+    `commands.json`.
   - Orphan map and orphan folder without `--replace`: refused with their texts.
     `--replace` over an orphan map: replaced, `--force` has no effect.
     `--replace` over an orphan folder from an interrupted fresh install:
