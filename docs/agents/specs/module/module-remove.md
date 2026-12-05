@@ -66,14 +66,24 @@ check runs first, so a name such as `../x` never reaches a path.
 | map and folder | both removed |
 | map only (orphan map) | the map is removed |
 | folder only (orphan folder) | the folder is removed |
-| neither | refused |
+| neither, but the [recovery step](install-guard.md#recovery-step) deleted leftovers of the name | `Removed leftovers of <name>`, exit 0 ([#390](https://github.com/darthjee/tingle/issues/390)) |
+| neither, and nothing to clean | refused |
+| a half that is a symlink | the link is unlinked, never its target (see [Symlinks](#symlinks)) |
 
-- A **half** is `commands/vendor/<name>.json` or `vendor/<name>/`.
+- A **half** is `commands/vendor/<name>.json` or `vendor/<name>/`. A symlink at
+  either path counts as that half, whatever it points to.
 - Removal does not depend on the map being valid. A map the loader skips is
   removed like any other.
 - A refusal exits 1 and deletes nothing.
-
-> **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
+- **The invalid-name refusal is final** ([#390](https://github.com/darthjee/tingle/issues/390)). Install only writes valid
+  names, so an entry whose name fails the pattern was placed by hand. `remove`
+  never extends its deleting to a name it cannot validate: `../x` and a leading
+  `-` never reach a path. [`list`](module-list.md#unmanaged-entries) flags such
+  a map file or folder as an `unmanaged entry`, with the remedy `tingle cannot
+  manage this name; remove it by hand`, and does not claim that `remove` can
+  clean it. Rejected: accepting any existing name (it weakens the rule that a
+  name is validated before it reaches a path); a `remove --unmanaged <path>`
+  option (new surface for a hand-made problem).
 
 ## Lock and writability
 
@@ -93,16 +103,20 @@ name check and before anything is deleted, in this order:
    replacement interrupted between moving the old folder aside and moving the
    new one in is rolled back, so `remove` then sees, checks and removes the old
    module. A name that left only a `.tingle-old` becomes an orphan folder, which
-   is then removed. Leftover `.tingle-new` and `.tingle-trash` folders are
-   deleted.
+   is then removed. Leftover `.tingle-new` and `.tingle-trash` folders, and a
+   leftover staged map `commands/vendor/.<name>.json.tingle-new`, are deleted
+   ([#390](https://github.com/darthjee/tingle/issues/390)).
 4. **`commands/vendor/`** (to delete the map) and **`vendor/`** (to rename the
    folder to `.tingle-trash`) are tested with `test -w`. `remove` never deletes
    the map and then fails to move the code aside. The folder being removed,
    `vendor/<name>/`, is not checked: a same-parent rename needs write
    permission on `vendor/` only.
 
-The halves are then looked up (a name with neither half is refused as not
-installed), and the [drift guard](#drift-guard) runs. `test -w` is advisory
+The halves are then looked up. A name with neither half is refused as not
+installed, unless the recovery step just deleted leftovers of the name: then
+`remove` prints `Removed leftovers of <name>` and exits 0, and the drift guard
+and the removal order do not run. The [drift guard](#drift-guard) runs
+otherwise. `test -w` is advisory
 (it can be wrong for a read-only mount, ACLs or the root user); a delete or
 rename that still fails is reported as described in
 [Removal order](#removal-order).
@@ -135,6 +149,9 @@ Before deleting anything, `remove` re-hashes `vendor/<name>/` against its
 - An **orphan map** (no folder) has nothing to hash and is removed as before;
   `--force` on it has no effect. An **orphan folder** that still has a record is
   checked against it.
+- A **symlinked folder** is treated as a corrupt record, which already means
+  "removed without `--force`" and already reads nothing through the link
+  ([#390](https://github.com/darthjee/tingle/issues/390)).
 
 ## Removal order
 
@@ -173,13 +190,59 @@ Before deleting anything, `remove` re-hashes `vendor/<name>/` against its
   map can reach is under `vendor/<name>/` (see
   [The `path` rule](README.md#the-path-rule)).
 
-`tingle module remove` is the only removal path for a module. `tingle
-uninstall` only removes the `~/.bashrc` block, and `tingle update` never
-touches a path outside its manifest.
+`tingle module remove` is the only removal path for a module, **and the cleaner
+of its leftovers** ([#390](https://github.com/darthjee/tingle/issues/390)): `remove <name>` runs the recovery step, so it
+deletes every staging entry of the name (`.tingle-new`, `.tingle-trash`, and the
+staged map `commands/vendor/.<name>.json.tingle-new`), whether or not the module
+itself is installed. `tingle uninstall` only removes the `~/.bashrc` block, and
+`tingle update` never touches a path outside its manifest.
 
-> **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (#390, see README.md#open-questions)
+### Staging leftovers
 
-> **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
+([#390](https://github.com/darthjee/tingle/issues/390).) No new command is added.
+
+- `tingle module remove <name>` when neither half exists and the recovery step
+  deleted something prints `Removed leftovers of <name>` and exits 0. Before
+  this rule it ran the recovery and then refused "not installed" with exit 1,
+  after deleting. With nothing to clean it is still "not installed", exit 1.
+- A staged map next to an installed module is removed by the recovery step, and
+  `remove` then goes on to remove the module as asked. A recovery-only run (no
+  installed module) leaves nothing else to do.
+- `--check` prints `Would remove leftovers of <name>` and writes nothing.
+- A staging entry with an invalid name (`.Bad.tingle-new`) is an unmanaged entry
+  of [`list`](module-list.md#unmanaged-entries): remove it by hand.
+- Rejected: `tingle module clean` or `prune` (a new command for a case that
+  already has a remedy named by the finding, since leftovers belong to one name
+  and one run holds one lock); `list` cleaning on its own (`list` stays
+  read-only and lock-free); cleaning at every `install` or `remove` whatever the
+  name (it widens deletion past the name the user asked for).
+
+### Symlinks
+
+([#390](https://github.com/darthjee/tingle/issues/390).) A module installed by tingle never holds a symlink as its folder or
+map, so one there was placed by hand. tingle never follows a symlink under
+`vendor/` or `commands/vendor/`: `remove` deletes the **link, and never its
+target**.
+
+- The map link is deleted as the map is (step 1). The folder link is renamed to
+  `.tingle-trash` and then deleted, as today, but always **without a trailing
+  slash**, never as `rm -rf link/`, so only the link goes.
+- The [drift guard](#drift-guard) reads nothing through the link, and no
+  `--force` is needed.
+- The success line is the one of the matching case: `Removed <name> (commands:
+  <cmds>)`, `Removed orphan map for <name>` or `Removed orphan folder
+  vendor/<name>/`.
+- Every test of a vendor path uses `-L` before `-e` or `-d`, so a dangling link
+  is unlinked like any other, and a link to another module's folder unlinks only
+  the link: `remove b` leaves `vendor/a` and its integrity record intact.
+- Checked on macOS (BSD `mv` and `rm`): renaming a symlinked folder and then
+  `rm -rf` of it removes only the link. The implementation must add a test with
+  a sentinel file in the target, on the Debian and Alpine lanes too.
+- Rejected: `remove` refusing a symlink ("remove by hand"), which forces the
+  user to `rm` something tingle can unlink at no risk; following the link as a
+  supported development workflow, which needs reading and hashing through links
+  and breaks the rule that no file outside `vendor/<name>/` is read (a dev-link
+  feature can come later as its own issue).
 
 `remove` deletes bundled libraries with the folder and leaves
 `~/.tingle/<name>/` in place
@@ -239,7 +302,8 @@ the forced run would do.
 - It simulates the [recovery step](install-guard.md#recovery-step): when an
   interrupted replacement would be rolled back, it prints
   `Would recover <name> from an interrupted replacement` on stdout, then
-  reports on the recovered state.
+  reports on the recovered state. When the name has neither half and only
+  leftovers, it prints `Would remove leftovers of <name>` ([#390](https://github.com/darthjee/tingle/issues/390)).
 
 `--check` here is a dry run, not the
 [`tingle module check`](README.md#tingle-module-check) integrity check; the two
@@ -257,10 +321,12 @@ Success (stdout), one line:
 | both halves | `Removed <name> (commands: <cmds>)` |
 | orphan map | `Removed orphan map for <name>` |
 | orphan folder | `Removed orphan folder vendor/<name>/` |
+| neither half, only leftovers of the name removed by the recovery step | `Removed leftovers of <name>` |
 
 `<cmds>` are the commands the module unregistered, with `, ` between them, in
 `LC_ALL=C` order. Under `--check`, each line becomes a `Would remove …` line with
-the same rest of the line.
+the same rest of the line (`Would remove leftovers of <name>` for the last row).
+A symlinked half gives the line of its case.
 
 Refusals (stderr):
 
@@ -290,9 +356,10 @@ printed with every control character replaced with `?` (see
 | Result | Status |
 |---|---|
 | Module or orphan half removed | 0 |
+| Only leftovers of the name removed (`Removed leftovers of <name>`) | 0 |
 | `remove --help` | 0, usage on stdout |
 | Missing name, extra positional argument, unknown option | 2, usage error, nothing deleted |
-| Unknown name (neither half exists) | 1, nothing deleted |
+| Unknown name (neither half exists, and no leftover) | 1, nothing deleted |
 | Name failing the module name pattern (also `remove -- --x`) | 1, nothing deleted |
 | Refused by the drift guard (no `--force`) | 1, nothing deleted |
 | `--check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing deleted |
@@ -323,6 +390,10 @@ help line and its completion row.
 | Case | Behaviour |
 |---|---|
 | Unknown name | Refused, exit 1, nothing deleted. |
+| Neither half, but a `.tingle-new`, `.tingle-trash` or staged map of the name (a lone `.tingle-old` is rolled back into an orphan folder, which is then removed) | Deleted by the recovery step; `Removed leftovers of <name>`, exit 0; `--check` prints `Would remove leftovers of <name>` and writes nothing. |
+| Staged map `commands/vendor/.<name>.json.tingle-new` beside an installed module | Deleted by the recovery step, then the module is removed as asked. |
+| Invalid name, also when an entry with that name exists (a hand-placed `My_Mod.json` or `Bad/`) | Refused (1), nothing deleted; `list` flags it as an unmanaged entry, to remove by hand. |
+| `vendor/<name>` or `commands/vendor/<name>.json` is a symlink, also dangling or to another module | The link is unlinked, never the target; no `--force`; the folder link is renamed to `.tingle-trash` and deleted without a trailing slash. |
 | `remove -- --x` | Refused as an invalid module name (1), not a usage error: after `--`, `--x` is a positional argument. |
 | No name, a second name, or an unknown option | Usage error (2), nothing deleted. |
 | `--help` with an unknown option or no name | Prints help, exits 0. |
@@ -363,7 +434,19 @@ These tests run in the [shell test harness](README.md#test-harness).
   entries and invalid names are hidden; absent vendor folders offer no names;
   exit 0 in every case.
 - Removing a name that fails the module name pattern: refused, nothing deleted
-  (added by these specs).
+  (added by these specs), also when a hand-placed map or folder with that name
+  exists ([#390](https://github.com/darthjee/tingle/issues/390)).
+- Leftovers ([#390](https://github.com/darthjee/tingle/issues/390)): for each of `.tingle-new`, `.tingle-trash`, a lone
+  `.tingle-old` (rolled back, then removed as an orphan folder) and a lone staged
+  map, `remove <name>` removes it and exits 0 with `Removed leftovers of <name>`
+  (the `.tingle-old` case prints the orphan folder line); `--check` prints
+  `Would remove leftovers of <name>` and writes nothing; a name with nothing to
+  clean is still "not installed", exit 1; a staged map beside an installed
+  module is removed and the module is then removed.
+- Symlinks ([#390](https://github.com/darthjee/tingle/issues/390)): a symlinked folder and a symlinked map are unlinked with
+  the target and a sentinel file in it intact, on the Debian and Alpine lanes
+  too; a dangling link is unlinked; `vendor/b` linked to `vendor/a`: `remove b`
+  leaves `vendor/a` and its integrity record intact; no `--force` is needed.
 - Unchanged module: removed with no prompt and no tty needed.
 - Changed or missing recorded file: refused, the file listed on stderr with the
   exact text, nothing deleted; with `--force`: removed.

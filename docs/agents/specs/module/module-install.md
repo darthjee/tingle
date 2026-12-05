@@ -295,11 +295,12 @@ Refusals (stderr):
 | already installed | `tingle module install: <name> is already installed; use --replace to replace it` |
 | `--force` without `--replace` (a usage error: status 2, with the `install` usage lines after the message) | `tingle module install: --force requires --replace` |
 | reserved name (a core command name or a hub verb) | `tingle module install: module name '<name>' is reserved` |
-| command collision | `tingle module install: command '<cmd>' is already provided by <owner>` (`<owner>` is a module name or `core`) |
+| command collision | `tingle module install: command '<cmd>' is already provided by <owner>` (`<owner>` is a module name or `core`). When `<owner>` is a module, the text continues `; <owner> may be skipped by the loader, see tingle module list; to free the name use tingle module remove <owner>` ([#390](https://github.com/darthjee/tingle/issues/390), [check 5](install-guard.md#check-details): every installed map counts, skipped or not) |
 | drift guard | `tingle module install: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to replace it anyway` |
 | invalid name | `tingle module install: invalid module name '<name>'` |
 | orphan map | `tingle module install: <name> has an orphan map; use --replace to replace it, or tingle module remove <name>` |
 | orphan folder | `tingle module install: <name> has an orphan folder vendor/<name>/; use --replace to replace it, or tingle module remove <name>` |
+| symlinked map or folder ([#390](https://github.com/darthjee/tingle/issues/390), [check 4](install-guard.md#check-details); even with `--replace`, no flag overrides it) | `tingle module install: <path> is a symlink; tingle does not replace through a symlink, use tingle module remove <name> to unlink it (the target is not touched)` |
 | source overlaps the install root | `tingle module install: <dir> overlaps the install root <root>; use a folder outside it` |
 | source missing, or not a directory | `tingle module install: <dir> is not a directory` |
 | source is a regular file (such as a zip) | `tingle module install: <dir> is not a directory; unzip it and pass the folder` |
