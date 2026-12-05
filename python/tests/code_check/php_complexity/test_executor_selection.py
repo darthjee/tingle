@@ -3,7 +3,8 @@
 Docker is mocked: the fake container echoes back one entry per line it reads
 on stdin, so each test asserts on the file list the executor sent. git is real
 (no `GitIgnore` stub here); the `.gitignore` tests live in
-test_executor_selection_gitignore.py.
+test_executor_selection_gitignore.py and the single-file and symlink tests in
+test_executor_selection_paths.py.
 """
 
 from __future__ import annotations
@@ -261,56 +262,3 @@ def test_upper_case_extension_is_selected(tmp_path, capsys, echo_docker):
     run([str(tmp_path), *IMAGE_ARGS])
 
     assert echo_docker.stdin() == ["Mixed.Php", "UPPER.PHP"]
-
-
-# --- single-file <path> ------------------------------------------------------------
-
-
-def test_single_file_directory_excludes_do_not_apply(tmp_path, capsys, echo_docker):
-    make_fixture_dir(tmp_path, ("vendor/tests/a.php",), PHP)
-
-    run([str(tmp_path / "vendor" / "tests" / "a.php"), "--exclude", "tests,a.php", *IMAGE_ARGS])
-
-    assert echo_docker.stdin() == ["a.php"]
-
-
-@pytest.mark.parametrize(
-    ("flag", "glob", "selected"),
-    [
-        ("--ignore", "a.php", False),
-        ("--ignore", "*.inc", True),
-        ("--include", "a.*", True),
-        ("--include", "tests/**", False),
-    ],
-)
-def test_single_file_globs_match_the_file_name(tmp_path, capsys, echo_docker, flag, glob, selected):
-    make_fixture_dir(tmp_path, ("tests/a.php",), PHP)
-
-    assert run([str(tmp_path / "tests" / "a.php"), flag, glob, *IMAGE_ARGS]) == 0
-
-    assert echo_docker.stdin() == (["a.php"] if selected else None)
-
-
-# --- symlinks ----------------------------------------------------------------------
-
-
-def test_symlinks_inside_outside_absolute_and_dangling(tmp_path, capsys, echo_docker):
-    project = tmp_path / "project"
-    make_fixture_dir(tmp_path, ("outside.php", "project/lib/real.php", "project/lib/abs.php"), PHP)
-    (project / "rel.php").symlink_to("lib/real.php")
-    (project / "abs_inside.php").symlink_to(project / "lib" / "abs.php")
-    (project / "out.php").symlink_to(tmp_path / "outside.php")
-    (project / "dangling.php").symlink_to(project / "missing.php")
-
-    run([str(project), *IMAGE_ARGS])
-
-    assert echo_docker.stdin() == ["lib/abs.php", "lib/real.php"]
-
-
-def test_symlinked_single_file_is_resolved(tmp_path, capsys, echo_docker):
-    make_fixture_dir(tmp_path, ("real/target.php",), PHP)
-    (tmp_path / "link.php").symlink_to(tmp_path / "real" / "target.php")
-
-    run([str(tmp_path / "link.php"), *IMAGE_ARGS])
-
-    assert echo_docker.stdin() == ["target.php"]
