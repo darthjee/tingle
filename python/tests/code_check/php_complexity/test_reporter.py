@@ -11,6 +11,7 @@ from code_check.palette import Colors, Palette
 from code_check.php_complexity.output_parser import FileResult, ParsedOutput, parse
 from code_check.php_complexity.reporter import Reporter
 from tests.code_check.php_complexity.sample_output import DETAILED, LINES, dumps
+from tests.code_check.support.streams import FakeTTY, out_lines
 
 HEADER = (
     f"{'Status':<16} {'CCN':>5}  {'Max':>5}  {'NPath':>7}  {'MI':>5}  {'Lines':>5}  {'Dup':>5}  File"
@@ -90,20 +91,6 @@ CCN: avg 2.80 | max 11.00
 """
 
 
-class FakeTTY(io.StringIO):
-    """In-memory stream that reports itself as a TTY."""
-
-    def isatty(self) -> bool:
-        return True
-
-
-@pytest.fixture
-def target(tmp_path):
-    path = tmp_path / "fixture"
-    path.mkdir()
-    return path
-
-
 def _r(
     line, ccn, max_ccn=2, max_npath=4, min_mi=66.0, lloc=6, functions=None, duplication=None
 ):
@@ -136,10 +123,6 @@ def _parsed(*results, parse_errors=None):
     )
 
 
-def _out(capsys):
-    return capsys.readouterr().out.splitlines()
-
-
 # --- table -------------------------------------------------------------------------
 
 
@@ -158,7 +141,7 @@ def test_full_example_with_low_thresholds_and_min_level(target, capsys):
 def test_header_and_separator(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1)))
 
-    assert _out(capsys)[:2] == [HEADER, SEPARATOR]
+    assert out_lines(capsys)[:2] == [HEADER, SEPARATOR]
 
 
 def test_sort_by_ccn_then_line(target, capsys):
@@ -166,7 +149,7 @@ def test_sort_by_ccn_then_line(target, capsys):
         _parsed(_r("b.php", 10), _r("c.php", 20), _r("a.php", 10), _r("d.php", 0))
     )
 
-    files = [line.split()[-1] for line in _out(capsys)[2:6]]
+    files = [line.split()[-1] for line in out_lines(capsys)[2:6]]
     assert files == ["fixture/c.php", "fixture/a.php", "fixture/b.php", "fixture/d.php"]
 
 
@@ -182,7 +165,7 @@ def test_single_file_shows_the_file_name(tmp_path, capsys):
 
     _reporter(file, root=tmp_path).report(_parsed(_r("app.php", 1)))
 
-    assert _out(capsys)[2].endswith("  app.php")
+    assert out_lines(capsys)[2].endswith("  app.php")
 
 
 def test_display_path_for_a_directory_is_relative_to_its_parent(target):
@@ -192,7 +175,7 @@ def test_display_path_for_a_directory_is_relative_to_its_parent(target):
 def test_row_without_pdepend_data(target, capsys):
     _reporter(target).report(_parsed(FileResult("empty.php", 0)))
 
-    assert _out(capsys)[2] == (
+    assert out_lines(capsys)[2] == (
         f"{'✅ OK':<16} {0:>5}  {'-':>5}  {'-':>7}  {'-':>5}  {'-':>5}  {'-':>5}  "
         "fixture/empty.php"
     )
@@ -203,7 +186,7 @@ def test_row_with_null_maxima(target, capsys):
 
     _reporter(target).report(_parsed(result))
 
-    assert _out(capsys)[2] == (
+    assert out_lines(capsys)[2] == (
         f"{'✅ OK':<16} {0:>5}  {'-':>5}  {'-':>7}  {'-':>5}  {7:>5}  {'-':>5}  "
         "fixture/Iface.php"
     )
@@ -215,7 +198,7 @@ def test_row_with_null_maxima(target, capsys):
 def test_mi_is_rounded_to_an_integer(target, capsys, mi, shown):
     _reporter(target).report(_parsed(_r("a.php", 1, min_mi=mi)))
 
-    assert _out(capsys)[2].split()[5] == shown
+    assert out_lines(capsys)[2].split()[5] == shown
 
 
 def test_large_npath_is_printed_in_full(target, capsys):
@@ -223,7 +206,7 @@ def test_large_npath_is_printed_in_full(target, capsys):
 
     _reporter(target).report(_parsed(_r("a.php", 1, max_npath=big)))
 
-    assert f"  {big}  " in _out(capsys)[2]
+    assert f"  {big}  " in out_lines(capsys)[2]
 
 
 def test_parse_rows_are_sorted_below_level_rows(target, capsys):
@@ -231,7 +214,7 @@ def test_parse_rows_are_sorted_below_level_rows(target, capsys):
         _parsed(_r("a.php", 1), parse_errors={"z.php": "m", "b.php": "m"})
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.php")
     assert out[3] == (
         f"{'⛔ PARSE':<16} {'-':>5}  {'-':>5}  {'-':>7}  {'-':>5}  {'-':>5}  {'-':>5}  "
@@ -247,7 +230,7 @@ def test_parse_rows_are_sorted_below_level_rows(target, capsys):
 def test_dup_column(target, capsys, duplication, shown):
     _reporter(target).report(_parsed(_r("a.php", 1, lloc=7, duplication=duplication)))
 
-    assert _out(capsys)[2] == (
+    assert out_lines(capsys)[2] == (
         f"{'✅ OK':<16} {1:>5}  {2:>5}  {4:>7}  {66:>5}  {7:>5}  {shown:>5}  fixture/a.php"
     )
 
@@ -255,13 +238,13 @@ def test_dup_column(target, capsys, duplication, shown):
 def test_dup_large_value_is_printed_in_full(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1, duplication={"lines": 1234567})))
 
-    assert "  1234567  fixture/a.php" in _out(capsys)[2]
+    assert "  1234567  fixture/a.php" in out_lines(capsys)[2]
 
 
 def test_dup_does_not_change_the_level_or_the_summary(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1, duplication={"lines": 10**6})))
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].startswith(f"{'✅ OK':<16}")
     assert out[-2] == "Summary: 1 file(s) | 1 OK | 0 WARN | 0 ERROR | 0 CRITICAL"
 
@@ -273,7 +256,7 @@ def test_dup_column_with_details(target, capsys):
         _parsed(_r("a.php", 2, functions=functions, duplication={"lines": 5})), details=0
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[:2] == [HEADER, SEPARATOR]
     assert out[2].endswith(f"{5:>5}  fixture/a.php")
     assert out[3] == _unit("f", "fixture/a.php", 3, 2)
@@ -287,7 +270,7 @@ def test_top_keeps_first_n_level_rows_and_all_parse_rows(target, capsys):
         top=1,
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.php")
     assert out[3].endswith("fixture/p.php")
     assert out[4] == ""
@@ -301,7 +284,7 @@ def test_min_level_then_top(target, capsys):
         top=2,
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert [line.split()[-1] for line in out[2:4]] == ["fixture/a.php", "fixture/b.php"]
     assert out[4] == ""
 
@@ -309,7 +292,7 @@ def test_min_level_then_top(target, capsys):
 def test_no_rows_left_prints_note_and_summary(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1)), min_level="error")
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[0] == "No files at or above ERROR."
     assert out[1:] == [
         "",
@@ -324,7 +307,7 @@ def test_parse_rows_prevent_the_note(target, capsys):
         _parsed(_r("a.php", 1), parse_errors={"p.php": "m"}), min_level="critical"
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[:2] == [HEADER, SEPARATOR]
     assert out[2].endswith("fixture/p.php")
 
@@ -335,7 +318,7 @@ def test_parse_rows_prevent_the_note(target, capsys):
 def test_summary_without_skipped(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 10), _r("b.php", 21)))
 
-    assert _out(capsys)[-2:] == [
+    assert out_lines(capsys)[-2:] == [
         "Summary: 2 file(s) | 1 OK | 1 WARN | 0 ERROR | 0 CRITICAL",
         "CCN: avg 15.50 | max 21.00",
     ]
@@ -344,7 +327,7 @@ def test_summary_without_skipped(target, capsys):
 def test_summary_only_parse_errors_ccn_is_na(target, capsys):
     _reporter(target).report(_parsed(parse_errors={"a.php": "m"}))
 
-    assert _out(capsys)[-2:] == [
+    assert out_lines(capsys)[-2:] == [
         "Summary: 1 file(s) | 0 OK | 0 WARN | 0 ERROR | 0 CRITICAL | 1 skipped (parse error)",
         "CCN: n/a",
     ]
@@ -374,19 +357,19 @@ def test_score_line_counts_files_without_data_as_zero():
 def test_level_boundaries_on_the_total_ccn(target, capsys, ccn, label):
     _reporter(target).report(_parsed(_r("a.php", ccn)))
 
-    assert _out(capsys)[2].startswith(f"{label:<16} {ccn:>5}")
+    assert out_lines(capsys)[2].startswith(f"{label:<16} {ccn:>5}")
 
 
 def test_decimal_threshold(target, capsys):
     _reporter(target, thresholds=(2.5, 40, 60)).report(_parsed(_r("a.php", 2), _r("b.php", 3)))
 
-    assert _out(capsys)[-2] == "Summary: 2 file(s) | 1 OK | 1 WARN | 0 ERROR | 0 CRITICAL"
+    assert out_lines(capsys)[-2] == "Summary: 2 file(s) | 1 OK | 1 WARN | 0 ERROR | 0 CRITICAL"
 
 
 def test_level_ignores_max_npath_and_mi(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1, max_ccn=99, max_npath=10**9, min_mi=0.0)))
 
-    assert _out(capsys)[2].startswith(f"{'✅ OK':<16}")
+    assert out_lines(capsys)[2].startswith(f"{'✅ OK':<16}")
 
 
 # --- colours -----------------------------------------------------------------------
@@ -429,7 +412,7 @@ def test_details_zero_lists_every_unit_of_shapes(target, capsys):
         parse(dumps(DETAILED), LINES), min_level="error", details=0
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     start = out.index(next(o for o in out if o.endswith("fixture/Shapes.php")))
     assert out[start + 1:start + 6] == [
         _unit("Circle::area", "fixture/Shapes.php", 28, 2, 2),
@@ -446,7 +429,7 @@ def test_details_default_five(target, capsys):
 
     _reporter(target).report(_parsed(_r("a.php", 49, functions=functions)), details=5)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[3:8] == [_unit(f"f{i}", "fixture/a.php", i, 10 - i) for i in range(1, 6)]
     assert out[8] == ""
 
@@ -456,7 +439,7 @@ def test_details_n_keeps_the_first_n(target, capsys):
 
     _reporter(target).report(_parsed(_r("a.php", 9, functions=functions)), details=1)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[3] == _unit("b", "fixture/a.php", 2, 5)
     assert out[4] == ""
 
@@ -466,7 +449,7 @@ def test_details_larger_than_the_list_keeps_all(target, capsys):
 
     _reporter(target).report(_parsed(_r("a.php", 6, functions=functions)), details=9)
 
-    assert _out(capsys)[3:5] == [
+    assert out_lines(capsys)[3:5] == [
         _unit("b", "fixture/a.php", 2, 5), _unit("a", "fixture/a.php", 1, 1),
     ]
 
@@ -508,7 +491,7 @@ def test_details_only_under_rows_kept_by_top(target, capsys):
         details=0,
     )
 
-    out = "\n".join(_out(capsys))
+    out = "\n".join(out_lines(capsys))
     assert "fa  (fixture/a.php:1)" in out
     assert "fb" not in out
 
@@ -524,7 +507,7 @@ def test_details_only_under_rows_kept_by_min_level(target, capsys):
         details=0,
     )
 
-    out = "\n".join(_out(capsys))
+    out = "\n".join(out_lines(capsys))
     assert "fa  (fixture/a.php:1)" in out
     assert "fb" not in out
     assert "unavailable" not in out
@@ -535,7 +518,7 @@ def test_details_never_under_parse_rows(target, capsys):
         _parsed(_r("a.php", 1, functions=[]), parse_errors={"p.php": "m"}), details=0
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.php")
     assert out[3].startswith("⛔ PARSE")
     assert out[4] == ""
@@ -544,7 +527,7 @@ def test_details_never_under_parse_rows(target, capsys):
 def test_details_null_functions_prints_the_unavailable_note(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1, functions=None)), details=5)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[3] == UNAVAILABLE
     assert out[4] == ""
 
@@ -552,7 +535,7 @@ def test_details_null_functions_prints_the_unavailable_note(target, capsys):
 def test_details_empty_functions_prints_nothing(target, capsys):
     _reporter(target).report(_parsed(_r("a.php", 1, functions=[])), details=5)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.php")
     assert out[3] == ""
 
@@ -562,7 +545,7 @@ def test_details_unavailable_row_keeps_its_level(target, capsys):
         _parsed(_r("a.php", 7, functions=None)), details=0
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].startswith(f"{'🔴 ERROR':<16}")
     assert out[3] == UNAVAILABLE
 
@@ -575,7 +558,7 @@ def test_details_large_npath_is_printed_in_full(target, capsys):
         details=0,
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[3] == f"{'':<16} ccn   9  npath {npath}  big  (fixture/a.php:4)"
     assert out[4] == f"{'':<16} ccn   1  npath 12345678  mid  (fixture/a.php:8)"
 
@@ -585,7 +568,7 @@ def test_details_large_ccn_is_printed_in_full(target, capsys):
         _parsed(_r("a.php", 1234, functions=[_fn("huge", 1, 1234)])), details=0
     )
 
-    assert _out(capsys)[3] == f"{'':<16} ccn 1234  npath       1  huge  (fixture/a.php:1)"
+    assert out_lines(capsys)[3] == f"{'':<16} ccn 1234  npath       1  huge  (fixture/a.php:1)"
 
 
 def test_details_single_file_uses_the_file_name(tmp_path, capsys):
@@ -596,7 +579,7 @@ def test_details_single_file_uses_the_file_name(tmp_path, capsys):
         _parsed(_r("one.php", 2, functions=[_fn("f", 3, 2)])), details=0
     )
 
-    assert _out(capsys)[3] == _unit("f", "one.php", 3, 2)
+    assert out_lines(capsys)[3] == _unit("f", "one.php", 3, 2)
 
 
 def test_details_lines_are_dim_on_a_tty(target, capsys, monkeypatch):
@@ -616,8 +599,8 @@ def test_details_lines_are_dim_on_a_tty(target, capsys, monkeypatch):
 def test_details_do_not_change_the_summary(target, capsys):
     parsed = parse(dumps(DETAILED), LINES)
     _reporter(target, thresholds=(4, 6, 10)).report(parsed, details=0)
-    with_details = _out(capsys)[-3:]
+    with_details = out_lines(capsys)[-3:]
 
     _reporter(target, thresholds=(4, 6, 10)).report(parsed)
 
-    assert _out(capsys)[-3:] == with_details
+    assert out_lines(capsys)[-3:] == with_details

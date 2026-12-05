@@ -10,6 +10,7 @@ from code_check.file_size.file_analyzer import FileAnalyzer
 from code_check.js_complexity.output_parser import FileResult, ParsedOutput
 from code_check.js_complexity.reporter import Reporter
 from code_check.palette import Colors, Palette
+from tests.code_check.support.streams import FakeTTY, out_lines
 
 HEADER = (
     f"{'Status':<16} {'FTA':>5}  {'Cyclo':>5}  {'Lines':>5}  {'Dup':>5}  {'Assessment':<17}  File"
@@ -47,20 +48,6 @@ FTA score: avg 17.39 | max 71.30
 """
 
 
-class FakeTTY(io.StringIO):
-    """In-memory stream that reports itself as a TTY."""
-
-    def isatty(self) -> bool:
-        return True
-
-
-@pytest.fixture
-def target(tmp_path):
-    path = tmp_path / "fixture"
-    path.mkdir()
-    return path
-
-
 def _r(line, score, cyclo=2, lines=6, assessment="OK", dup=None):
     duplication = None if dup is None else {"lines": dup}
     return FileResult(line, score, cyclo, lines, assessment, duplication)
@@ -76,10 +63,6 @@ def _parsed(*results, parse_errors=None):
     return ParsedOutput(
         results={r.line: r for r in results}, parse_errors=dict(parse_errors or {})
     )
-
-
-def _out(capsys):
-    return capsys.readouterr().out.splitlines()
 
 
 def _example():
@@ -118,7 +101,7 @@ def test_full_example_layout(target, capsys):
 def test_header_and_separator(target, capsys):
     _reporter(target).report(_parsed(_r("a.js", 1.0)))
 
-    assert _out(capsys)[:2] == [HEADER, SEPARATOR]
+    assert out_lines(capsys)[:2] == [HEADER, SEPARATOR]
 
 
 def test_sort_by_score_then_line(target, capsys):
@@ -126,7 +109,7 @@ def test_sort_by_score_then_line(target, capsys):
         _parsed(_r("b.js", 10.0), _r("c.js", 20.0), _r("a.js", 10.0), _r("d.js", 0.0))
     )
 
-    files = [line.split()[-1] for line in _out(capsys)[2:6]]
+    files = [line.split()[-1] for line in out_lines(capsys)[2:6]]
     assert files == ["fixture/c.js", "fixture/a.js", "fixture/b.js", "fixture/d.js"]
 
 
@@ -142,7 +125,7 @@ def test_single_file_shows_the_file_name(tmp_path, capsys):
 
     _reporter(file, root=tmp_path).report(_parsed(_r("app.ts", 1.0)))
 
-    assert _out(capsys)[2].endswith("  app.ts")
+    assert out_lines(capsys)[2].endswith("  app.ts")
 
 
 def test_display_path_for_a_directory_is_relative_to_its_parent(target):
@@ -152,7 +135,7 @@ def test_display_path_for_a_directory_is_relative_to_its_parent(target):
 def test_dropped_file_row(target, capsys):
     _reporter(target).report(_parsed(FileResult("empty.js", 0.0)))
 
-    assert _out(capsys)[2] == (
+    assert out_lines(capsys)[2] == (
         f"{'✅ OK':<16} {'0.0':>5}  {'-':>5}  {'-':>5}  {'-':>5}  {'-':<17}  fixture/empty.js"
     )
 
@@ -161,7 +144,7 @@ def test_dropped_file_row(target, capsys):
 def test_dup_column(target, capsys, dup, shown):
     _reporter(target).report(_parsed(_r("a.js", 7.7, 1, 6, dup=dup)))
 
-    assert _out(capsys)[2] == (
+    assert out_lines(capsys)[2] == (
         f"{'✅ OK':<16} {'7.7':>5}  {'1':>5}  {'6':>5}  {shown:>5}  {'OK':<17}  fixture/a.js"
     )
 
@@ -169,7 +152,7 @@ def test_dup_column(target, capsys, dup, shown):
 def test_dup_does_not_change_the_level_or_the_summary(target, capsys):
     _reporter(target).report(_parsed(_r("a.js", 1.0, dup=500), _r("b.js", 3.0)))
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].startswith(f"{'✅ OK':<16}")
     assert out[-2:] == [
         "Summary: 2 file(s) | 2 OK | 0 WARN | 0 ERROR | 0 CRITICAL",
@@ -182,7 +165,7 @@ def test_parse_rows_are_sorted_below_level_rows(target, capsys):
         _parsed(_r("a.js", 1.0), parse_errors={"z.js": "m", "b.js": "m"})
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.js")
     assert out[3] == (
         f"{'⛔ PARSE':<16} {'-':>5}  {'-':>5}  {'-':>5}  {'-':>5}  {'-':<17}  fixture/b.js"
@@ -199,7 +182,7 @@ def test_top_keeps_first_n_level_rows_and_all_parse_rows(target, capsys):
         top=1,
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.js")
     assert out[3].endswith("fixture/p.js")
     assert out[4] == ""
@@ -213,7 +196,7 @@ def test_min_level_then_top(target, capsys):
         top=2,
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert [line.split()[-1] for line in out[2:4]] == ["fixture/a.js", "fixture/b.js"]
     assert out[4] == ""
 
@@ -221,7 +204,7 @@ def test_min_level_then_top(target, capsys):
 def test_no_rows_left_prints_note_and_summary(target, capsys):
     _reporter(target).report(_parsed(_r("a.js", 1.0)), min_level="error")
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[0] == "No files at or above ERROR."
     assert out[1:] == [
         "",
@@ -236,7 +219,7 @@ def test_parse_rows_prevent_the_note(target, capsys):
         _parsed(_r("a.js", 1.0), parse_errors={"p.js": "m"}), min_level="critical"
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[:2] == [HEADER, SEPARATOR]
     assert out[2].endswith("fixture/p.js")
 
@@ -247,7 +230,7 @@ def test_parse_rows_prevent_the_note(target, capsys):
 def test_summary_without_skipped(target, capsys):
     _reporter(target).report(_parsed(_r("a.js", 10.0), _r("b.js", 20.0)))
 
-    assert _out(capsys)[-2:] == [
+    assert out_lines(capsys)[-2:] == [
         "Summary: 2 file(s) | 2 OK | 0 WARN | 0 ERROR | 0 CRITICAL",
         "FTA score: avg 15.00 | max 20.00",
     ]
@@ -256,7 +239,7 @@ def test_summary_without_skipped(target, capsys):
 def test_summary_only_parse_errors_score_is_na(target, capsys):
     _reporter(target).report(_parsed(parse_errors={"a.js": "m"}))
 
-    assert _out(capsys)[-2:] == [
+    assert out_lines(capsys)[-2:] == [
         "Summary: 1 file(s) | 0 OK | 0 WARN | 0 ERROR | 0 CRITICAL | 1 skipped (parse error)",
         "FTA score: n/a",
     ]
@@ -271,7 +254,7 @@ def test_score_line_counts_dropped_files_as_zero():
 def test_score_above_100_is_critical(target, capsys):
     _reporter(target).report(_parsed(_r("big.js", 180.4)))
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].startswith(f"{'🟣 CRITICAL':<16} 180.4")
     assert out[-1] == "FTA score: avg 180.40 | max 180.40"
 
@@ -293,7 +276,7 @@ def test_score_above_100_is_critical(target, capsys):
 def test_level_boundaries_on_the_rounded_score(target, capsys, score, label):
     _reporter(target).report(_parsed(_r("a.js", score)))
 
-    assert _out(capsys)[2].startswith(f"{label:<16} {score:>5.1f}")
+    assert out_lines(capsys)[2].startswith(f"{label:<16} {score:>5.1f}")
 
 
 def test_float_thresholds(target, capsys):
@@ -301,7 +284,7 @@ def test_float_thresholds(target, capsys):
         _parsed(_r("a.js", 10.5), _r("b.js", 20.2), _r("c.js", 30.8))
     )
 
-    assert _out(capsys)[-2] == "Summary: 3 file(s) | 0 OK | 2 WARN | 0 ERROR | 1 CRITICAL"
+    assert out_lines(capsys)[-2] == "Summary: 3 file(s) | 0 OK | 2 WARN | 0 ERROR | 1 CRITICAL"
 
 
 # --- colours -----------------------------------------------------------------------
@@ -353,7 +336,7 @@ def test_details_spec_example(target, capsys):
         details=2,
     )
 
-    assert _out(capsys)[2:8] == [
+    assert out_lines(capsys)[2:8] == [
         "🔴 ERROR           71.3    136    245      0  Needs improvement  fixture/complex.ts",
         "                 cyclo  12  sloc   27  reducer  (fixture/complex.ts:9)",
         "                 cyclo   9  sloc   11  score  (fixture/complex.ts:74)",
@@ -394,7 +377,7 @@ def test_details_lines_follow_their_row(target, capsys):
         _parsed(_rf("a.js", 20.0, a_fns), _rf("b.js", 10.0, b_fns)), details=5
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.js")
     assert out[3] == _fn_line("fixture/a.js", a_fns[0])
     assert out[4].endswith("fixture/b.js")
@@ -406,7 +389,7 @@ def test_details_zero_lists_every_function(target, capsys):
     fns = [_fn(f"f{i}", i, 1) for i in range(1, 9)]
     _reporter(target).report(_parsed(_rf("a.js", 20.0, fns)), details=0)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[3:11] == [_fn_line("fixture/a.js", f) for f in fns]
     assert out[11] == ""
 
@@ -440,7 +423,7 @@ def test_no_details_lines_under_parse_rows(target, capsys):
         _parsed(_rf("a.js", 20.0, []), parse_errors={"p.js": "m"}), details=5
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.js")
     assert out[3].endswith("fixture/p.js")
     assert out[4] == ""
@@ -449,7 +432,7 @@ def test_no_details_lines_under_parse_rows(target, capsys):
 def test_unavailable_note_when_functions_is_none(target, capsys):
     _reporter(target).report(_parsed(_rf("a.js", 20.0, None)), details=5)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[3] == NOTE
     assert out[4] == ""
 
@@ -457,7 +440,7 @@ def test_unavailable_note_when_functions_is_none(target, capsys):
 def test_nothing_printed_for_empty_functions(target, capsys):
     _reporter(target).report(_parsed(_rf("a.js", 20.0, [])), details=5)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[2].endswith("fixture/a.js")
     assert out[3] == ""
 
@@ -477,7 +460,7 @@ def test_no_change_when_details_is_none(target, capsys):
 def test_details_do_not_change_the_summary(target, capsys):
     _reporter(target).report(_parsed(_rf("a.js", 70.0, [_fn("fa", 1, 99)])), details=5)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert "Summary: 1 file(s) | 0 OK | 0 WARN | 1 ERROR | 0 CRITICAL" in out[-2]
 
 
@@ -488,7 +471,7 @@ def test_single_file_details_use_the_file_name(tmp_path, capsys):
         _parsed(_rf("one.js", 20.0, [_fn("fa", 3, 2)])), details=5
     )
 
-    assert _out(capsys)[3] == _fn_line("one.js", _fn("fa", 3, 2))
+    assert out_lines(capsys)[3] == _fn_line("one.js", _fn("fa", 3, 2))
 
 
 def test_details_lines_are_dim_on_a_tty(target, capsys, monkeypatch):

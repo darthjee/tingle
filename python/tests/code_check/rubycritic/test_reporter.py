@@ -4,32 +4,17 @@ from __future__ import annotations
 
 import io
 
-import pytest
-
 from code_check.file_size.file_analyzer import FileAnalyzer
 from code_check.palette import Colors, Palette
 from code_check.rubycritic.output_parser import FileResult, MethodResult, ParsedOutput
 from code_check.rubycritic.reporter import Reporter
+from tests.code_check.support.streams import FakeTTY, out_lines
 
 # The report header f-string (as in file_size's reporter).
 HEADER = (
     f"{'Status':<16} {'Complexity':>10}  {'Rating':<6}  {'Smells':>6}  {'Duplication':>11}  File"
 )
 SEPARATOR = f"{'─' * 16} {'─' * 10}  {'─' * 6}  {'─' * 6}  {'─' * 11}  {'─' * 50}"
-
-
-class FakeTTY(io.StringIO):
-    """In-memory stream that reports itself as a TTY."""
-
-    def isatty(self) -> bool:
-        return True
-
-
-@pytest.fixture
-def target(tmp_path):
-    path = tmp_path / "fixture"
-    path.mkdir()
-    return path
 
 
 def _reporter(target, root=None, palette=None):
@@ -40,10 +25,6 @@ def _reporter(target, root=None, palette=None):
 
 def _parsed(results=None, parse_errors=None, score=83.23):
     return ParsedOutput(results or {}, parse_errors or {}, score)
-
-
-def _out(capsys):
-    return capsys.readouterr().out.splitlines()
 
 
 # --- table -------------------------------------------------------------------------
@@ -63,7 +44,7 @@ def test_report_layout_and_order(target, capsys):
 
     _reporter(target).report(parsed)
 
-    assert _out(capsys) == [
+    assert out_lines(capsys) == [
         HEADER,
         SEPARATOR,
         "🟣 CRITICAL           400.50  F            3           13  fixture/big.rb",
@@ -105,7 +86,7 @@ def test_level_boundaries(target, capsys):
 
     _reporter(target).report(parsed)
 
-    labels = [line.split()[1] for line in _out(capsys)[2:6]]
+    labels = [line.split()[1] for line in out_lines(capsys)[2:6]]
     assert labels == ["CRITICAL", "ERROR", "WARN", "OK"]
 
 
@@ -124,7 +105,7 @@ def _many():
 def test_min_level_then_top(target, capsys):
     _reporter(target).report(_parsed(_many(), {"z.rb": "bad"}), min_level="warn", top=2)
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     rows = [line for line in out if line.endswith(".rb")]
     assert [r.rsplit("/", 1)[1] for r in rows] == ["a.rb", "b.rb", "z.rb"]
     # The summary still counts every file.
@@ -134,7 +115,7 @@ def test_min_level_then_top(target, capsys):
 def test_top_does_not_count_parse_rows(target, capsys):
     _reporter(target).report(_parsed(_many(), {"y.rb": "bad", "z.rb": "bad"}), top=1)
 
-    rows = [line for line in _out(capsys) if line.endswith(".rb")]
+    rows = [line for line in out_lines(capsys) if line.endswith(".rb")]
     assert len(rows) == 3
     assert rows[0].endswith("fixture/a.rb")
 
@@ -142,7 +123,7 @@ def test_top_does_not_count_parse_rows(target, capsys):
 def test_no_rows_left_prints_note(target, capsys):
     _reporter(target).report(_parsed({"d.rb": FileResult(1.0, "A", 0, 0)}), min_level="error")
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[0] == "No files at or above ERROR."
     assert HEADER not in out
 
@@ -152,7 +133,7 @@ def test_parse_rows_keep_the_table_when_no_level_row_is_left(target, capsys):
         _parsed({"d.rb": FileResult(1.0, "A", 0, 0)}, {"z.rb": "bad"}), min_level="error"
     )
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[0] == HEADER
     assert out[2].startswith("⛔ PARSE")
 
@@ -185,7 +166,7 @@ def _with_methods(parse_errors=None):
 
 
 def _rows(capsys):
-    return _out(capsys)[2:-4]
+    return out_lines(capsys)[2:-4]
 
 
 def test_no_details_by_default(target, capsys):
@@ -270,7 +251,7 @@ def test_details_colourless_without_a_tty(target, capsys):
 def test_summary_without_skipped(target, capsys):
     _reporter(target).report(_parsed({"d.rb": FileResult(1.0, "A", 0, 0)}))
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[-2] == "Summary: 1 file(s) | 1 OK | 0 WARN | 0 ERROR | 0 CRITICAL"
     assert not any(line.startswith("Total:") for line in out)
 
@@ -278,7 +259,7 @@ def test_summary_without_skipped(target, capsys):
 def test_summary_null_score(target, capsys):
     _reporter(target).report(_parsed({}, {"a.rb": "bad"}, score=None))
 
-    out = _out(capsys)
+    out = out_lines(capsys)
     assert out[-2] == (
         "Summary: 1 file(s) | 0 OK | 0 WARN | 0 ERROR | 0 CRITICAL | 1 skipped (parse error)"
     )
@@ -288,7 +269,7 @@ def test_summary_null_score(target, capsys):
 def test_score_has_two_decimals(target, capsys):
     _reporter(target).report(_parsed({"d.rb": FileResult(1.0, "A", 0, 0)}, score=80))
 
-    assert _out(capsys)[-1] == "Score: 80.00/100 (RubyCritic)"
+    assert out_lines(capsys)[-1] == "Score: 80.00/100 (RubyCritic)"
 
 
 # --- colours -----------------------------------------------------------------------

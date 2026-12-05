@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-
 import pytest
 
 from code_check.executor import CodeCheck
@@ -12,15 +10,9 @@ from code_check.js_complexity.executor import CheckJsComplexity
 from code_check.palette import Colors
 from code_check.php_complexity.executor import CheckPhpComplexity
 from code_check.rubycritic.executor import CheckRubycritic
+from tests.code_check.support.streams import FakeTTY
 
 LIST_FOOTER = "Run 'tingle code_check <subcommand> --help' for its options."
-
-
-class FakeTTY(io.StringIO):
-    """In-memory stream that reports itself as a TTY."""
-
-    def isatty(self) -> bool:
-        return True
 
 
 @pytest.fixture
