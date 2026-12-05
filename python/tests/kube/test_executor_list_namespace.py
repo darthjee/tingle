@@ -3,21 +3,10 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from kube.executor import Kube
-
-
-def _config(contexts=None, aws_profile="default", namespaces=None, pods=None, **extra):
-    config = MagicMock()
-    config.data = {
-        "contexts": contexts or {},
-        "aws_profile": aws_profile,
-        "namespaces": namespaces or {},
-        "pods": pods or {},
-        **extra,
-    }
-    return config
+from tests.kube.support import make_config
 
 
 @patch("kube.executor.detect_active_scope")
@@ -27,7 +16,7 @@ def test_list_namespace_aborts_when_aws_precheck_fails(
     mock_check, mock_list_namespaces, mock_detect, capsys
 ):
     mock_check.return_value = (False, "Unable to locate credentials")
-    config = _config(aws_profile="prod")
+    config = make_config(aws_profile="prod")
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -56,7 +45,7 @@ def test_list_namespace_prints_alias_arrow_name_and_bare_name(
         ],
         None,
     )
-    config = _config(namespaces={"prod": {"default": "prod-default-ns"}})
+    config = make_config(namespaces={"prod": {"default": "prod-default-ns"}})
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -74,7 +63,7 @@ def test_list_namespace_prints_inventory_error(
     mock_check.return_value = (True, None)
     mock_detect.return_value = None
     mock_list_namespaces.return_value = ([], "kubectl error")
-    config = _config()
+    config = make_config()
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -95,7 +84,7 @@ def test_list_namespace_json_output(mock_check, mock_list_namespaces, mock_detec
         ],
         None,
     )
-    config = _config(namespaces={"prod": {"default": "prod-default-ns"}})
+    config = make_config(namespaces={"prod": {"default": "prod-default-ns"}})
 
     Kube._list_namespace({"list_target": "namespace", "json": True}, config)
 
@@ -115,7 +104,7 @@ def test_list_env_mode_prints_notice_and_skips_profile(
     mock_source.return_value = "env"
     mock_check.return_value = (True, None)
     mock_list_namespaces.return_value = ([], None)
-    config = _config(aws_profile="prod")
+    config = make_config(aws_profile="prod")
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -135,7 +124,7 @@ def test_list_partial_mode_warns_and_falls_back_to_profile(
     mock_source.return_value = "partial"
     mock_check.return_value = (True, None)
     mock_list_namespaces.return_value = ([], None)
-    config = _config(aws_profile="prod")
+    config = make_config(aws_profile="prod")
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -159,7 +148,7 @@ def test_list_profile_mode_prints_no_notice(
     mock_source.return_value = "profile"
     mock_check.return_value = (True, None)
     mock_list_namespaces.return_value = ([], None)
-    config = _config(aws_profile="prod")
+    config = make_config(aws_profile="prod")
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -179,7 +168,7 @@ def test_list_env_mode_failure_mentions_environment_credentials(
     mock_source.return_value = "env"
     mock_check.return_value = (False, "Unable to locate credentials")
     mock_list_namespaces.return_value = ([], None)
-    config = _config(aws_profile="prod")
+    config = make_config(aws_profile="prod")
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
@@ -202,7 +191,7 @@ def test_list_partial_mode_failure_mentions_profile(
     mock_source.return_value = "partial"
     mock_check.return_value = (False, "Unable to locate credentials")
     mock_list_namespaces.return_value = ([], None)
-    config = _config(aws_profile="prod")
+    config = make_config(aws_profile="prod")
 
     Kube._list_namespace({"list_target": "namespace"}, config)
 
