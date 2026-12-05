@@ -145,7 +145,7 @@ loader cost, and the release zip gets smaller.
 |---|---|---|---|
 | [loader.md](loader.md) | Loader | [#393](https://github.com/darthjee/tingle/issues/393) | `register_core_map`, `register_vendor_map` (all or nothing), `read_command_map`, the hidden `commands` verb, the `Modules:` help section and completion asking the hub. |
 | [install-guard.md](install-guard.md) | Install guard chain | [#394](https://github.com/darthjee/tingle/issues/394) | The checks of `install/module.sh` and its write procedure: staging, map written last, symlink refusal, reserved `.tingle-*` entry refusal, the integrity record, writability check. |
-| [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules, their commands and metadata, and the inconsistencies it flags. |
+| [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules and their commands (with no `module.json` metadata), and the inconsistencies it flags. |
 | [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory (`--path`), and the `tingle module` command registration. |
 | [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |
 | [catalog.md](catalog.md) | Local catalog and install by name | [#401](https://github.com/darthjee/tingle/issues/401) | `tingle module refresh`, the cached catalog, install by name and the fetch step. |
@@ -317,7 +317,7 @@ tingle/                        install root
         ├── commands.json      the command map, as shipped
         ├── main.sh
         ├── completion.sh      optional
-        ├── module.json        metadata (required, with `name`; schema in #391)
+        ├── module.json        metadata (required, with `name`; see Module metadata)
         └── .tingle-integrity.json
                                integrity record, written by tingle
 ```
@@ -341,9 +341,9 @@ chooses inside a module zip
   copy is covered by the [integrity record](#integrity-record).
 - `commands/vendor/<name>.json` (the registration copy) is written from the same
   `commands.json`, so the registered map is byte-identical to it.
-- `module.json` is required, and must hold a string `name`. #385 owns only that
-  constraint; every other key, the rest of the schema and its validation belong
-  to [#391](https://github.com/darthjee/tingle/issues/391).
+- `module.json` is required, and must hold a string `name`
+  ([#385](https://github.com/darthjee/tingle/issues/385)). Its schema, the other
+  keys and their validation are in [Module metadata](#module-metadata).
 
 | Part | Path | Comes from |
 |---|---|---|
@@ -363,9 +363,11 @@ chooses inside a module zip
   top-level keys are command names, each value an object with `path`,
   `short_help` and `long_help`. `path` is relative to the install root.
 - Every top-level key of a map is a command name. Extra keys inside a command
-  object are ignored. The author's module-level metadata (version, source,
-  description) lives in `vendor/<name>/module.json`, never in a top-level key of
-  the map. tingle's [origin record](#curation) is kept apart from it.
+  object are ignored. The author's module-level metadata (version, description,
+  min_tingle_version) lives in `vendor/<name>/module.json`, never in a
+  top-level key of the map (see [Module metadata](#module-metadata)). A `source`
+  key there is ignored. tingle's [origin record](#curation) is kept apart from
+  it.
 - File names such as `main.sh` and `completion.sh` above follow the entrypoint
   convention of [`architecture.md`](../../architecture.md): the map's `path`
   names the entrypoint, which receives the `run` or `complete` flow verb.
@@ -398,7 +400,59 @@ chooses inside a module zip
 Bundled libraries live inside `vendor/<name>/`; nothing a module needs lives
 outside it (see [Runtime dependencies](#runtime-dependencies)).
 
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
+### Module metadata
+
+The schema of `module.json`, the only place for module-level metadata
+([#391](https://github.com/darthjee/tingle/issues/391)). This section is the
+single source of truth: the feature specs link to it and add only what is theirs
+(the [install guard chain](install-guard.md#guard-chain), [`list`](module-list.md#metadata)
+and [`show`](#tingle-module-show)).
+
+`module.json` is a JSON **object**. The known keys are:
+
+| Key | Required | Type | Rule | Owner |
+|---|---|---|---|---|
+| `name` | yes | string | `^[a-z][a-z0-9-]*$` | [#385](https://github.com/darthjee/tingle/issues/385) |
+| `version` | no | string | any string, with no pattern (informational: the [recorded version](#version-visibility) is authoritative) | [#391](https://github.com/darthjee/tingle/issues/391) |
+| `min_tingle_version` | no | string | `^[0-9]+\.[0-9]+\.[0-9]+$` | [#376](https://github.com/darthjee/tingle/issues/376) |
+| `description` | no | string | one line of free text; an empty string means "no description" | [#391](https://github.com/darthjee/tingle/issues/391) |
+
+Rules:
+
+- **The root is an object.** An array or a scalar has no `name`, so it is
+  refused at install.
+- **Every other key is ignored:** allowed, never read, never displayed. This
+  includes `source` (self-declared, never the origin: the
+  [integrity record](#integrity-record) is authoritative) and keys such as
+  `homepage`, `license`, `authors` or `requires`, which tingle does not define
+  in the first version. A key that nothing reads only adds surface. Each one can
+  be added later as an optional key without breaking any module.
+- **"Present" means the key exists.** A `null` value is present, and of the
+  wrong type.
+- **Duplicate keys: the last one wins** (`jq` behaviour), with no special rule.
+- **No size limit** (the tree has none either), and no pattern on `version`.
+  Control characters are allowed in the file and sanitized only when printed.
+- **An empty `description` means none:** it is valid, and displayed as nothing.
+
+Who reads it:
+
+| Reader | What it does with the file |
+|---|---|
+| [Install guard chain](install-guard.md#guard-chain) | Check 2 (an object with a string `name`), check 2a (`min_tingle_version`) and check 2b (`version` and `description` are strings when present). Refuses on a violation. |
+| [`tingle module list`](module-list.md#metadata) | Reads it only for its findings (`Invalid module.json` and the compatibility findings). It displays **no** `module.json` metadata. |
+| [`tingle module show`](#tingle-module-show) | Displays `description`, the declared `version` and `min_tingle_version`. Prints only known keys. |
+| The loader | Never. It reads only the maps, so command dispatch and completion are unaffected. |
+
+Backward compatibility: new optional keys can be added later, and an older
+tingle ignores them (this adopts the constraint agreed in
+[Compatibility](#compatibility)). The type of a known key is frozen once
+released. A hand-placed module without `module.json` keeps working, with no
+finding.
+
+All values are untrusted text (see
+[Untrusted text on the terminal](#untrusted-text-on-the-terminal)): they are
+validated before use, never interpolated into a shell command, printed only
+after sanitization, and an invalid value is described, never echoed.
 
 ### Version visibility
 
@@ -418,10 +472,9 @@ possible version values:
   catalog comparisons, and it is shown only by
   [`show`](#tingle-module-show), labelled as declared. It is printed only when
   it is a string, after the [untrusted-text](#untrusted-text-on-the-terminal)
-  sanitization. The schema of `module.json`
-  ([#391](https://github.com/darthjee/tingle/issues/391)) must accept an
-  optional string `version` key; its validation (the pattern, and what happens
-  to an invalid value) is #391's decision.
+  sanitization. `version` is any string, with no pattern. A non-string value is
+  refused at install (check 2b) and ignored by `show`; see
+  [Module metadata](#module-metadata).
 
 A **mismatch** between the two is **not a finding**: authors may forget to bump
 `module.json`, and integrity already rests on the record and the zip hash.
@@ -507,9 +560,10 @@ A module may declare the minimum tingle version it needs
 - **Constraint on [#391](https://github.com/darthjee/tingle/issues/391)
   (agreed):** a module-capable tingle must not refuse a `module.json` because it
   holds a key that tingle does not know, so that modules can adopt new optional
-  keys and a tingle that predates a key ignores it. #391 owns the rest of the
+  keys and a tingle that predates a key ignores it. #391 defines the rest of the
   schema; #376 fixes only the name, format and semantics of
-  `min_tingle_version`.
+  `min_tingle_version`. [#391](https://github.com/darthjee/tingle/issues/391)
+  adopted this constraint (see [Module metadata](#module-metadata)).
 - Whether a catalog index entry repeats `min_tingle_version`, so that
   `install <name>` can choose the newest compatible version without fetching,
   is an input to [#400](https://github.com/darthjee/tingle/issues/400). The
@@ -827,7 +881,7 @@ The alternatives considered for declaring
   and it can be added later as optional metadata without breaking any module.
 - **An optional field that tingle never reads.** **Rejected:** the module's
   guide already serves human readers, and a field nothing reads only adds
-  surface to [#391](https://github.com/darthjee/tingle/issues/391)'s schema.
+  surface to the [`module.json` schema](#module-metadata).
 
 #### Docker image alternatives
 
@@ -872,8 +926,8 @@ What tingle does:
 
 - **An informational declaration now.** **Deferred**, together with every
   runtime dependency declaration
-  ([#374](https://github.com/darthjee/tingle/issues/374)); its schema would
-  belong to [#391](https://github.com/darthjee/tingle/issues/391).
+  ([#374](https://github.com/darthjee/tingle/issues/374)); it would be added as
+  an optional key, see [Module metadata](#module-metadata).
 - **Install-time checks on a declaration** (refuse `latest`, warn when Docker is
   missing). **Rejected:** the pin check proves nothing about what the entry point
   runs, and a Docker check at install is wrong because the user may install
@@ -901,8 +955,8 @@ The alternatives considered for a module's minimum tingle version
   violation.** **Rejected:**
   - an extra `module.json` read per module on every call, including
     completion;
-  - it couples the loader to `module.json`
-    ([#391](https://github.com/darthjee/tingle/issues/391));
+  - it couples the loader to `module.json` (which it never reads, see
+    [Module metadata](#module-metadata));
   - after a validated install, only a downgrade can reach that state, and
     `list` already reports it.
 - **Warn only at install.** **Rejected:** the user would end up with a module
@@ -945,6 +999,39 @@ The alternatives considered for how a user learns a module's version
   does not own a module's argument parsing.
 - **Chosen:** the recorded version is the module's version, shown by `list` and
   `show`; the declared version is shown only by `show`, labelled as declared.
+
+#### Metadata alternatives
+
+The alternatives considered for the schema of `module.json` and its validation
+([Module metadata](#module-metadata),
+[#391](https://github.com/darthjee/tingle/issues/391)).
+
+- **No schema, only the keys tingle uses (`name`, `min_tingle_version`).**
+  **Rejected:** the declared `version`
+  ([#378](https://github.com/darthjee/tingle/issues/378)) already needs a rule,
+  and `show` needs a defined description.
+- **A JSON Schema file validated at install.** **Rejected:** it needs a
+  validator that tingle does not ship (tingle relies on `jq` 1.6 only), and four
+  keys do not justify one.
+- **Refuse unknown keys.** **Rejected:** it breaks the constraint agreed in
+  [#376](https://github.com/darthjee/tingle/issues/376): modules could not adopt
+  new optional keys.
+- **Ignore wrong types silently everywhere, with no install check.**
+  **Rejected:** an author would never learn about the mistake, and `list` and
+  `show` would carry per-key fallbacks forever.
+- **An `X.Y.Z` pattern for `version`.** **Rejected:** the declared version is
+  informational and never compared, so a pattern would only refuse modules for
+  a value that tingle does not use.
+- **Validation in the loader.** **Rejected**, as in
+  [Compatibility](#compatibility): the loader never reads `module.json`.
+- **The description in `list`** (on its own indented line under the header, or
+  at the end of the header line). **Rejected:** it makes the header longer or
+  the block taller, and it mixes values that the author declared into a view
+  that otherwise shows only what tingle recorded, plus help text. `show` is the
+  detailed view.
+- **Chosen:** a JSON object with four known keys, every other key ignored;
+  check 2b refuses a non-string `version` or `description`; `list` flags an
+  invalid file and displays no metadata; `show` displays the description.
 
 #### Inter-module call alternatives
 
@@ -1889,8 +1976,16 @@ feature spec file of its own: this section is its spec. It replaces `show` in
   value sanitized (see
   [Untrusted text on the terminal](#untrusted-text-on-the-terminal)). A
   mismatch between the two is not a finding.
-- The place of metadata follows
-  [#391](https://github.com/darthjee/tingle/issues/391).
+- **Description** ([Module metadata](#module-metadata)): when `module.json` has
+  a non-empty string `description`, it prints
+  `description: <value> (module.json, set by the module author)`, with the value
+  sanitized. An empty or non-string `description` is not printed.
+- It prints only the known keys of `module.json`; an unknown key is never
+  displayed.
+- An invalid `module.json` prints `! invalid module.json: <reason>`, the same
+  line as [`list`](module-list.md#findings), with the fixed reasons
+  `not valid JSON`, `not an object`, `version is not a string` and
+  `description is not a string`. The value is never echoed.
 
 Tests:
 
@@ -1907,6 +2002,12 @@ Tests:
 - A declared version with control characters is printed with `?` in place of
   each one.
 - Different recorded and declared versions: both are printed, with no finding.
+- A non-empty `description` is printed, labelled as set by the module author,
+  and sanitized (control characters replaced with `?`).
+- An empty or non-string `description` is not printed.
+- Unknown keys (`source` included) are never printed.
+- An invalid `module.json` (not JSON, not an object, a non-string `version` or
+  `description`) is reported with the fixed reason, never with the value.
 
 ### Output and message conventions
 
@@ -2489,8 +2590,8 @@ a curation matter: the ambiguity rule of
 from the author-written `module.json`, so that a module cannot ship a forged
 origin; a `source` field in `module.json` is self-declared and is never used for
 it. [`list`](module-list.md) shows the recorded origin. The schema of
-`module.json` belongs to [#391](https://github.com/darthjee/tingle/issues/391)
-(Metadata), and the meaning of "installed" to
+`module.json` is in [Module metadata](#module-metadata)
+([#391](https://github.com/darthjee/tingle/issues/391)), and the meaning of "installed" to
 [#385](https://github.com/darthjee/tingle/issues/385) (Install source and the
 meaning of "installed").
 
@@ -2524,8 +2625,8 @@ images a module may use.
   when they are not.
 - **A conditional notice** for a module that declares an image is deferred
   together with the declaration itself, which
-  [#374](https://github.com/darthjee/tingle/issues/374) deferred (its schema
-  would belong to [#391](https://github.com/darthjee/tingle/issues/391)).
+  [#374](https://github.com/darthjee/tingle/issues/374) deferred (it would be
+  added as an optional key, see [Module metadata](#module-metadata)).
 
 > **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
@@ -3000,7 +3101,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) | `list`, install guard chain, catalog |
 | Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | [#392](https://github.com/darthjee/tingle/issues/392) (Release guard) | layout, release tests |
 | Source and index format | What is the format of a source file and of the index a source serves, and what is tingle's default source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
 | Index versions | Does an index list one version of a module or several, and what does `<name>@<version>` then select? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, `install` |
@@ -3013,6 +3113,7 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Outcome | Issue |
 |---|---|---|
+| Metadata | `module.json` is a JSON object with four known keys (`name`, `version`, `min_tingle_version`, `description`) and every other key ignored; check 2b refuses a non-string `version` or `description`; `list` flags an invalid file (`Invalid module.json`) and displays no metadata; `show` displays the description. See [Module metadata](#module-metadata). | [#391](https://github.com/darthjee/tingle/issues/391) |
 | Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
 | Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
 | Curation | Only the default source (the tingle repository, author-only) is curated; other sources and `--path` are the user's trust decision. See [Curation](#curation). | [#371](https://github.com/darthjee/tingle/issues/371) |

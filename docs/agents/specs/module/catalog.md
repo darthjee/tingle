@@ -555,7 +555,8 @@ the module's version, the one `tingle module list` and `show` print (see
 [Version visibility](README.md#version-visibility),
 [#378](https://github.com/darthjee/tingle/issues/378)).
 
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
+The schema of `module.json`, which the index does not repeat, is settled in
+[Module metadata](README.md#module-metadata).
 
 Locking against concurrent `install`, `remove` and `tingle update` is settled
 by [#386](https://github.com/darthjee/tingle/issues/386): they share one

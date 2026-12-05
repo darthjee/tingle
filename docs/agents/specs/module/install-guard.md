@@ -227,8 +227,8 @@ tree. The tree itself becomes `vendor/<name>/`: there is no wrapper folder (see
 - The command map has a fixed name, `commands.json`, at the root of the tree.
 - The module name comes from the `name` key of `module.json`, at the root of
   the tree. `module.json` is therefore required, with at least a string `name`.
-  The rest of its schema and of its validation belongs to
-  [#391](https://github.com/darthjee/tingle/issues/391).
+  The rest of its schema and of its validation is in
+  [Module metadata](README.md#module-metadata).
 - The whole tree, `commands.json` and `module.json` included, is staged as is,
   with no special case.
 
@@ -270,8 +270,9 @@ this order. The first failure stops the chain.
 | 0 | Source location | the source is missing or is not a directory (a regular file, such as a zip, gets the unzip hint), or its resolved path (`pwd -P`) equals the install root, is inside it, or contains it |
 | — | Snapshot (not a numbered check) | the tree holds a special file (FIFO, socket, block or character device) or an unreadable entry, or the copy into the snapshot fails |
 | 1 | The command map | `commands.json` is missing at the root of the tree, or it does not parse, is not a single JSON object, declares no command, or a command has an empty or missing `path` or `short_help` |
-| 2 | Names | `module.json` is missing, or holds no string `name`; the module name (`module.json`'s `name`) does not match `^[a-z][a-z0-9-]*$`, or a command name fails `command_name_is_valid` (malformed, or a hub verb) |
+| 2 | Names | `module.json` is missing, or its root is not a JSON object, or it holds no string `name`; the module name (`module.json`'s `name`) does not match `^[a-z][a-z0-9-]*$`, or a command name fails `command_name_is_valid` (malformed, or a hub verb) |
 | 2a | Compatibility | `module.json`'s `min_tingle_version` is present and is not a string matching `^[0-9]+\.[0-9]+\.[0-9]+$`, or is above the installed tingle version (see [Compatibility](README.md#compatibility)) |
+| 2b | Metadata | `module.json`'s `version` or `description` is present and is not a string (see [Module metadata](README.md#module-metadata)) |
 | 3 | Reserved module name | the module name is a core command name or a hub verb (`help`, `resolve`, `commands`) |
 | 4 | Already installed | either half of the name exists (`commands/vendor/<name>.json` or `vendor/<name>/`) and no replacement was requested |
 | 5 | Free command names | a command name is a core command name, or is registered by another installed module or by another name's orphan map |
@@ -413,17 +414,18 @@ valid map is.
 
 **2. Names.** The module name is the `name` key of `module.json`, at the root
 of the tree. A missing `module.json`, one that does not parse (a folder of that
-name, for example), or one that holds no string `name`, is refused. #385 owns only this constraint; every
-other key of `module.json` and the rest of its validation belong to
-[#391](https://github.com/darthjee/tingle/issues/391). The name must then match
-the module name pattern.
+name, for example), one whose root is not a JSON object (an array or a scalar
+has no `name`), or one that holds no string `name`, is refused
+([#385](https://github.com/darthjee/tingle/issues/385)). The other keys and the
+rest of the validation are in
+[Module metadata](README.md#module-metadata): the type of `version` and
+`description` is checked by [check 2b](#check-details), and an unknown key is
+never refused. The name must then match the module name pattern.
 
 Every top-level key of the map is a command name, so an extra
 top-level key such as a version string is refused unless it is a valid command
 with a valid entry. Module metadata belongs in `module.json`, at the root of
 the module source tree.
-
-> **Open question:** What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? (#391, see README.md#open-questions)
 
 **2a. Compatibility**
 ([#376](https://github.com/darthjee/tingle/issues/376)). It runs right after
@@ -446,6 +448,33 @@ optional `min_tingle_version` key of the same `module.json` (see
   checkout, or an unreadable or corrupt `tingle.json`): the check is
   **skipped**, a warning is printed on stderr, and the install proceeds.
   Repairing `tingle.json` is `tingle update`'s job, not `install`'s.
+- `--check` reports the same refusal, with the same exit status.
+- A refused `--replace` leaves the installed module in place, as every refusal
+  of the chain does.
+- There is no override flag. `--force` keeps its single meaning, the
+  [drift override](#replacement-and-the-drift-guard).
+
+The exact texts are in [module-install.md](module-install.md#messages).
+
+**2b. Metadata**
+([#391](https://github.com/darthjee/tingle/issues/391)). It runs on the same
+parsed `module.json` as checks 2 and 2a, right after 2a and before any write
+(see [Module metadata](README.md#module-metadata)).
+
+- A present `version` or `description` that is not a string (a number, an
+  object, an array, a boolean or `null`) is refused, as an author error. The
+  file holds the schema, so the refusal is made at the one point where the
+  author can fix it, and `list` and `show` can rely on the types afterwards.
+- It sets no length limit and no pattern on `version`; control characters in
+  either string are accepted and sanitized only when printed. An empty
+  `description` is accepted.
+- It never refuses an unknown key (`source` included), as the constraint agreed
+  in [#376](https://github.com/darthjee/tingle/issues/376) requires. With
+  duplicate keys the last one wins, as in `jq`.
+- The refusal names the key and the expected type, never the value. The text is
+  `tingle module install: module.json: <key> is not a string; fix module.json in the module`,
+  with `<key>` `version` or `description`. When both are wrong, the first one in
+  that order is reported.
 - `--check` reports the same refusal, with the same exit status.
 - A refused `--replace` leaves the installed module in place, as every refusal
   of the chain does.
@@ -1142,6 +1171,7 @@ What is guaranteed:
 | `commands.json` or `module.json` is a folder | Refused: check 1 (no parse) or check 2. |
 | `commands.json` or `module.json` is a symlink | Refused by check 8. |
 | `module.json` is missing, or has no string `name` | Refused by check 2. |
+| `module.json`'s root is an array, a string, a number or `null` | Refused by check 2 (it has no `name`). |
 | `module.json` `name` fails the name pattern | Refused by check 2. |
 | `module.json` `name` differs from the `vendor/<x>/` folder in the map's paths | Refused by check 6. |
 | `module.json` has no `min_tingle_version` | Check 2a passes; no warning. |
@@ -1149,7 +1179,11 @@ What is guaranteed:
 | `min_tingle_version` above the installed version | Refused by check 2a; nothing written. A refused `--replace` leaves the installed module in place. |
 | `min_tingle_version` not a string, or not `X.Y.Z` | Refused by check 2a; the value is never echoed raw. |
 | Installed tingle version unknown (`"unknown"`, no `tingle.json`, or an unreadable or corrupt one) | Check 2a is skipped with a warning on stderr; the install proceeds. |
-| `module.json` holds a key tingle does not know | Not refused by the guard chain (constraint on [#391](https://github.com/darthjee/tingle/issues/391), see [Compatibility](README.md#compatibility)). |
+| `module.json` holds a key tingle does not know | Not refused by the guard chain (see [Module metadata](README.md#module-metadata) and [Compatibility](README.md#compatibility)). |
+| `version` or `description` is a number, an object, an array, a boolean or `null` | Refused by check 2b; the value is never echoed raw; nothing written. |
+| `description` is an empty string | Accepted; it means "no description". |
+| `version` or `description` holds control characters or a newline | Accepted; sanitized (`?`) only when printed. |
+| `module.json` has the same key twice | The last one wins (`jq` behaviour); no special rule. |
 | `Commands.json` on a case-insensitive file system (macOS) | Known limitation, accepted. The lookup is by exact name and may match there. The file is copied with its original case. |
 | Source on another file system or mount | No special case: the snapshot and staging copy the tree, they never rename it. |
 | A setuid, setgid or sticky bit in the source | Installed without the bit. |
@@ -1227,6 +1261,17 @@ These tests run in the [shell test harness](README.md#test-harness).
   an `"unknown"` version, a missing and a corrupt `tingle.json` (warning, then
   installed); `--check` with the same status; a refused `--replace` leaves the
   old module untouched and the lock released.
+- Check 2b ([#391](https://github.com/darthjee/tingle/issues/391)), in both
+  harness lanes: `version` and `description` each as a number, an object, an
+  array, a boolean and `null` (refused, with the key and the expected type);
+  the same refusal with `--check` and the same status; a refused `--replace`
+  leaves the old module untouched and the lock released; the value, with control
+  characters, is not echoed raw; an empty `description`, a long `version`, a
+  `version` such as `latest` and control characters in either string are
+  accepted; unknown keys (`source`, `homepage`, `requires`) are accepted; a
+  duplicate key resolves to the last one.
+- Check 2, non-object root: `module.json` as `[]`, `"x"` and `null` is refused
+  with nothing written.
 - No test needs a `/dev/tty`.
 
 Install source and the meaning of "installed"
