@@ -1371,11 +1371,18 @@ to command lookup.
 | `--help <cmd>` | first argument is `--help`, with more arguments | prints the command's `long_help` |
 | `resolve <cmd>` | exactly one argument after `resolve` | prints the command's absolute path |
 | `commands` | sole argument | prints the registered command names |
+| `commands --status` | `commands` followed by `--status`, and nothing else | prints one tab-separated record per registered vendor command and per skipped vendor map ([#390](https://github.com/darthjee/tingle/issues/390), see [loader](loader.md#commands---status)) |
 
 - `commands` is new and hidden: `--help` does not list it, and it is not a
   command name, so no map collides with it. It prints one registered name per
   line, in registration order (core first, then vendor), and exits 0. Skipped
   vendor maps contribute no name.
+- `commands --status` is the second sole-argument form of the same verb, also
+  hidden and internal (not in `--help`, not versioned). It adds **no** reserved
+  name: the fixed list of hub verbs is unchanged. `tingle module list` calls it
+  to get the registered commands and the skip reasons from the one loader,
+  instead of copying the loader policy
+  ([#390](https://github.com/darthjee/tingle/issues/390)).
 - Completion calls `commands` instead of loading the registries itself.
   `bin/tingle` is the only loader: the only place that decides which commands
   are registered.
