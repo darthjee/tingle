@@ -378,7 +378,16 @@ chooses inside a module zip
   `commands/vendor/.<name>.json.tingle-new` (see
   [install-guard.md](install-guard.md#write-procedure)). Staged folders are made
   owner-writable (`u+w`), so an installed module can always be replaced and
-  removed.
+  removed. `tingle module remove <name>` and `install --replace <name>` clean the
+  staging entries of that name, the staged map included
+  ([#390](https://github.com/darthjee/tingle/issues/390), see [recovery step](install-guard.md#recovery-step)); an entry with
+  an invalid name is an unmanaged entry, which `list` flags and the user
+  removes by hand.
+- tingle never follows a symlink under `vendor/` or `commands/vendor/`
+  ([#390](https://github.com/darthjee/tingle/issues/390)): a module tingle installed holds none as its folder or map, so one
+  there was placed by hand. `list` flags it, `remove` unlinks it and never
+  touches the target, and `install` refuses it, even with `--replace` (see
+  [check 4](install-guard.md#check-details)).
 - The [write lock](#write-lock), `<root>/.tingle-update.lock/`, lives in the
   install root and is shared with `tingle update`. A stale lock is cleared
   through a short-lived `<root>/.tingle-update.lock.stale.<pid>/`.
@@ -1138,7 +1147,9 @@ Consequences:
   module's map can reach is under `vendor/<name>/`.
 - The rule constrains only the text of `path`. It does not look at the disk.
   The loader never stats a vendor file, and symlinks are refused at install
-  (see [install-guard.md](install-guard.md)).
+  (see [install-guard.md](install-guard.md)); a symlinked `vendor/<name>` or map
+  placed by hand after install is never followed (see
+  [Layout](#layout), [#390](https://github.com/darthjee/tingle/issues/390)).
 
 The rule applies to vendor maps only. A core `path` is not validated.
 
@@ -1442,12 +1453,13 @@ Statuses of `tingle module` and the install guard chain
 | `tingle module`: no subcommand, an unknown subcommand | 2 |
 | `tingle module <subcommand>`: an unknown option, a missing or unexpected argument, an invalid flag combination | 2 |
 | `tingle module list`: any result, including findings and no modules | 0 |
+| `tingle module list`: `tingle commands --status` exits non-zero ([#390](https://github.com/darthjee/tingle/issues/390)) | 1 |
 | `tingle module install`: module installed | 0 |
 | `tingle module install`: any guard check fails | 1, nothing written |
 | `tingle module install --replace`: refused by the drift guard (no `--force`) | 1, nothing written |
 | `tingle module install --check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing written |
-| `tingle module remove`: module or orphan half removed | 0 |
-| `tingle module remove`: unknown or invalid name | 1, nothing deleted |
+| `tingle module remove`: module or orphan half removed, or only leftovers of the name removed ([#390](https://github.com/darthjee/tingle/issues/390)) | 0 |
+| `tingle module remove`: unknown name (no half and no leftover) or invalid name | 1, nothing deleted |
 | `tingle module remove`: refused by the drift guard (no `--force`) | 1, nothing deleted |
 | `tingle module remove --check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing deleted |
 | `tingle module check`: every checked module matches its record, or nothing installed | 0 |
@@ -1789,6 +1801,9 @@ Tests:
 - Mixed, duplicate, unknown and invalid names, and the exit status for each.
 - A symlink or a folder at a recorded path: reported as changed, and never
   followed.
+- A `vendor/<name>` that is itself a symlink is corrupt as a whole, like a
+  record with a path through a symlinked folder: nothing is read through it
+  ([#390](https://github.com/darthjee/tingle/issues/390), see [`remove`](module-remove.md#symlinks)).
 - A record with an absolute path, a `..` path, an empty path, or a path through
   a symlinked folder: reported as corrupt, and no file outside `vendor/<name>/`
   is opened.
@@ -2076,6 +2091,13 @@ Write-procedure robustness keeps within that boundary
   `.tingle-old` folder (not a symlink). A staging entry that is a symlink or not
   a folder is refused, by name, and nothing is deleted. See
   [install-guard.md](install-guard.md#recovery-step).
+- **Symlinks under `vendor/`** ([#390](https://github.com/darthjee/tingle/issues/390)). A symlinked `vendor/<name>` or map
+  is never followed: `list` reads nothing through it, `install` refuses it even
+  with `--replace` (so a replacement never moves, hashes or deletes through a
+  link), and `remove` unlinks only the link, renaming and deleting a symlinked
+  folder without a trailing slash. See
+  [check 4](install-guard.md#check-details) and
+  [`remove`](module-remove.md#symlinks).
 
 Sources, which [install by name](catalog.md) relies on, are trusted as well:
 
@@ -2978,12 +3000,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Names claimed by skipped maps | Does the install collision check count the names declared by an installed map that the loader skips? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | install guard chain |
-| Source of skip reasons | How does `list` obtain the loader's skip reason without a second copy of the loader policy? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, loader |
-| Invalid-named leftovers | `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
-| Staging leftovers | Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
-| Findings with an empty registry | When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list` |
-| Symlinks after install | What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? | [#390](https://github.com/darthjee/tingle/issues/390) (`list`/`remove` consistency) | `list`, `remove` |
 | Metadata file | What is the schema of `module.json`, is it validated at install, and what does `list` do with an invalid one? | [#391](https://github.com/darthjee/tingle/issues/391) (Metadata) | `list`, install guard chain, catalog |
 | Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | [#392](https://github.com/darthjee/tingle/issues/392) (Release guard) | layout, release tests |
 | Source and index format | What is the format of a source file and of the index a source serves, and what is tingle's default source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
@@ -3017,3 +3033,4 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Enable and disable | Not required now: explicitly deferred, not rejected. No state is persisted and no on-disk format is reserved; a module is switched off by removing it and reinstalling it later. See [Enable and disable](#enable-and-disable). | [#380](https://github.com/darthjee/tingle/issues/380) |
 | Map reading edge cases | Five answers, all inside the map reader and the vendor loop. A stricter map program: a command value must be an object; `path`, `short_help` and `long_help` are absent, `null` or strings (anything else refuses the map); a control character in a command name or `path` refuses the map; `short_help` and `long_help` have control characters replaced with `?` (`long_help` keeps newline and tab); no field can hold a NUL. Both loops sort with `LC_ALL=C`, and the name checks match ASCII only. A raw NUL byte is refused on every `jq` by a bash-builtin pre-check in `read_command_map`, with no added process. The vendor loop drops invalid file names, with a warning, before the sort. Deviations 22 and 23 are resolved. See [Map reading contract](#map-reading-contract), [Minimum `jq` version](#minimum-jq-version), [Precedence](#precedence), [Naming](#naming) and [Untrusted text on the terminal](#untrusted-text-on-the-terminal). | [#388](https://github.com/darthjee/tingle/issues/388) |
 | CLI surface details | Three answers, all text in `shell/module/main.sh`, the guard chain and `completion.sh`. A hub verb (`help`, `resolve`, `commands`) is refused as a module name at install by check 3, install-only, with a fixed list. Statuses are 0 (success and `--help`), 1 (any refusal or failure) and 2 (usage error, detected by `main.sh` before `install/module.sh` is sourced); `--check` keeps the real run's status; the usage table covers no subcommand, an unknown subcommand or option, a missing or extra argument and `--help`. `tingle module` ships `completion.sh` with the subcommands, the flags, files after `--path` and installed module names (from a glob of the two vendor folders); catalog and source names are explicitly deferred to #400 and #401. No new implementation issue: the work lands in #395 to #397, #400, #401, #414 and #415 through the specs they implement. See [Naming](#naming), [Exit codes](#exit-codes), [Usage errors and help](#usage-errors-and-help), [Completion](#completion) and [install-guard.md](install-guard.md#guard-chain). | [#389](https://github.com/darthjee/tingle/issues/389) |
+| `list`/`remove` consistency | Six answers, written into the specs as normative text. Check 5 of the install guard counts the names of **every** installed map, skipped or not: an install never creates a collision that a later change can flip, and the loader's own rule is unchanged ([check 5](install-guard.md#check-details)). The loader is the only copy of the skip policy: `list` asks it through the hidden `tingle commands --status` (tab-separated `command` and `skipped` records, no new reserved name), and keeps only the recovery advice per reason ([`commands --status`](loader.md#commands---status), [`list`](module-list.md#what-it-reads)). A map file or `vendor/` folder with an invalid name is flagged by `list` as an `unmanaged entry`, to remove by hand, and `remove` keeps refusing the name ([unmanaged entries](module-list.md#unmanaged-entries), [`remove`](module-remove.md#which-names-are-accepted)). `remove <name>` is the cleaner of staging leftovers, the staged map `commands/vendor/.<name>.json.tingle-new` included: with nothing else to remove it prints `Removed leftovers of <name>` and exits 0 ([`remove`](module-remove.md#staging-leftovers), [recovery step](install-guard.md#recovery-step)). `list` prints `no modules installed` first whenever no module block would be printed, then the findings ([empty registry](module-list.md#empty-registry)). A symlink under `vendor/` or `commands/vendor/` is never followed: `list` flags it, `remove` unlinks it and never touches the target, `install` refuses it even with `--replace` ([symlinks](module-list.md#symlinks), [`remove`](module-remove.md#symlinks), [check 4](install-guard.md#check-details)). Nothing is deferred. | [#390](https://github.com/darthjee/tingle/issues/390) |
