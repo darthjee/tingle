@@ -500,10 +500,31 @@ closed: nothing the user did not agree to is overwritten.
 | yes | no | refused: orphan map |
 | no | yes | refused: orphan folder |
 | no | no | proceeds |
+| either half a symlink | | refused: symlink, **even with `--replace`**, with no flag to override it |
 
 Each row has its own refusal text (already installed, orphan map, orphan
-folder), set in [module-install.md](module-install.md#messages). The orphan
-texts suggest both `--replace` and `tingle module remove <name>`.
+folder, symlink), set in [module-install.md](module-install.md#messages). The
+orphan texts suggest both `--replace` and `tingle module remove <name>`.
+
+**A symlinked half is refused**
+([#390](https://github.com/darthjee/tingle/issues/390)). A module installed by
+tingle never holds a symlink as its folder or its map, so one at
+`vendor/<name>` or `commands/vendor/<name>.json` was placed by hand (for
+instance a developer linking a working copy). The row comes first: it applies
+whatever the other half is, and `--replace` never moves, hashes, reads or
+deletes through a link. The refusal names the path, says it is a symlink and
+that tingle does not replace through one, and points to
+`tingle module remove <name>`, which unlinks it and never touches the target.
+
+- Every check on a vendor path tests `-L` before `-e` or `-d`, so a **dangling**
+  symlink is never read as "absent" and is refused like any other.
+- A link to another module's folder is refused the same way; the target module
+  is never read or touched.
+- A symlink *inside* a module folder is unchanged: drift if it is recorded, and
+  a run-time file if it is not. Only the folder and the map are tested here.
+- A symlinked folder is never handled as `link/`: it is renamed and deleted
+  without a trailing slash, never as `rm -rf link/`, so only the link goes (see
+  [`remove`](module-remove.md)).
 
 Retrying after an interrupted fresh install therefore needs `--replace`, and the
 orphan-folder message says so. With `--replace`, an orphan half goes through
@@ -517,6 +538,7 @@ Check 4 alternatives considered:
 | Installed = both halves (either orphan overwritten silently) | Destroys state without consent for both orphan kinds. |
 | `--replace` over an orphan skips the drift guard | Loses a hand-edited orphan folder without `--force`. This is inconsistent with `remove`. |
 | `install` refuses orphans and points to `remove` only | One more step, and `--replace` stops being idempotent for scripts. |
+| `--replace` follows or replaces a symlinked half | It would move, hash or delete through a link, and break the rule that nothing outside `vendor/<name>/` is read ([#390](https://github.com/darthjee/tingle/issues/390)). A dev-link feature can come later as its own issue. |
 
 **5. Free command names.** This is the install-time twin of the loader's
 all-or-nothing collision rule. Without it, a module named `foo` that registers
@@ -529,7 +551,36 @@ An orphan map's commands are live, because the loader reads the map alone. They
 therefore count as taken by that map's name, unless that name is the one being
 replaced ([#385](https://github.com/darthjee/tingle/issues/385)).
 
-> **Open question:** Does the install collision check count the names declared by an installed map that the loader skips? (#390, see README.md#open-questions)
+**Names claimed by skipped maps: counted**
+([#390](https://github.com/darthjee/tingle/issues/390)). Check 5 counts the
+command names of **every** installed map, including a map the loader skips. A
+name that fails `command_name_is_valid` is ignored, since a new module cannot
+declare it. A map that does not parse declares no readable name, so it claims
+nothing.
+
+- The loader's rule is unchanged: at run time a skipped map registers nothing
+  (see [`register_vendor_map`](loader.md#register_vendor_map)). The guard is
+  deliberately stricter than the loader.
+- Why: the guard's job is that **an install never creates a collision that a
+  later change can flip**. Suppose `S` is skipped only because `first` holds
+  `foo`. If the guard ignored `S`, a new module could take `S`'s `bar`. Removing
+  `first` would then un-skip `S`, and `S` and the new module would collide at
+  load, with the winner chosen by sort order. Counting every installed map
+  makes check 5 a pure function of the installed maps, with no loader
+  simulation, no dependence on sort order and no second copy of the loader
+  policy. It is the same fail-closed stance as check 4.
+- Cost: a broken installed module blocks its names until it is removed or
+  replaced. `--replace <broken>` works, because the commands of the module being
+  replaced never count.
+- Refusal text: it names the command and the owner module, says the owner may be
+  skipped, and points to `tingle module list` (for whether that module is
+  skipped) and to `tingle module remove <module>`. No new flag. The exact text is
+  in [module-install.md](module-install.md#messages).
+
+| Alternative rejected | Why |
+|---|---|
+| Count only what the loader registers | It needs the loader's whole policy at install time, and it gives the flip described above. |
+| Count only maps that are not skipped for a collision | It is a partial copy of the policy, with the same flip. |
 
 The collision check protects no module that another module calls, because the
 guard chain knows of no dependency between modules
@@ -794,6 +845,7 @@ apart without guessing:
 | `vendor/.<name>.tingle-old/` exists and `vendor/<name>/` does not | The swap never happened. Rename `.tingle-old` back to `vendor/<name>/` (roll back). The old module then works again with its old map. |
 | `vendor/.<name>.tingle-old/` and `vendor/<name>/` both exist | The swap happened. Delete `.tingle-old`. This also covers a step 6 that was cut off partway through. |
 | Any leftover `vendor/.<name>.tingle-new/` or `vendor/.<name>.tingle-trash/` | Delete it (after the rows above). |
+| A leftover staged map `commands/vendor/.<name>.json.tingle-new` | Delete it ([#390](https://github.com/darthjee/tingle/issues/390)). It is never loaded (the globs skip dot-names), but it is a leftover, and `list` reports it. |
 
 After this step, the guard chain sees a consistent module, and the drift guard
 of `--replace` (or of `remove`) runs on the restored old code as usual. The
@@ -813,16 +865,29 @@ fetchable again: a `--path` install, or a version the catalog no longer serves.
 when it is a real folder: a directory, and not a symlink. If any staging entry
 is a symlink or is not a folder, the run refuses with a message naming it and
 deletes nothing. Every deletion of a leftover uses the exact path built from
-the validated module name, and never follows a symlink. Symlinked vendor
-entries in general belong to [#390](https://github.com/darthjee/tingle/issues/390).
+the validated module name, and never follows a symlink. A staging entry that
+is a symlink is the one case where the user removes it by hand (`list` says
+so). A symlinked `vendor/<name>` or map is not a staging entry: it is refused
+by [check 4](#check-details) and unlinked by [`remove`](module-remove.md)
+([#390](https://github.com/darthjee/tingle/issues/390)).
 
-**`--check`** writes nothing: it simulates the recovered state and prints
+**`--check`** writes nothing: it simulates the recovered state (a leftover staged
+map is treated as already deleted) and prints
 `Would recover <name> from an interrupted replacement` (see
 [Dry run](#dry-run)). [`list`](module-list.md) stays read-only and reports the
 state as its own `interrupted replacement` finding.
 
-Cleaning staging leftovers of *other* names, and reporting a leftover staged
-map, belong to [#390](https://github.com/darthjee/tingle/issues/390).
+**Who cleans leftovers** ([#390](https://github.com/darthjee/tingle/issues/390)).
+No new command: `tingle module remove <name>` (and `install --replace <name>`)
+run the recovery step for the name they are given, and `list` names `remove` in
+its remedy. A leftover belongs to one name, since one run holds the lock, so the
+recovery step never cleans the staging entries of *other* names. The staged map
+is the fifth entry the step deletes, and `list` reports it. A staging entry
+whose name is not a valid module name (`.Bad.tingle-new`) is not managed: `list`
+flags it as an unmanaged entry, to remove by hand. A recovery-only run (nothing
+else to remove or install) leaves any installed module alone; a staged map next
+to an installed module is deleted on the next `remove <name>` or
+`install --replace <name>`.
 
 Recovery alternatives considered:
 
@@ -830,6 +895,9 @@ Recovery alternatives considered:
 |---|---|
 | Roll forward (finish steps 4–6 from the staged `.tingle-new` when its integrity record is present) | It needs more state inspection, and it would complete a request whose source and flags the new run does not know. |
 | Refuse and ask the user to fix it by hand | It pushes a mechanical, unambiguous repair onto the user. |
+| A `tingle module clean` or `prune` command | A new command for a case that already has a remedy named by the finding ([#390](https://github.com/darthjee/tingle/issues/390)). |
+| `list` cleaning on its own | `list` stays read-only and lock-free. |
+| Cleaning at every `install` or `remove`, whatever the name | It widens deletion past the name the user asked for. |
 
 ## Write procedure
 
@@ -947,7 +1015,7 @@ approach as a whole and rejected
 |---|---|
 | An intent journal (`vendor/.<name>.tingle-txn`) | Every move is one atomic rename, so the on-disk state is already unambiguous (see [Recovery step](#recovery-step)). A journal adds a file format and new failure modes without adding information. |
 | The map inside the module folder (the loader globs `vendor/*/commands.json`) | A replacement would be atomic, but it reopens the loader, the registry layout, the "either half takes the name" rules, `list` and `remove`, all settled by #364/#367. Out of scope for #386. |
-| A symlink swap (`vendor/<name>` a symlink to a versioned folder) | An atomic rename over a symlink needs `mv -T`, which the BSD `mv` on macOS lacks; symlinks under `vendor/` are refused or still open elsewhere (#390); and it would still not be atomic with the map. |
+| A symlink swap (`vendor/<name>` a symlink to a versioned folder) | An atomic rename over a symlink needs `mv -T`, which the BSD `mv` on macOS lacks; tingle never follows or creates a symlink under `vendor/`: [check 4](#check-details) refuses one ([#390](https://github.com/darthjee/tingle/issues/390)); and it would still not be atomic with the map. |
 | Documenting a manual recovery only | It leaves the data loss of an interrupted replacement in place. |
 
 ### The integrity record
@@ -1002,7 +1070,7 @@ What is guaranteed:
   `vendor/<name>/`, so the old module works again with its old map, and the
   drift guard then runs on it as usual. A `.tingle-old` beside a
   `vendor/<name>/` is deleted, and leftover `.tingle-new` and `.tingle-trash`
-  folders are deleted. No interruption can lose the only copy of the old code.
+  folders and a leftover staged map are deleted. No interruption can lose the only copy of the old code.
 - The other cut-off points are safe without a rollback: during step 2 the old
   module is intact; between steps 4 and 5 the new folder's record matches its
   files, so a retry passes the drift guard; between steps 5 and 6, or partway
@@ -1051,6 +1119,9 @@ What is guaranteed:
 | `vendor/<name>/` deleted by hand while a `.tingle-old` from a failed step 6 remains | Recovery brings the old code back. Harmless: recovery runs only at the start of `install --replace` or `remove`, which then overwrite or delete it, and the drift guard checks it against its own record. |
 | `remove` of a name that left only a `.tingle-old` | Recovery turns it into an orphan folder, which `remove` then deletes. |
 | A staging entry of the name is a symlink, or is not a folder | Refused with a message naming it; nothing deleted. |
+| A leftover staged map `commands/vendor/.<name>.json.tingle-new`, alone or next to an installed module | Deleted by the recovery step of the next `remove <name>` or `install [--replace] <name>`; `list` reports it. |
+| `vendor/<name>` or `commands/vendor/<name>.json` is a symlink (even dangling, or to another module) | Refused by check 4, even with `--replace`; nothing written, nothing read through the link. |
+| A new module's command equals one declared by an installed map the loader skips | Refused by check 5, naming the owner. `--replace` of the broken owner works. |
 | A write step 2 to 5 fails | Rolled back; exit 1; the tree is as before the run. |
 | Step 6 fails | Success line, a warning that `.tingle-old` was left behind, exit 0. |
 | The rollback itself fails | What was left is printed, with the advice to retry; the recovery step repairs it on the next run. |
@@ -1173,6 +1244,19 @@ its exact text and that nothing is written under the install root:
   folder with a matching record (from an interrupted fresh install): replaced.
   Orphan folder with no record or a bad record: refused, then replaced with
   `--force`. An orphan map's commands block a collision in check 5.
+- Names claimed by skipped maps
+  ([#390](https://github.com/darthjee/tingle/issues/390)): a new module whose
+  command collides with a command declared by an installed map the loader
+  skips is refused by check 5, one fixture per skip reason (a collision with a
+  core command, a collision with another module, an unsafe path, an invalid or
+  reserved command name in another entry), with the exact refusal text and
+  nothing written; a name that fails `command_name_is_valid` and an unparsable
+  map claim nothing; `install --replace <broken>` of that module is accepted.
+- Symlinked halves (#390): `install --replace` over a symlinked `vendor/<name>`
+  and over a symlinked map is refused with the symlink text and nothing is
+  written, with a sentinel file in the link's target unchanged; the same for a
+  dangling link and for a link to another module's folder (which is left with
+  its record intact). Run on the Debian and Alpine lanes too.
 - Location: a source that is the install root, inside `vendor/<name>/`, inside a
   `.tingle-new` leftover, a parent of the install root, or a symlink leading into
   the install root: all refused, nothing written. A missing path and `""`:
@@ -1219,6 +1303,8 @@ Write-procedure robustness
   - `.tingle-old` and `vendor/<name>/` both present;
   - a lone `.tingle-new`;
   - a lone `.tingle-trash`;
+  - a lone staged map `commands/vendor/.<name>.json.tingle-new`, alone and next
+    to an installed module (#390);
   - only a `.tingle-old`, with neither map nor folder.
 
   For each state, assert what each command does:

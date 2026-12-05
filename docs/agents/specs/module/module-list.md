@@ -42,7 +42,7 @@ bar  (path)
 
 Other findings:
   ! interrupted install: vendor/.baz.tingle-new/
-    → install baz again to clean it up
+    → tingle module remove baz cleans it up
 ```
 
 - **Block per module**, separated by a blank line:
@@ -62,10 +62,13 @@ Other findings:
     line `! <finding>: <detail>`, followed by an indented `→ <recovery>` line
     taken from the [findings table](#findings).
 - **Other findings:** findings that belong to no installed module (orphan
-  folders, orphan maps, interrupted installs, interrupted replacements, names
-  that fail the pattern) go in
+  folders, orphan maps, skipped maps, interrupted installs, interrupted
+  replacements, unmanaged entries, symlinks of a module that has no block) go in
   a trailing `Other findings:` section, in the same `!`/`→` shape. The section
-  is printed only when it has entries.
+  is printed only when it has entries. A finding that is about a module with a
+  block (a leftover staged map next to an installed module, a symlinked folder
+  of a registered module) goes in that module's own block instead
+  ([#390](https://github.com/darthjee/tingle/issues/390)).
 - **Streams:** all of `list`'s report goes to stdout, findings included. stderr
   carries only the loader's own warnings (printed by the hub in the same
   invocation) and real errors. The exit status stays 0.
@@ -100,23 +103,57 @@ Alternatives considered:
 
 | Path | Used for |
 |---|---|
-| `commands/vendor/*.json` | the modules and the commands they register |
+| `tingle commands --status`, run as `"$TINGLE_ROOT/bin/tingle" commands --status 2>/dev/null` | the registered vendor commands (module, name, `short_help`) and the skipped maps with the loader's own reason: the **only** source of both ([#390](https://github.com/darthjee/tingle/issues/390), see [`commands --status`](loader.md#commands---status)) |
+| `commands/vendor/*.json` | which map files exist (orphan maps, unmanaged names, symlinks); never parsed by `list` |
 | `vendor/<name>/` | orphan folders and referenced files |
 | `vendor/<name>/module.json` | metadata (required at install; may be absent from a hand-placed module) |
 | `<root>/tingle.json` | the installed tingle version, for the `Requires newer tingle` finding |
 | `vendor/<name>/.tingle-integrity.json` | the [integrity findings](#integrity-findings) and the recorded origin |
 | `sources/cache/` | only to compare an installed module's recorded zip hash; never fetched, never refreshed |
-| `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/`, `vendor/.<name>.tingle-trash/` | interrupted installs, removals and replacements |
+| `vendor/.<name>.tingle-new/`, `vendor/.<name>.tingle-old/`, `vendor/.<name>.tingle-trash/`, `commands/vendor/.<name>.json.tingle-new` | interrupted installs, removals and replacements (the staged map included) |
+| the names of the entries of `vendor/` | directories that are neither a valid module name nor a valid staging form (unmanaged entries); a regular file is ignored |
+
+`list` gets the *registered commands* and the *skip reasons* from the one
+loader and never re-validates a map or copies its policy
+([#390](https://github.com/darthjee/tingle/issues/390)). The records are read
+with `IFS=<TAB> read`; no field is ever empty, and a record kind `list` does not
+know is ignored. The dispatching invocation's own loader warnings still appear
+once on stderr, since `list` runs through the hub, and `--status` is run with
+`2>/dev/null`. If `commands --status` exits non-zero, `list` prints a one-line
+message on stderr and exits 1 (see [Exit codes](#exit-codes)). Every check of a
+path under `vendor/` or `commands/vendor/` tests `-L` before `-e` or `-d`, and
+`list` never reads or hashes through a symlink.
 
 ## Empty registry
 
-When `commands/vendor/` is absent or empty, `list` prints the plain
-`no modules installed` message on stdout and exits 0.
+`list` prints the plain `no modules installed` message on stdout whenever **no
+module block would be printed**, and exits 0
+([#390](https://github.com/darthjee/tingle/issues/390)). Then, if there are
+findings, it prints a blank line and the `Other findings:` section. The first
+line is therefore always the answer to "what is installed".
 
-Inconsistencies are still reported: a leftover or orphan folder can exist while
-the registry is empty.
+```
+no modules installed
 
-> **Open question:** When the registry is empty but `vendor/` holds findings, does `list` still print the "no modules installed" message? (#390, see README.md#open-questions)
+Other findings:
+  ! orphan folder: vendor/foo/
+    → tingle module remove foo
+```
+
+- "No module block" means no registered map has a folder (a real folder, or a
+  symlink, which is flagged in the block). A map that is registered but has no
+  folder is an **orphan map**: its commands are live, so it is reported in
+  `Other findings:` with its commands listed under the finding, indented as in
+  a module block. It is not "installed", so the message still applies. A skipped
+  map registers nothing, so it makes no block either: its finding is in
+  `Other findings:`.
+- The exit status stays 0.
+- Inconsistencies are still reported when the registry is empty: a leftover or
+  orphan folder can exist with no map at all.
+
+Alternatives considered: *suppressing the message when findings exist* (the
+output would start with a different shape, and scripts could not rely on the
+first line); *printing only the findings* (it hides that nothing works).
 
 ## Installed modules
 
@@ -186,9 +223,11 @@ that reason.
 | Orphan folder | `vendor/<name>/` has no `commands/vendor/<name>.json` | [`tingle module remove <name>`](module-remove.md) deletes the folder, or `tingle module install --replace` replaces it (see [check 4](install-guard.md#check-details)) |
 | Orphan map | `commands/vendor/<name>.json` has no `vendor/<name>/` | `tingle module remove <name>` deletes the map, or `tingle module install --replace` replaces it |
 | Missing file | a map entry's `path` does not exist or is not executable | remove the module, or replace it with [`tingle module install --replace --force`](module-install.md#replacement) |
-| Skipped map | the loader skips the map | depends on the reason; `list` says what to do |
+| Skipped map | the loader skips the map (a `skipped` record of `commands --status`, other than an invalid module name) | depends on the reason; see the [remedy table](#skipped-maps) |
+| Unmanaged entry | a `commands/vendor/*.json` whose stem fails the module name pattern, or a directory under `vendor/` that is neither a valid module name nor a valid staging form | tingle cannot manage this name; remove it by hand |
+| Symlink | `vendor/<name>` or `commands/vendor/<name>.json` is a symlink (also dangling, or to another module) | `tingle module remove <name>` unlinks it; the target is not touched |
 | Interrupted replacement | `vendor/.<name>.tingle-old/` is present and `vendor/<name>/` is absent | `tingle module install --replace <name>`, or `tingle module remove <name>`; both recover first |
-| Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-trash/` folder is left under `vendor/`, or a `.<name>.tingle-old/` beside `vendor/<name>/` | installing or removing the same name again removes it |
+| Interrupted install | a `.<name>.tingle-new/` or `.<name>.tingle-trash/` folder is left under `vendor/`, a `.<name>.tingle-old/` beside `vendor/<name>/`, or a staged map `commands/vendor/.<name>.json.tingle-new` | `tingle module remove <name>` cleans it up (installing the same name again also does) |
 | Missing integrity record | `vendor/<name>/` has no `.tingle-integrity.json` | `tingle module install --replace --force <name>` |
 | Corrupt integrity record | the record is not valid JSON, has an unknown `format`, has an unsafe path, or has the wrong shape | `tingle module install --replace --force <name>` |
 | Index changed for an installed version | the record's `source` is a source (not `path`) whose local cache lists the same name and `version` with a different `sha256` | check with the source, then `tingle module install --replace --force <name>` |
@@ -201,8 +240,8 @@ or corrupt record, and a missing file, as drift and would refuse a plain
 `--replace`. For a module whose origin is `path` (or `unknown`), the remedy
 reads `tingle module install --replace --force --path <dir>`.
 
-- Leftover staging folders are reported as interrupted installs, never as
-  modules or orphan folders.
+- Leftover staging folders and staged maps are reported as interrupted
+  installs, never as modules or orphan folders.
 - **Interrupted replacement**
   ([#386](https://github.com/darthjee/tingle/issues/386)). A replacement cut
   off between moving the old folder aside and moving the new one in leaves the
@@ -222,11 +261,16 @@ reads `tingle module install --replace --force --path <dir>`.
   during the swap). The renames and the map-last order keep that state
   harmless, and the finding goes away once the writer finishes.
 - For a skipped map, `list` gives the same reason as the loader's warning,
-  followed by what to do about it. The reasons are every reason in
-  [Warning and error text](README.md#warning-and-error-text): invalid module
-  name, not a valid command map, invalid or reserved command name, redefines a
-  core command, redefines a module command, unsafe path, and declares no
-  commands.
+  followed by what to do about it, as `! skipped map:
+  commands/vendor/<name>.json: <reason>`. The reason is the text of the
+  `skipped` record of `commands --status`, byte for byte
+  ([#390](https://github.com/darthjee/tingle/issues/390)); a change of loader
+  text cannot drift from `list`. The reasons are every reason in
+  [Warning and error text](README.md#warning-and-error-text): not a valid
+  command map, invalid or reserved command name, redefines a core command,
+  redefines a module command, unsafe path, and declares no commands. The
+  invalid-module-name case is reported as an
+  [unmanaged entry](#unmanaged-entries) instead.
 - A skipped map registers nothing, so none of its commands is reported as
   registered.
 - **Compatibility findings**
@@ -245,13 +289,102 @@ reads `tingle module install --replace --force --path <dir>`.
 - `list` runs through the hub, so the loader's own warnings also appear on
   stderr in the same invocation.
 
-> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (#390, see README.md#open-questions)
+### Skipped maps
 
-> **Open question:** `list` is meant to flag what `remove` can clean, but `remove` refuses a name that fails the module name pattern. How is a map or folder with such a name flagged and removed? (#390, see README.md#open-questions)
+The recovery advice per reason stays in `list`, as a small table keyed by the
+**fixed prefix** of the reason (the part before the quoted name). It is the only
+policy `list` holds; the reason text itself always comes from the loader.
 
-> **Open question:** Which command, other than reinstalling the same name, removes leftover staging folders and staged maps, and is a leftover staged map reported? (#390, see README.md#open-questions)
+| Reason prefix | Recovery |
+|---|---|
+| `not a valid command map` | `tingle module install --replace --force <name>` with a fixed module, or `tingle module remove <name>` |
+| `invalid or reserved command name` | the same |
+| `unsafe path for` | the same |
+| `declares no commands` | the same |
+| `redefines core command` | `tingle module remove <name>`, or replace it with a version that renames the command |
+| `redefines module command` | `tingle module remove <name>` or remove the module that owns the command, then reload |
 
-> **Open question:** What do `list` and `remove` do when a vendor folder or map is a symlink, placed by hand after install? (#390, see README.md#open-questions)
+(The prefixes are the loader's, so the test below fails when one changes.)
+
+### Unmanaged entries
+
+([#390](https://github.com/darthjee/tingle/issues/390).) Install only writes
+valid names, so an entry whose name fails the module name pattern was placed by
+hand, and tingle does not extend its own deleting to a name it cannot validate:
+[`remove`](module-remove.md) keeps refusing such names. `list` reports each one
+in `Other findings:`, with the path sanitized:
+
+```
+  ! unmanaged entry: commands/vendor/My_Mod.json
+    → tingle cannot manage this name; remove it by hand
+```
+
+- A `commands/vendor/*.json` whose stem fails the pattern: the loader already
+  warns about it, and `--status` reports it as a skipped map with the
+  invalid-module-name reason. `list` turns that record into this finding.
+- A **directory** under `vendor/` whose name is neither a valid module name nor
+  one of the four valid staging forms (`.<name>.tingle-old`, `.tingle-new`,
+  `.tingle-trash` with a valid `<name>`). A staging entry with an invalid name
+  (`.Bad.tingle-new`) is an unmanaged entry too.
+- A regular file under `vendor/` or any non-`.json` file under
+  `commands/vendor/` is ignored, so `.DS_Store` is never a finding.
+- `list` does not claim that `remove` can clean the entry. Every other remedy
+  `list` prints is one that `remove` accepts, and a test keeps it so (see
+  [Tests](#tests)).
+
+Alternatives rejected: *`remove` accepts any existing name* (a name could reach
+a path before it is validated: `../x`, a leading `-`); *`remove --unmanaged
+<path>`* (new surface for a hand-made problem); *not flagging them* (a folder
+under `vendor/` would stay invisible).
+
+### Staging leftovers
+
+([#390](https://github.com/darthjee/tingle/issues/390).) No new command:
+`tingle module remove <name>` runs the
+[recovery step](install-guard.md#recovery-step) and cleans every staging entry
+of the name, the staged map included. `list` reports the staged map
+`commands/vendor/.<name>.json.tingle-new` under the existing interrupted
+install finding, with the same remedy:
+
+```
+  ! interrupted install: commands/vendor/.baz.json.tingle-new
+    → tingle module remove baz cleans it up
+```
+
+The staged map is never loaded (the globs skip dot-names), so it is not in
+`--status`; `list` finds it by name. Next to an installed module it is reported
+in that module's own block. `list` stays read-only and never cleans on its own.
+
+### Symlinks
+
+([#390](https://github.com/darthjee/tingle/issues/390).) A module installed by
+tingle never holds a symlink as its folder or its map, so one there was placed
+by hand. tingle never follows a symlink under `vendor/` or `commands/vendor/`:
+
+```
+  ! symlink: vendor/foo (not followed)
+    → tingle module remove foo unlinks it; the target is not touched
+```
+
+(or `! symlink: commands/vendor/<name>.json (not followed)`.)
+
+- The finding is in the module's own block when the module is registered and has
+  a folder, and in `Other findings:` otherwise. It takes the place of the orphan
+  folder or orphan map finding for that link: its target is never examined.
+- `list` never reads `module.json` or the integrity record through a link, so a
+  symlinked folder shows the origin `unknown`, with no version. `--status` still
+  reports the commands, since the loader reads the map as it always has.
+- A dangling symlink, and a link to another module's folder, are flagged like any
+  other: `-L` is tested first, and nothing is read through the link. The finding
+  is for the link (`vendor/b`), and the module it points at (`vendor/a`) is
+  unaffected.
+- A symlink *inside* a module folder is unchanged: `list` never re-hashes, and
+  `tingle module check` reports it as drift when it is recorded.
+
+Alternative rejected: *following the link as a supported development workflow*
+(it needs reading and hashing through links, and breaks the rule that no file
+outside `vendor/<name>/` is read). A dev-link feature can come later as its own
+issue.
 
 ### Integrity findings
 
@@ -286,11 +419,13 @@ The last three findings come from the
 | Result | Status |
 |---|---|
 | Modules listed, with or without findings | 0 |
-| No modules installed | 0 |
+| No modules installed, with or without findings | 0 |
+| `commands --status` exits non-zero | 1, `tingle module list: cannot read the loader status`, on stderr; nothing else is printed |
 | `list --help` | 0, usage on stdout |
 | An extra positional argument (`list x`) or an unknown option | 2, usage error: `tingle module list: unexpected argument '<x>'` or `tingle module list: unknown option '<x>'`, then the usage line, on stderr |
 
-`list` exits 0 for every result, and 2 only for a usage error, detected by
+`list` exits 0 for every result, 1 only if the loader status cannot be read, and
+2 only for a usage error, detected by
 `shell/module/main.sh` before anything else runs. See
 [Exit codes](README.md#exit-codes) and
 [Usage errors and help](README.md#usage-errors-and-help)
@@ -310,6 +445,14 @@ its help line and its completion row.
 | Case | Behaviour |
 |---|---|
 | No modules | Exit 0 and the `no modules installed` message on stdout. |
+| No module block but findings (orphan folder, orphan map, leftovers) | `no modules installed`, a blank line, then `Other findings:`; exit 0. |
+| Orphan map (live commands, no folder) | In `Other findings:` with its commands listed under the finding; the message `no modules installed` still applies. |
+| Map file or `vendor/` directory with an invalid name | `! unmanaged entry`, remove by hand; `remove` still refuses the name. |
+| `.DS_Store`, or any non-`.json` file under `commands/vendor/`, or a file under `vendor/` | Ignored. |
+| Staged map `commands/vendor/.<name>.json.tingle-new`, alone or beside an installed module | Interrupted install; in the module's block when it has one; `remove <name>` cleans it. |
+| `vendor/<name>` or `commands/vendor/<name>.json` is a symlink (also dangling, or to another module) | `! symlink`, not followed; origin `unknown`; `remove <name>` unlinks it. |
+| `commands --status` exits non-zero | One-line message, exit 1. |
+| `commands --status` prints a record kind `list` does not know | Ignored. |
 | `commands/vendor/` present but empty | Same as absent. |
 | Module installed from a source | The header shows its recorded version. |
 | Module installed with `--path` (recorded version `null`) | The header shows no version, even when `module.json` declares one. |
@@ -330,13 +473,37 @@ its help line and its completion row.
 
 These tests run in the [shell test harness](README.md#test-harness).
 
-- Empty registry: exit 0 and a plain message.
+- Empty registry: exit 0 and a plain message
+  ([#390](https://github.com/darthjee/tingle/issues/390)):
+  - with no findings, the message alone;
+  - with findings (an orphan folder, an orphan map with live commands, leftovers),
+    the message first, a blank line, then `Other findings:`, exit 0.
 - One module with two commands: both listed.
 - Metadata from `vendor/<name>/module.json` is shown when present.
 - An orphan folder, an orphan map, a missing or non-executable file and
   leftover staging folders are each flagged.
 - A map the loader skips is flagged with the loader's reason (added by these
-  specs).
+  specs). One fixture per row of the
+  [warning text table](README.md#warning-and-error-text): the reason printed by
+  `list` equals the loader's (`commands --status`), so a change of loader text
+  cannot drift from `list`; the recovery table covers every reason prefix
+  ([#390](https://github.com/darthjee/tingle/issues/390)).
+- Unmanaged entries (#390): an invalid-named map file and an invalid-named
+  folder under `vendor/` are flagged `! unmanaged entry` with the path
+  sanitized; `remove <name>` of either still refuses; a `.DS_Store` in
+  `vendor/` and in `commands/vendor/` is ignored.
+- Staging leftovers (#390): each of the four staging entries and the staged map
+  alone is reported, the staged map also in a module's block next to an
+  installed module; `list` writes nothing.
+- Symlinks (#390): a symlinked folder and a symlinked map, a dangling link, and
+  `vendor/b` linked to `vendor/a`, each flagged and not followed (origin
+  `unknown` for a folder link; `a` and its record unaffected); a sentinel file
+  in the target is untouched.
+- `commands --status` exits non-zero: one line on stderr and exit 1; an unknown
+  record kind is ignored.
+- Consistency (#390): for every finding `list` can emit, run the remedy it
+  prints on the fixture and assert that the finding is gone; every remedy other
+  than "remove it by hand" is accepted by `remove` (or `install --replace`).
 - The recorded origin of a module is shown.
 - Version ([#378](https://github.com/darthjee/tingle/issues/378)):
   - a source install shows its recorded version in the header;
@@ -367,8 +534,9 @@ These tests run in the [shell test harness](README.md#test-harness).
 - `.tingle-old` with no `vendor/<name>/` (with the old map, and with neither
   map nor folder): reported as `interrupted replacement` with its remedy, and
   not as an orphan map; the tree is byte-identical afterwards.
-- A `.tingle-old` beside `vendor/<name>/`, a lone `.tingle-new` and a lone
-  `.tingle-trash`: each reported as an interrupted install.
+- A `.tingle-old` beside `vendor/<name>/`, a lone `.tingle-new`, a lone
+  `.tingle-trash` and a lone staged map: each reported as an interrupted
+  install.
 - `list` never creates the lock directory, and runs while a live lock is held.
 - Usage ([#389](https://github.com/darthjee/tingle/issues/389)): `list x` and
   `list --bogus` exit 2 with the exact first line on stderr and the usage line

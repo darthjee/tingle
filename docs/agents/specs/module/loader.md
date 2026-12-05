@@ -26,13 +26,17 @@ for the command names. This is the first feature in the
 
 | File | Change |
 |---|---|
-| `bin/tingle` | Two loops, `register_core_map`, `register_vendor_map`, `read_command_map`, `append_command`, the name and path checks, the `commands` verb, the `Modules:` help section. |
+| `bin/tingle` | Two loops, `register_core_map`, `register_vendor_map`, `read_command_map`, `append_command`, the name and path checks, the `commands` verb and its `--status` form, the `Modules:` help section. |
 | `completions/bash/tingle.sh` | Drops its own loader and calls `tingle commands`. |
 | `completions/bash/commands.sh` | None. It reads only `tingle resolve`. |
 
 `bin/tingle` keeps parallel arrays (`command_names`, `command_paths`,
-`command_short_helps`, `command_long_helps`), with no associative array, and
-runs on bash 3.2. With `set -u`, bash 3.2 fails on the expansion of an empty
+`command_short_helps`, `command_long_helps`, and `command_modules`, the owner
+module of each command, empty for a core command), with no associative array,
+and runs on bash 3.2. A second pair of parallel arrays, `skipped_modules` and
+`skipped_reasons`, records each skipped vendor map for
+[`commands --status`](#commands---status)
+([#390](https://github.com/darthjee/tingle/issues/390)). With `set -u`, bash 3.2 fails on the expansion of an empty
 array ([D2](technical-checks.md#d2-set--u-and-empty-arrays)), so no expansion
 of a possibly empty array may abort the hub.
 
@@ -69,6 +73,9 @@ for cmd_file in ${vendor_candidates[@]+"${vendor_candidates[@]}"}; do
     else
         # The file name is printed with every control character replaced with ?.
         echo "Warning: skipping command map '${cmd_file//[[:cntrl:]]/?}': module name '${module//[[:cntrl:]]/?}' is not valid." >&2
+        # Recorded for `commands --status`: the sanitized stem and the reason.
+        skipped_modules+=("${module//[[:cntrl:]]/?}")
+        skipped_reasons+=("module name '${module//[[:cntrl:]]/?}' is not valid")
     fi
 done
 
@@ -179,10 +186,12 @@ checked in [B](technical-checks.md#b-bash-primitives), and the reader on several
 
 ## `append_command`
 
-`append_command <name> <path> <short_help> <long_help>` appends one command to
-the four arrays. It replaces an empty `short_help` or `long_help` with
-`(no description)`. It reads nothing from disk. Both registration functions use
-it, and nothing else appends to the arrays.
+`append_command <name> <path> <short_help> <long_help> [<module>]` appends one
+command to the five arrays (`command_modules` gets `<module>`, empty for a core
+command, [#390](https://github.com/darthjee/tingle/issues/390)). It replaces an
+empty `short_help` or `long_help` with `(no description)`. It reads nothing from
+disk. Both registration functions use it, and nothing else appends to the
+arrays.
 
 ## `register_core_map`
 
@@ -307,11 +316,14 @@ register_vendor_map() {
 
     if [ -n "$reason" ]; then
         echo "Warning: skipping command map '$cmd_file': $reason." >&2
+        # Recorded for `commands --status`, with the reason exactly as warned.
+        skipped_modules+=("$module")
+        skipped_reasons+=("$reason")
         return 0
     fi
 
     for i in "${!names[@]}"; do
-        append_command "${names[$i]}" "${paths[$i]}" "${shorts[$i]}" "${longs[$i]}"
+        append_command "${names[$i]}" "${paths[$i]}" "${shorts[$i]}" "${longs[$i]}" "$module"
     done
 }
 ```
@@ -322,7 +334,13 @@ Rules that follow:
   keeps it, and the second is skipped whole with a `redefines module command`
   warning.
 - A skipped map claims no name: a later map may register a name that only the
-  skipped map declared.
+  skipped map declared. This rule is **unchanged**
+  ([#390](https://github.com/darthjee/tingle/issues/390)): at run time a skipped
+  map registers nothing. The [install guard](install-guard.md#check-details)
+  is stricter on purpose: its check 5 counts the names of **every** installed
+  map, skipped or not, so that an install never creates a collision that a
+  later change (removing the map that caused a skip) could flip. The loader
+  does not change for it, and the guard simulates no part of the loader.
 - A skipped map warns **on every invocation**, including `resolve`, `commands`
   and invocations from scripts, until it is fixed or removed. Warnings go only
   to stderr and never change the exit status.
@@ -345,8 +363,6 @@ Rules that follow:
   ([#379](https://github.com/darthjee/tingle/issues/379), see
   [Inter-module calls](README.md#inter-module-calls)).
 
-> **Open question:** How does `list` obtain the loader's skip reason without a second copy of the loader policy? (#390, see README.md#open-questions)
-
 ## The `commands` verb
 
 `bin/tingle` gains a hidden `commands` verb, handled next to `resolve`:
@@ -361,7 +377,9 @@ fi
 - It prints the registered command names, one per line, in registration order:
   core first, then vendor.
 - Only registered commands appear. Loader warnings go to stderr.
-- It matches only as the sole argument. `tingle commands foo` falls through to
+- It matches only as the sole argument, or as the sole argument followed by
+  `--status` (see [`commands --status`](#commands---status)).
+  `tingle commands foo` and `tingle commands --status foo` fall through to
   command lookup.
 - `--help` does not list it. Like `resolve`, it is an internal verb and not a
   command name.
@@ -370,6 +388,67 @@ fi
   core commands.
 
 The other verbs are in the README's [Hub verbs](README.md#hub-verbs).
+
+### `commands --status`
+
+[`tingle module list`](module-list.md) needs the registered vendor commands and
+the reason of each skipped map. The loader is the only copy of the skip policy,
+so `list` asks it and never re-validates a map or parses stderr
+([#390](https://github.com/darthjee/tingle/issues/390)). The hub's `commands`
+verb gains a second sole-argument form, `tingle commands --status`:
+
+```bash
+if [ "$1" = "commands" ] && [ "${2:-}" = "--status" ] && [ $# -eq 2 ]; then
+    for i in "${!command_names[@]}"; do
+        [ "$i" -ge "$core_count" ] || continue
+        printf 'command\t%s\t%s\t%s\n' "${command_modules[$i]}" \
+            "${command_names[$i]}" "${command_short_helps[$i]}"
+    done
+    for i in ${skipped_modules[@]+"${!skipped_modules[@]}"}; do
+        printf 'skipped\t%s\t%s\n' "${skipped_modules[$i]}" "${skipped_reasons[$i]}"
+    done
+    exit 0
+fi
+```
+
+(The spelling is a sketch; the arrays are those of the [loader](#scope).)
+
+- **Records.** One tab-separated record per line, on stdout, in loader order
+  (loader warnings still go to stderr):
+  - `command<TAB><module><TAB><name><TAB><short_help>` for each registered
+    **vendor** command (core commands are not listed);
+  - `skipped<TAB><module><TAB><reason>` for each vendor map that was skipped,
+    with the reason text exactly as in the warning, the invalid-module-name case
+    included. For an invalid name the `module` field is the sanitized stem.
+- **No field holds a tab or a newline.** Command names, module names and reasons
+  are made of validated characters (a control character in a command name or
+  `path` refuses the map, so the reason text never holds one); `short_help` has
+  every control character, tab and newline included, replaced with `?`; an
+  invalid file name is already sanitized for the warning, and the same text goes
+  in the `module` field.
+- **No field is ever empty.** `short_help` falls back to `(no description)`, so
+  a reader can use `IFS=<TAB> read` without empty fields collapsing.
+- **Internal and unversioned.** `--status` joins `commands` and `resolve` as an
+  internal option, absent from `--help`. It adds **no** reserved name, so the
+  fixed list of [hub verbs](README.md#hub-verbs) and the answer of
+  [#389](https://github.com/darthjee/tingle/issues/389) are unchanged. `list`
+  always runs the `bin/tingle` of its own tree, so the two cannot be out of
+  step. A reader ignores a record kind it does not know, so a kind can be added
+  without touching old readers. The loader never exits non-zero because of a bad
+  map.
+- **Called from `list`.** `"$TINGLE_ROOT/bin/tingle" commands --status 2>/dev/null`.
+  Like any hub invocation it is a full load: one extra hub invocation per
+  `list`, at most one `jq` process per map, the same cost as `tingle <TAB>`
+  already accepted below. There is no caching.
+
+Alternatives considered:
+
+| Alternative | Why rejected |
+|---|---|
+| `list` re-implements the vendor loop | A second copy of the policy to keep in step, which is what the question forbids. The byte-identical copies of the validators are justified by one reader each; the loop is policy. |
+| Parsing the loader's stderr | The text is for humans, it mixes in unrelated warnings, and the invalid-name warnings come in glob order. |
+| An exported variable set by the hub | It would leak into every module process the hub `exec`s. |
+| A new verb such as `registry` | It reserves one more name for no benefit. |
 
 ## Help output
 
@@ -540,6 +619,24 @@ Help, verbs, dispatch and `resolve`:
   `Commands:` list; the same layout in the "command not found" error.
 - `commands`: core then vendor names in registration order, one per line, and
   absent from `--help`.
+- `commands --status`
+  ([#390](https://github.com/darthjee/tingle/issues/390)): the exact records,
+  one fixture each, with a skipped map costing no registered command:
+  - a registered vendor map: one `command` record per command, with its module,
+    name and `short_help`, and no record for a core command;
+  - a skipped map, for every reason of the
+    [warning text table](README.md#warning-and-error-text): one `skipped` record
+    with the reason exactly as in the warning;
+  - a map with an invalid file name: one `skipped` record, with the sanitized
+    stem and `module name '<stem>' is not valid`;
+  - a colliding map (two maps, or a core name): the first keeps its `command`
+    records, the second yields one `skipped` record with `redefines ...`;
+  - a map whose `short_help` holds a tab and a newline yields exactly one record,
+    with `?` in their place;
+  - stdout holds only records, warnings stay on stderr, and the exit status is 0
+    with a bad map present;
+  - `commands --status` is absent from `--help`, and `commands --status foo`
+    falls through to command lookup.
 - `resolve` on a vendor command prints an absolute path inside the install root.
 - A vendor command runs with `run` prepended and receives its arguments
   unchanged.
