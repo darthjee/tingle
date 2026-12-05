@@ -68,3 +68,11 @@ def fake_git(monkeypatch):
 def selection_spy(monkeypatch, selection_target):
     """Replace select_files with a spy returning no files; return the kwargs it received."""
     return SelectionSpy().install(monkeypatch, selection_target)
+
+
+@pytest.fixture
+def target(tmp_path):
+    """Empty `fixture` directory under tmp_path, used as the check target."""
+    path = tmp_path / "fixture"
+    path.mkdir()
+    return path
