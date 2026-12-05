@@ -203,7 +203,7 @@ module-capable release has the check.
 
 The cleanup sub-issue
 ([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth,
-after the catalog implementation, and after #414, #415 and #424.
+after the catalog implementation, and after #414, #415, #424 and #452.
 
 ### Shared work
 
@@ -229,6 +229,7 @@ spec owns goes to the first sub-issue that needs it:
 | `docs/guides/module.md` (new, indexed by `docs/guides/README.md`), with the trust warning and the downgrade behaviour | created by 3. `install`; extended by 4. `list`, 5. `remove`, the catalog, `check` (#414) and `show` (#415) |
 | `docs/guides/module.md`: `min_tingle_version` for module authors (format, minimum only, the first release that honours it) and the `Requires newer tingle` finding ([Compatibility](#compatibility)) | Compatibility (#424), or the cleanup (#398) if the guide is not written yet |
 | `.gitignore` entries `/sources/vendor/` and `/sources/cache/` ([version control](#version-control)) | Catalog |
+| `docs/agents/tingle-release-zip.md` and the header of `scripts/release_cli.sh`: the [release guard](#release-guard) | Release guard (#452) |
 | [Updater and release tests](#updater-and-release-tests) for `sources/` | Catalog |
 | `docs/agents/folder-structure.md`: `sources/` | Catalog |
 | `AGENTS.md`: `sources/` in the list of allowed non-code folders and in the `shell` agent's scope | Catalog |
@@ -259,7 +260,8 @@ test list runs in it; the harness sub-issue depends only on
 | `tingle module check` (#414) | #395; #421; #381; CLI surface details (#389) |
 | `tingle module show` (#415) | #395; #401; #421; #381; #378; Metadata (#391); sources list and index format (#400); CLI surface details (#389) |
 | Compatibility (#424) | #394; #396; #421; Metadata (#391, the schema must accept the key); #415 for its `show` part |
-| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415; #424 |
+| Release guard (#452) | #421 |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415; #424; #452 |
 
 [Integrity](#integrity) (#370) is resolved and is an input of sub-issues 2 to 4:
 the integrity record must ship with the first `install` (#395), so that
@@ -274,13 +276,15 @@ format and message texts.
 sub-issue.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371, #403, #408 and Release guard
-(#392). Enable and disable (#380) is deferred and adds no work or sub-issue.
+only): #371, #403 and #408. Enable and disable (#380) is deferred and adds no work or sub-issue.
 Inter-module calls (#379) are resolved and add no work: calls are
 tolerated, not supported. Failure isolation (#377) is resolved and adds no work: the hub keeps
 `exec`ing. Compatibility (#376) is resolved and adds
 [#424](https://github.com/darthjee/tingle/issues/424), which blocks no other
-sub-issue but lands before the epic's release. The core split (#383) is resolved and adds no work to #364: each move
+sub-issue but lands before the epic's release. Release guard (#392) is resolved and adds
+[#452](https://github.com/darthjee/tingle/issues/452), which blocks no other
+sub-issue but merges no later than the sub-issue that adds `sources` to
+`INCLUDES`. The core split (#383) is resolved and adds no work to #364: each move
 is a future epic of its own (see [Core split](#core-split)). Runtime dependencies (#373) are resolved and add no work: the module
 tree is staged, replaced and removed as one unit. Docker dependencies (#375) are
 resolved and add no work, since tingle ignores images. Dependency declaration
@@ -3182,7 +3186,6 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Question | Issue | Affects |
 |---|---|---|---|
-| Release guard | Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? | [#392](https://github.com/darthjee/tingle/issues/392) (Release guard) | layout, release tests |
 | Source and index format | What is the format of a source file and of the index a source serves, and what is tingle's default source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
 | Index versions | Does an index list one version of a module or several, and what does `<name>@<version>` then select? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, `install` |
 | Ambiguous names | Is `<source>/<name>` required or optional when two sources offer the same module name? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, trust model, `install` |
@@ -3194,6 +3197,7 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 | Topic | Outcome | Issue |
 |---|---|---|
+| Release guard | `scripts/release_cli.sh build` refuses any packaged path under the root-anchored, case-sensitive `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`, checked against the git-tracked file list right after the sensitive-files guard: it prints the paths on stderr, exits 1 and produces no zip, `.sha256` or `MANIFEST`. Nested `vendor` directories are not refused. Additive; implemented by [#452](https://github.com/darthjee/tingle/issues/452). See [Release guard](#release-guard). | [#392](https://github.com/darthjee/tingle/issues/392) |
 | Metadata | `module.json` is a JSON object with four known keys (`name`, `version`, `min_tingle_version`, `description`) and every other key ignored; check 2b refuses a non-string `version` or `description`; `list` flags an invalid file (`Invalid module.json`) and displays no metadata; `show` displays the description. See [Module metadata](#module-metadata). | [#391](https://github.com/darthjee/tingle/issues/391) |
 | Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
 | Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
