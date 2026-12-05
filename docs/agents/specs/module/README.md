@@ -582,7 +582,8 @@ Implementation: [#424](https://github.com/darthjee/tingle/issues/424).
   `git ls-files`, and nothing under `commands/vendor/` is tracked. The `/commands/vendor/` entry in
   `.gitignore` is therefore load-bearing: it keeps a module file from being
   committed by mistake, shipped, listed in the `MANIFEST` and then hashed and
-  pruned by `tingle update`.
+  pruned by `tingle update`. The [release guard](#release-guard) backs it up:
+  a force-tracked file there makes the build fail.
 - No path under `vendor/` or `commands/vendor/` ever appears in a release zip
   or its `MANIFEST`.
 - Because no such path is a manifest path, `tingle update` never hashes,
@@ -597,9 +598,59 @@ Implementation: [#424](https://github.com/darthjee/tingle/issues/424).
 - A core command is never shipped under `vendor/`. A command moved out of
   core (see [Core split](#core-split)) becomes a module served from the
   default source, never shipped under `vendor/` in the zip, so `vendor/` stays
-  out of `INCLUDES`.
+  out of `INCLUDES`. The [release guard](#release-guard) enforces it.
 
-> **Open question:** Does `scripts/release_cli.sh` gain a guard that refuses any `vendor/` or `commands/vendor/` path? (#392, see README.md#open-questions)
+### Release guard
+
+`scripts/release_cli.sh build` refuses to package vendor and source-cache
+paths, instead of relying only on the allowlist and on `.gitignore`.
+
+- The guard refuses any path of the packaged file list that starts with
+  `vendor/`, `commands/vendor/`, `sources/vendor/` or `sources/cache/`. These
+  are the same four folders as the `.gitignore` entries (see
+  [Version control](#version-control)).
+- Matching is root-anchored and case-sensitive, like the `.gitignore` entries
+  and the `git ls-files` pathspecs that build the list. A nested directory
+  named `vendor` (a test or `code_check` fixture, for example) is not
+  refused.
+- `vendor/` is refused although it is outside `INCLUDES` today, and
+  `sources/vendor/` and `sources/cache/` are refused although `sources` is not
+  in `INCLUDES` yet. The guard does not depend on the allowlist: it keeps
+  holding if `INCLUDES` is widened later, and `sources` can join the allowlist
+  without a change to the guard.
+- The guard checks the git-tracked file list that `resolve_files` produces,
+  not the filesystem. Untracked, git-ignored module, source and cache files
+  of a developer checkout never trigger it.
+- It is built like the existing sensitive-files guard (`guard_sensitive_files`
+  and its `SENSITIVE_PATTERN`): a `VENDOR_PATTERN` checked against the output
+  of `resolve_files`, called in `cmd_build` right after the sensitive-files
+  guard and before `dist/` is touched.
+- On a match the build prints `release_cli.sh: refusing to package vendor paths:`
+  followed by each offending path on stderr, and exits 1. No zip, `.sha256`
+  or `MANIFEST` is produced, and previous `dist/` artifacts are left
+  untouched. If both guards match, the sensitive-files guard runs first and
+  either one alone stops the build.
+- Why: `commands` is in `INCLUDES` and `.gitignore` does not stop
+  `git add -f`, so a force-tracked map under `commands/vendor/` would
+  otherwise ship to every user and be loaded as a module. The guard also keeps
+  user-installed modules and source caches, which may later hold
+  authenticated content (see
+  [#400](https://github.com/darthjee/tingle/issues/400)), out of a public
+  release.
+- The guard enforces mechanically the rule that a core command is never moved
+  to `vendor/` (see [Core split](#core-split)).
+- A file (not a directory) named `commands/vendor` has no trailing `/` and
+  does not match. It is not a vendor path.
+- No tracked path matches any of the four prefixes today, so the guard cannot
+  break the rebuild of a current or past tag. The zip contents and the
+  `MANIFEST` format are unchanged: the guard only adds a failure mode for an
+  already-invalid tree. It is non-blocking and additive over the first
+  version. The release tests are in
+  [Updater and release tests](#updater-and-release-tests).
+
+Implementation: [#452](https://github.com/darthjee/tingle/issues/452), decided
+by [#392](https://github.com/darthjee/tingle/issues/392). It must merge no
+later than any sub-issue that adds `sources` to `INCLUDES`.
 
 ## Runtime dependencies
 
@@ -1053,6 +1104,27 @@ The alternatives considered for whether a module may call another command
 - **Deriving `<root>/bin/tingle` from the module's own path.** **Rejected:** it
   would make the root layout a public contract.
 - **Chosen:** tolerated, not supported.
+
+#### Release guard alternatives
+
+The alternatives considered for whether the release script refuses vendor
+paths ([Release guard](#release-guard),
+[#392](https://github.com/darthjee/tingle/issues/392)).
+
+- **No guard: rely on `INCLUDES` plus `.gitignore`.** **Rejected:** `commands`
+  is in `INCLUDES`, and `.gitignore` does not stop `git add -f`. A
+  force-tracked `commands/vendor/<name>.json` would ship to every user and be
+  loaded as a module.
+- **Add the prefixes to `PRUNE_PATTERN`, dropping them silently.**
+  **Rejected:** it hides the mistake. The file stays tracked while the release
+  silently differs from the tree, and `tingle update` on a git checkout would
+  still pull it.
+- **A CI-only check (a separate job or lint).** **Rejected:**
+  `release_cli.sh build` already runs in CI. A check inside the script also
+  protects local builds and cannot drift from the packaging logic.
+- **Chosen:** a refusing guard in `release_cli.sh build`, modelled on
+  `guard_sensitive_files`. A tracked vendor file is always a mistake, and
+  failing the build makes it visible and fixable.
 
 ## Precedence
 
