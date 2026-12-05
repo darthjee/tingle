@@ -7,13 +7,7 @@ import io
 import pytest
 
 from code_check.palette import Colors, Palette
-
-
-class FakeTTY(io.StringIO):
-    """In-memory stream that reports itself as a TTY."""
-
-    def isatty(self) -> bool:
-        return True
+from tests.code_check.support.streams import FakeTTY
 
 
 class BrokenTTY(io.StringIO):

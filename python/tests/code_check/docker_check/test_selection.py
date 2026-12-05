@@ -12,16 +12,11 @@ from code_check.docker_check.selection import (
     select_files,
     unsendable_reason,
 )
-from code_check.file_size.git_ignore import GitIgnore
 
 EXTENSIONS = [".js", ".ts"]
 EXCLUDES = ["node_modules"]
 
-
-@pytest.fixture(autouse=True)
-def fake_git(monkeypatch):
-    """Stub GitIgnore.ignored_paths (no real git)."""
-    monkeypatch.setattr(GitIgnore, "ignored_paths", staticmethod(lambda root: None))
+pytestmark = pytest.mark.usefixtures("fake_git")
 
 
 def _touch(root, *rel_paths):

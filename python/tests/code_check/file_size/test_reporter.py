@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
 from code_check.file_size.file_analyzer import FileAnalyzer
 from code_check.file_size.reporter import Reporter
 from code_check.palette import Colors, Palette
-
-
-class FakeTTY(io.StringIO):
-    """In-memory stream that reports itself as a TTY."""
-
-    def isatty(self) -> bool:
-        return True
+from tests.code_check.support.streams import FakeTTY
 
 
 def test_report_mixed_results_prints_row_per_result_and_summary(tmp_path, capsys):

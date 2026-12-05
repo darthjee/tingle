@@ -127,3 +127,29 @@ def output(files: list[dict], warnings: list[dict] | None = None) -> dict:
 def dumps(data: dict | None = None) -> str:
     """Serialise `data` (default: SAMPLE) as the container would."""
     return json.dumps(SAMPLE if data is None else data) + "\n"
+
+
+# The fixture tree of the end-to-end tests and the container output for it.
+FIXTURE_FILES = ("complex.ts", "simple.js", "empty.js", "broken.js", "latin1.js", "gone.js")
+
+FIXTURE_OUTPUT = output(
+    [
+        entry("broken.js", parse_error=True),
+        entry("complex.ts", 71.25291592210418, fta={
+            "score": 71.25291592210418, "cyclo": 136, "lines": 245,
+            "assessment": "Needs improvement",
+        }),
+        entry("empty.js"),
+        entry("gone.js"),
+        entry("latin1.js", parse_error=True),
+        entry("simple.js", 7.690944198185733, fta={
+            "score": 7.690944198185733, "cyclo": 1, "lines": 6, "assessment": "OK",
+        }),
+    ],
+    [
+        {"tool": "jscpd", "message": "jscpd failed"},
+        {"tool": "fta", "path": "latin1.js", "message": "file is not valid UTF-8"},
+        {"tool": "entrypoint", "path": "gone.js", "message": "not a regular file under /src"},
+        {"tool": "fta", "path": "broken.js", "message": "Expected ','"},
+    ],
+)

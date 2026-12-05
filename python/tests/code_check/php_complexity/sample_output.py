@@ -179,3 +179,8 @@ def output(files: list[dict], warnings: list[dict] | None = None) -> dict:
 def dumps(data: dict | None = None) -> str:
     """Serialise `data` (default: SAMPLE) as the container would."""
     return json.dumps(SAMPLE if data is None else data) + "\n"
+
+
+# Full smoke-test example: the fixture files tingle sends and the image's output.
+FIXTURE_OUTPUT = SAMPLE
+EXTRA_FIXTURE_FILES = ("welcome.blade.php", "notes.txt")

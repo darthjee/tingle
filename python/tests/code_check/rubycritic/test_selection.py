@@ -1,4 +1,4 @@
-"""Unit tests for code_check.rubycritic.selection."""
+"""Unit tests for code_check.rubycritic.selection (directory mode, single file, names, flags and filter order)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from code_check.file_size.git_ignore import GitIgnore, GitIgnored
+from code_check.file_size.git_ignore import GitIgnored
 from code_check.rubycritic.constants import Constants
 from code_check.rubycritic.selection import (
     Selection,
@@ -14,28 +14,12 @@ from code_check.rubycritic.selection import (
     select_files,
     unsendable_reason,
 )
+from tests.code_check.rubycritic.selection_support import _touch
 
 NON_UTF8 = b"bad\xff.rb".decode("utf-8", "surrogateescape")
 
 
-@pytest.fixture(autouse=True)
-def fake_git(monkeypatch):
-    """Stub GitIgnore.ignored_paths (no real git); returns the roots it was called with."""
-    state = {"calls": [], "result": None}
-
-    def ignored_paths(root):
-        state["calls"].append(root)
-        return state["result"]
-
-    monkeypatch.setattr(GitIgnore, "ignored_paths", staticmethod(ignored_paths))
-    return state
-
-
-def _touch(root, *rel_paths, content="x = 1\n"):
-    for rel in rel_paths:
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+pytestmark = pytest.mark.usefixtures("fake_git")
 
 
 # --- directory mode ----------------------------------------------------------------
@@ -236,98 +220,3 @@ def test_filter_order_include_does_not_rescue_excluded(tmp_path):
     _touch(tmp_path, "vendor/a.rb", "lib/b.rb")
 
     assert select_files(tmp_path, tmp_path, include=["vendor/**", "lib/**"]).lines == ["lib/b.rb"]
-
-
-# --- single file with flags --------------------------------------------------------
-
-
-def test_single_file_extra_excludes_do_not_apply(tmp_path):
-    _touch(tmp_path, "spec/a.rb")
-    target = tmp_path / "spec" / "a.rb"
-
-    selection = select_files(target, target.parent, excludes=["spec", "a.rb"])
-
-    assert selection.lines == ["a.rb"]
-
-
-def test_single_file_globs_match_the_file_name(tmp_path):
-    _touch(tmp_path, "lib/a_spec.rb")
-    target = tmp_path / "lib" / "a_spec.rb"
-
-    assert select_files(target, target.parent, ignore=["*_spec.rb"]).lines == []
-    assert select_files(target, target.parent, ignore=["lib/*_spec.rb"]).lines == ["a_spec.rb"]
-    assert select_files(target, target.parent, include=["a_*"]).lines == ["a_spec.rb"]
-    assert select_files(target, target.parent, include=["lib/**"]).lines == []
-
-
-def test_single_file_gitignore_uses_parent(tmp_path, fake_git):
-    _touch(tmp_path, "ignored.rb", "kept.rb")
-    root = tmp_path.resolve()
-    fake_git["result"] = GitIgnored({root / "ignored.rb"}, [])
-
-    assert select_files(tmp_path / "ignored.rb", tmp_path).lines == []
-    assert select_files(tmp_path / "kept.rb", tmp_path).lines == ["kept.rb"]
-    assert fake_git["calls"] == [root, root]
-
-
-# --- symlinks ----------------------------------------------------------------------
-
-
-def test_relative_symlink_inside_is_reported_as_target_once(tmp_path):
-    _touch(tmp_path, "lib/real.rb")
-    (tmp_path / "link.rb").symlink_to("lib/real.rb")
-
-    assert select_files(tmp_path, tmp_path).lines == ["lib/real.rb"]
-
-
-def test_symlink_inside_kept_when_target_filtered_out(tmp_path):
-    _touch(tmp_path, "tmp/real.rb")
-    (tmp_path / "link.rb").symlink_to("tmp/real.rb")
-
-    assert select_files(tmp_path, tmp_path).lines == ["tmp/real.rb"]
-
-
-def test_absolute_symlink_inside_is_kept_as_target(tmp_path):
-    _touch(tmp_path, "lib/real.rb")
-    (tmp_path / "app").mkdir()
-    (tmp_path / "app" / "link.rb").symlink_to((tmp_path / "lib" / "real.rb").resolve())
-
-    assert select_files(tmp_path, tmp_path, ignore=["lib/**"]).lines == ["lib/real.rb"]
-
-
-def test_symlink_outside_is_skipped(tmp_path):
-    project = tmp_path / "project"
-    _touch(tmp_path, "outside.rb", "project/a.rb")
-    (project / "out.rb").symlink_to(tmp_path / "outside.rb")
-
-    assert select_files(project, project).lines == ["a.rb"]
-
-
-def test_dangling_symlink_is_skipped(tmp_path):
-    _touch(tmp_path, "a.rb")
-    (tmp_path / "dangling.rb").symlink_to(tmp_path / "missing.rb")
-
-    assert select_files(tmp_path, tmp_path).lines == ["a.rb"]
-
-
-def test_directory_symlink_is_not_walked(tmp_path):
-    _touch(tmp_path, "lib/a.rb")
-    (tmp_path / "linked").symlink_to(tmp_path / "lib", target_is_directory=True)
-
-    assert select_files(tmp_path, tmp_path).lines == ["lib/a.rb"]
-
-
-def test_single_file_symlink_outside_root_is_skipped(tmp_path):
-    _touch(tmp_path, "outside.rb")
-    (tmp_path / "project").mkdir()
-    link = tmp_path / "project" / "link.rb"
-    link.symlink_to(tmp_path / "outside.rb")
-
-    assert select_files(link, link.parent).lines == []
-
-
-def test_non_utf8_ruby_file_is_kept_with_flags(tmp_path):
-    (tmp_path / "lib").mkdir()
-    (tmp_path / "lib" / "bad.rb").write_bytes(b"\xff\xfe" + "é".encode() * 600)
-
-    assert select_files(tmp_path, tmp_path, include=["lib/**"]).lines == ["lib/bad.rb"]

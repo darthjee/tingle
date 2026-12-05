@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from code_check.file_size.git_ignore import GitIgnore, GitIgnored
+from code_check.file_size.git_ignore import GitIgnored
 from code_check.php_complexity.constants import Constants
 from code_check.php_complexity.selection import (
     Selection,
@@ -16,28 +16,12 @@ from code_check.php_complexity.selection import (
     select_files,
     unsendable_reason,
 )
+from tests.code_check.support.files import make_fixture_dir
 
 NON_UTF8 = b"bad\xff.php".decode("utf-8", "surrogateescape")
+PHP = "<?php\n$a = 1;\n"
 
-
-@pytest.fixture(autouse=True)
-def fake_git(monkeypatch):
-    """Stub GitIgnore.ignored_paths (no real git); returns the roots it was called with."""
-    state = {"calls": [], "result": None}
-
-    def ignored_paths(root):
-        state["calls"].append(root)
-        return state["result"]
-
-    monkeypatch.setattr(GitIgnore, "ignored_paths", staticmethod(ignored_paths))
-    return state
-
-
-def _touch(root, *rel_paths, content="<?php\n$a = 1;\n"):
-    for rel in rel_paths:
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+pytestmark = pytest.mark.usefixtures("fake_git")
 
 
 # --- constants ---------------------------------------------------------------------
@@ -69,13 +53,14 @@ def test_thresholds():
 
 @pytest.mark.parametrize("name", ["file.php", "FILE.PHP", "Mixed.Php"])
 def test_php_in_any_case_is_selected(tmp_path, name):
-    _touch(tmp_path, name, "README.md", "notes.txt", "a.js", "a.phtml", "a.inc")
+    make_fixture_dir(tmp_path, (name, "README.md", "notes.txt", "a.js", "a.phtml", "a.inc"), PHP)
 
     assert select_files(tmp_path, tmp_path).lines == [name]
 
 
 def test_directory_lines_are_sorted_posix_and_relative(tmp_path):
-    _touch(tmp_path, "z.php", "src/b.php", "src/a.php", "ext/UPPER.PHP", "notes.txt")
+    names = ("z.php", "src/b.php", "src/a.php", "ext/UPPER.PHP", "notes.txt")
+    make_fixture_dir(tmp_path, names, PHP)
 
     selection = select_files(tmp_path, tmp_path)
 
@@ -89,20 +74,20 @@ def test_directory_lines_are_sorted_posix_and_relative(tmp_path):
 
 @pytest.mark.parametrize("name", ["welcome.blade.php", "A.BLADE.PHP", "x.Blade.Php"])
 def test_blade_templates_are_skipped_in_a_directory(tmp_path, name):
-    _touch(tmp_path, f"views/{name}", "keep.php")
+    make_fixture_dir(tmp_path, (f"views/{name}", "keep.php"), PHP)
 
     assert select_files(tmp_path, tmp_path) == Selection(tmp_path, ["keep.php"], [])
 
 
 @pytest.mark.parametrize("name", ["welcome.blade.php", "W.BLADE.PHP"])
 def test_blade_single_file_selects_nothing(tmp_path, name):
-    _touch(tmp_path, name)
+    make_fixture_dir(tmp_path, (name,), PHP)
 
     assert select_files(tmp_path / name, tmp_path).lines == []
 
 
 def test_blade_is_skipped_even_when_included(tmp_path):
-    _touch(tmp_path, "a.blade.php", "b.php")
+    make_fixture_dir(tmp_path, ("a.blade.php", "b.php"), PHP)
 
     assert select_files(tmp_path, tmp_path, include=["*.blade.php"]).lines == []
 
@@ -128,7 +113,7 @@ def test_is_blade(name, expected):
     "rel", ["bootstrap/cache/services.php", "app/Bootstrap/Cache/x.php", "a/bootstrap/cache/b/c.php"]
 )
 def test_bootstrap_cache_is_skipped(tmp_path, rel):
-    _touch(tmp_path, rel, "keep.php")
+    make_fixture_dir(tmp_path, (rel, "keep.php"), PHP)
 
     assert select_files(tmp_path, tmp_path).lines == ["keep.php"]
 
@@ -138,13 +123,13 @@ def test_bootstrap_cache_is_skipped(tmp_path, rel):
     ["bootstrap/app.php", "cache/bootstrap/x.php", "bootstrap/other/cache/x.php", "bootstrap/cache.php"],
 )
 def test_bootstrap_cache_rule_needs_adjacent_directories(tmp_path, rel):
-    _touch(tmp_path, rel)
+    make_fixture_dir(tmp_path, (rel,), PHP)
 
     assert select_files(tmp_path, tmp_path).lines == [rel]
 
 
 def test_bootstrap_cache_can_be_turned_off(tmp_path):
-    _touch(tmp_path, "bootstrap/cache/services.php")
+    make_fixture_dir(tmp_path, ("bootstrap/cache/services.php",), PHP)
 
     selection = select_files(tmp_path, tmp_path, skip_bootstrap_cache=False)
 
@@ -152,14 +137,14 @@ def test_bootstrap_cache_can_be_turned_off(tmp_path):
 
 
 def test_target_inside_cache_directory_keeps_its_files(tmp_path):
-    _touch(tmp_path, "bootstrap/cache/services.php")
+    make_fixture_dir(tmp_path, ("bootstrap/cache/services.php",), PHP)
     target = tmp_path / "bootstrap" / "cache"
 
     assert select_files(target, target).lines == ["services.php"]
 
 
 def test_bootstrap_cache_rule_does_not_apply_to_a_single_file(tmp_path):
-    _touch(tmp_path, "bootstrap/cache/services.php")
+    make_fixture_dir(tmp_path, ("bootstrap/cache/services.php",), PHP)
     target = tmp_path / "bootstrap" / "cache" / "services.php"
 
     assert select_files(target, target.parent).lines == ["services.php"]
@@ -174,19 +159,19 @@ def test_in_bootstrap_cache_outside_target_is_false():
 
 @pytest.mark.parametrize("excluded", Constants.DEFAULT_EXCLUDES + ["Vendor", "STORAGE"])
 def test_directory_default_excludes(tmp_path, excluded):
-    _touch(tmp_path, f"{excluded}/skip.php", "keep.php")
+    make_fixture_dir(tmp_path, (f"{excluded}/skip.php", "keep.php"), PHP)
 
     assert select_files(tmp_path, tmp_path).lines == ["keep.php"]
 
 
 def test_extra_excludes_replace_the_defaults_when_given(tmp_path):
-    _touch(tmp_path, "vendor/a.php", "spec/b.php")
+    make_fixture_dir(tmp_path, ("vendor/a.php", "spec/b.php"), PHP)
 
     assert select_files(tmp_path, tmp_path, excludes=["spec"]).lines == ["vendor/a.php"]
 
 
 def test_single_file_inside_excluded_dir_is_kept(tmp_path):
-    _touch(tmp_path, "vendor/a.php")
+    make_fixture_dir(tmp_path, ("vendor/a.php",), PHP)
 
     assert select_files(tmp_path / "vendor" / "a.php", tmp_path / "vendor").lines == ["a.php"]
 
@@ -195,7 +180,7 @@ def test_single_file_inside_excluded_dir_is_kept(tmp_path):
 
 
 def test_gitignore_is_off_by_default(tmp_path, fake_git):
-    _touch(tmp_path, "a.php", "ignored.php")
+    make_fixture_dir(tmp_path, ("a.php", "ignored.php"), PHP)
     fake_git["result"] = GitIgnored({tmp_path.resolve() / "ignored.php"}, [])
 
     assert select_files(tmp_path, tmp_path).lines == ["a.php", "ignored.php"]
@@ -206,7 +191,7 @@ def test_gitignore_is_off_by_default(tmp_path, fake_git):
 
 
 def test_symlink_inside_is_reported_as_target_once(tmp_path):
-    _touch(tmp_path, "lib/real.php")
+    make_fixture_dir(tmp_path, ("lib/real.php",), PHP)
     (tmp_path / "link.php").symlink_to("lib/real.php")
 
     assert select_files(tmp_path, tmp_path).lines == ["lib/real.php"]
@@ -214,21 +199,21 @@ def test_symlink_inside_is_reported_as_target_once(tmp_path):
 
 def test_symlink_outside_is_skipped(tmp_path):
     project = tmp_path / "project"
-    _touch(tmp_path, "outside.php", "project/a.php")
+    make_fixture_dir(tmp_path, ("outside.php", "project/a.php"), PHP)
     (project / "out.php").symlink_to(tmp_path / "outside.php")
 
     assert select_files(project, project).lines == ["a.php"]
 
 
 def test_dangling_symlink_is_skipped(tmp_path):
-    _touch(tmp_path, "a.php")
+    make_fixture_dir(tmp_path, ("a.php",), PHP)
     (tmp_path / "dangling.php").symlink_to(tmp_path / "missing.php")
 
     assert select_files(tmp_path, tmp_path).lines == ["a.php"]
 
 
 def test_symlink_named_as_blade_is_skipped(tmp_path):
-    _touch(tmp_path, "real.php")
+    make_fixture_dir(tmp_path, ("real.php",), PHP)
     (tmp_path / "link.blade.php").symlink_to("real.php")
 
     assert select_files(tmp_path, tmp_path).lines == ["real.php"]
@@ -257,7 +242,7 @@ def test_unsendable_names_are_warned():
 
 
 def test_newline_name_on_disk_is_warned(tmp_path):
-    _touch(tmp_path, "ok.php", "a\nb.php")
+    make_fixture_dir(tmp_path, ("ok.php", "a\nb.php"), PHP)
 
     selection = select_files(tmp_path, tmp_path)
 
@@ -273,7 +258,7 @@ def test_unsendable_reason_plain_names_are_fine():
 
 
 def test_single_file_sends_only_its_name(tmp_path):
-    _touch(tmp_path, "a.php", "b.php")
+    make_fixture_dir(tmp_path, ("a.php", "b.php"), PHP)
 
     selection = select_files(tmp_path / "a.php", tmp_path)
 
@@ -283,7 +268,7 @@ def test_single_file_sends_only_its_name(tmp_path):
 
 @pytest.mark.parametrize("name", ["a.py", "a.js", "a.phtml", "README"])
 def test_single_file_with_unsupported_extension_selects_nothing(tmp_path, name):
-    _touch(tmp_path, name)
+    make_fixture_dir(tmp_path, (name,), PHP)
 
     assert select_files(tmp_path / name, tmp_path).lines == []
 

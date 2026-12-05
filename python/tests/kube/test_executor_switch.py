@@ -2,21 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from kube.executor import Kube
-
-
-def _config(contexts=None, aws_profile="default", namespaces=None, pods=None, **extra):
-    config = MagicMock()
-    config.data = {
-        "contexts": contexts or {},
-        "aws_profile": aws_profile,
-        "namespaces": namespaces or {},
-        "pods": pods or {},
-        **extra,
-    }
-    return config
+from tests.kube.support import make_config
 
 
 @patch("kube.executor.list_available_contexts")
@@ -25,7 +14,7 @@ def _config(contexts=None, aws_profile="default", namespaces=None, pods=None, **
 def test_switch_with_resolved_alias_succeeds(mock_check, mock_switch, mock_list, capsys):
     mock_check.return_value = (True, None)
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"})
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"})
 
     Kube._switch({"context_alias": "prod"}, config)
 
@@ -45,7 +34,7 @@ def test_switch_with_unresolved_alias_prints_notice_and_passes_through(
 ):
     mock_check.return_value = (True, None)
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"})
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"})
 
     Kube._switch({"context_alias": "unknown-context"}, config)
 
@@ -59,7 +48,7 @@ def test_switch_with_unresolved_alias_prints_notice_and_passes_through(
 @patch("kube.executor.check_aws_credentials")
 def test_switch_aborts_when_aws_precheck_fails(mock_check, mock_switch, mock_list, capsys):
     mock_check.return_value = (False, "Unable to locate credentials")
-    config = _config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
 
     Kube._switch({"context_alias": "prod"}, config)
 
@@ -83,7 +72,7 @@ def test_switch_prints_suggestions_on_nonexistent_context(
     mock_check.return_value = (True, None)
     mock_switch.return_value = (False, "no context exists")
     mock_list.return_value = ["prod", "qa"]
-    config = _config(contexts={"prod": "arn:aws:eks:prod", "qa": "arn:aws:eks:qa"})
+    config = make_config(contexts={"prod": "arn:aws:eks:prod", "qa": "arn:aws:eks:qa"})
 
     Kube._switch({"context_alias": "unknown"}, config)
 
@@ -104,7 +93,7 @@ def test_switch_env_mode_prints_notice_and_skips_profile(
     mock_source.return_value = "env"
     mock_check.return_value = (True, None)
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
 
     Kube._switch({"context_alias": "prod"}, config)
 
@@ -124,7 +113,7 @@ def test_switch_partial_mode_warns_and_falls_back_to_profile(
     mock_source.return_value = "partial"
     mock_check.return_value = (True, None)
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
 
     Kube._switch({"context_alias": "prod"}, config)
 
@@ -148,7 +137,7 @@ def test_switch_profile_mode_prints_no_notice(
     mock_source.return_value = "profile"
     mock_check.return_value = (True, None)
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
 
     Kube._switch({"context_alias": "prod"}, config)
 
@@ -168,7 +157,7 @@ def test_switch_env_mode_failure_mentions_environment_credentials(
     mock_source.return_value = "env"
     mock_check.return_value = (False, "Unable to locate credentials")
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
 
     Kube._switch({"context_alias": "prod"}, config)
 
@@ -191,7 +180,7 @@ def test_switch_partial_mode_failure_mentions_profile(
     mock_source.return_value = "partial"
     mock_check.return_value = (False, "Unable to locate credentials")
     mock_switch.return_value = (True, None)
-    config = _config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
+    config = make_config(contexts={"prod": "arn:aws:eks:prod"}, aws_profile="prod")
 
     Kube._switch({"context_alias": "prod"}, config)
 
