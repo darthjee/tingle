@@ -272,3 +272,81 @@ The inline `> **Open question:**` markers for #390 are removed from
   sentinel file intact) and `install --replace` (refused).
 - A consistency test: for every finding `list` can emit, run the remedy it
   prints on the fixture and assert the finding is gone.
+
+### 9. Edge cases added
+
+- **Tab or newline in `short_help` (topic 2).** Nothing to add to the loader:
+  `short_help` already has every control character, tab and newline included,
+  replaced with `?`, so the `--status` records cannot be split. No record field
+  is ever empty (`short_help` falls back to the loader's placeholder), so
+  `list` can read a record with `IFS=<TAB> read` without empty fields
+  collapsing. Test: a map whose `short_help` holds a tab and a newline yields
+  exactly one record with `?` in their place.
+- **`--status` is internal and unversioned (topic 2).** `list` always runs the
+  `bin/tingle` of its own tree, so the two cannot be out of step. `list`
+  ignores a record kind it does not know (so a record kind can be added
+  without touching old readers) and fails with exit 1 and a one-line message
+  if `commands --status` exits non-zero. The loader itself never exits non-zero
+  because of a bad map.
+- **Staged map next to an installed module (topic 4).** The leftover
+  `commands/vendor/.<name>.json.tingle-new` is reported in the module's own
+  block, under the existing `! interrupted install` finding, and removed by the
+  recovery step on the next `remove <name>` or `install --replace <name>`. The
+  installed module itself is left alone by a recovery-only run; `remove` goes
+  on to remove the module as asked.
+- **Dangling symlink (topic 6).** A symlink whose target does not exist is
+  treated like any other symlink: every check on a vendor path tests `-L`
+  before `-e`/`-d`, so a dangling link is never mistaken for "absent". `list`
+  flags it, `remove` unlinks it, `install` refuses it.
+- **Symlink to another module's folder (topic 6).** Same rule: the link is
+  flagged and unlinked, and the target module is never read through it or
+  touched. Test: a link `vendor/b` to `vendor/a`; `remove b` leaves `vendor/a`
+  and its record intact.
+
+### 10. Security and performance
+
+- **Security.** Nothing new beyond topic 6. The one rule to keep in the specs:
+  a symlinked folder is renamed and deleted without a trailing slash, never
+  `rm -rf link/`. `--status` reads only the loader's own validated fields.
+- **Performance.** `list` costs one extra hub invocation, which is one load
+  (at most one `jq` process per map). That is the same cost as `tingle <TAB>`,
+  already accepted in `loader.md`. No caching.
+
+### 11. Compatibility and the exit code of `remove`
+
+- `docs/guides/` and `examples/` hold nothing about `tingle module` yet, so no
+  guide or example assumes the old "not installed" exit 1 after a recovery.
+  The only places to change are `module-remove.md` (messages, exit codes, edge
+  cases, dry run) and its tests.
+- The refusal of check 5 (topic 1) names the owner module and the command, says
+  the module may be skipped, and points to `tingle module list` and to
+  `tingle module remove <module>`. No new flag.
+
+### 12. Edit plan and hand-off
+
+One pull request, by `product-owner`, with `shell` and `cli` reviewing the
+loader and hub text. Edit in this order, so every cross-reference points at
+text that already exists:
+
+1. `loader.md`: `commands --status`, the install guard being stricter on
+   purpose.
+2. `install-guard.md`: check 5, check 4 symlink row, recovery step (staged map),
+   planted staging entries, symlink-swap alternative.
+3. `module-remove.md`, `module-list.md`, `module-install.md`.
+4. `README.md` last: hub verbs table, Trust model, `check` text, and the
+   `## Open questions` and `Resolved` tables.
+
+Finish with a search that no `> **Open question:**` marker for #390 is left, and
+that every changed link resolves.
+
+Where each answer lands in code, so the implementation issues can be commented
+once the specs merge (no comment is posted by this issue):
+
+| Topic | Implementation issues |
+|---|---|
+| 1 Names claimed by skipped maps | #394 install guard |
+| 2 Skip reasons / `--status` | #393 loader, #396 `list` |
+| 3 Invalid-named leftovers | #396 `list` |
+| 4 Staging leftovers | #394 recovery step, #397 `remove`, #396 `list` |
+| 5 Empty registry | #396 `list` |
+| 6 Symlinks | #394 check 4, #395 `install`, #396 `list`, #397 `remove` |
