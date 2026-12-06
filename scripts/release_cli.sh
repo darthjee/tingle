@@ -19,11 +19,19 @@
 # listing MANIFEST itself. Consumers split a line on the first two spaces
 # only (see install/manifest.sh).
 #
-# Guards: build refuses (exit 1, nothing written to dist/) any packaged
-# sensitive-looking file and, after that check, any path under vendor/,
-# commands/vendor/, sources/vendor/ or sources/cache/ (root-anchored,
-# case-sensitive, checked against the git-tracked list, so untracked module
-# or cache files never trigger it).
+# Paths are listed with `git ls-files -z`, so they are real names and never
+# C-quoted (non-ASCII, `"` and `\` are packaged as they are).
+#
+# Guards: build refuses (exit 1, nothing written to dist/), in this order:
+# 1. any path containing a control character (bytes 0x01-0x1F or 0x7F,
+#    newline and tab included; they cannot be written to the newline-based
+#    MANIFEST or zip list): "refusing to package paths with control
+#    characters:", then one shell-escaped (printf %q) path per line;
+# 2. any packaged sensitive-looking file;
+# 3. after that check, any path under vendor/, commands/vendor/,
+#    sources/vendor/ or sources/cache/ (root-anchored, case-sensitive,
+#    checked against the git-tracked list, so untracked module or cache files
+#    never trigger it).
 #
 # publish creates or updates (idempotent) the GitHub Release for the tag and
 # uploads both assets, replacing any existing asset of the same name.
@@ -55,9 +63,35 @@ resolve_tag() {
   fi
 }
 
-resolve_files() {
+list_tracked_files() {
+  # NUL-separated, real (never C-quoted) paths; written to the file in $1
+  # because bash variables cannot hold NUL bytes.
   # shellcheck disable=SC2086
-  git ls-files -- $INCLUDES \
+  git ls-files -z -- $INCLUDES > "$1"
+}
+
+guard_unrepresentable_paths() {
+  # guard_unrepresentable_paths RAW_FILE — RAW_FILE is the NUL-separated list.
+  local LC_ALL=C
+  local f offenders=""
+  while IFS= read -r -d '' f; do
+    case "$f" in
+      *[[:cntrl:]]*)
+        offenders="${offenders}$(printf '%q' "$f")"$'\n'
+        ;;
+    esac
+  done < "$1"
+
+  if [ -n "$offenders" ]; then
+    echo "release_cli.sh: refusing to package paths with control characters:" >&2
+    printf '%s' "$offenders" >&2
+    exit 1
+  fi
+}
+
+resolve_files() {
+  # resolve_files RAW_FILE — newline-separated, pruned and sorted list.
+  tr '\0' '\n' < "$1" \
     | grep -Ev "$PRUNE_PATTERN" \
     | grep -Ev "$GITKEEP_PATTERN" \
     | LC_ALL=C sort
@@ -96,12 +130,17 @@ sha_tool() {
 }
 
 cmd_build() {
-  local tag files zip_name zip_path tmp_dir manifest
+  local tag files zip_name zip_path tmp_dir manifest raw_list
   tag=$(resolve_tag "${1:-}")
   zip_name="tingle-${tag}.zip"
   zip_path="dist/${zip_name}"
 
-  files=$(resolve_files)
+  raw_list=$(mktemp)
+  # shellcheck disable=SC2064
+  trap "rm -f '$raw_list'" EXIT
+  list_tracked_files "$raw_list"
+  guard_unrepresentable_paths "$raw_list"
+  files=$(resolve_files "$raw_list")
   guard_sensitive_files "$files"
   guard_vendor_paths "$files"
 
