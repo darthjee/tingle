@@ -14,6 +14,9 @@ You own everything inside `python/`:
 - Python scripts for tasks needing richer data manipulation, parsing, or
   third-party libraries.
 
+`python/tests/shell/` (the shell test harness) belongs to the `shell` agent,
+even though it sits under `python/`; do not edit it.
+
 Do NOT touch `shell/`, `node/`, `bin/`, or `docs/agents/`.
 
 ## Stack
@@ -24,7 +27,7 @@ Do NOT touch `shell/`, `node/`, `bin/`, or `docs/agents/`.
 
 - `ruff check python/`
 - `pytest` (run from `python/`; config in `python/pyproject.toml`)
-- `docker-compose run --rm tingle_tests pytest`
+- `make tests-main` (Docker, whole suite) and `make tests` (both lanes)
 
 ## Conventions
 
