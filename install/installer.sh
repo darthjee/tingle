@@ -72,8 +72,10 @@
 #      stale files may be left behind.
 #   5. Commit: the new tingle.json is written to a temp file in the target
 #      and renamed into place. Until then tingle.json still describes the
-#      old version. The old "release_key" pin is kept: never one taken from
-#      the incoming tree.
+#      old version. "release_key" is TINGLE_VERIFIED_RELEASE_KEY when set
+#      (`tingle update` sets it on a first pin or a rotation, after verifying
+#      the zip), else the old pin is kept: never a key read from the
+#      incoming tree.
 #   6. Wire: runs "<target>/bin/tingle install" as a child process (not
 #      exec, so the traps still fire), releases the lock and prints the
 #      target, the new version, and that already-open shells need a restart
@@ -149,10 +151,13 @@
 #   TINGLE_UPDATE_CLEANUP  - "1" removes the source tree on exit (update mode
 #                            only). `tingle update` sets it.
 #   TINGLE_VERIFIED_RELEASE_KEY
-#                          - The release public key line the zip's signature
-#                            was verified with (set by bootstrap.sh). First
-#                            install: written to tingle.json as the
-#                            "release_key" pin. Must be an ssh-ed25519 line.
+#                          - The release public key line to pin, vouched for
+#                            by a verified signature. First install (set by
+#                            bootstrap.sh): the key the zip was verified
+#                            with. Update mode (set by `tingle update`): the
+#                            first pin or the rotated key; unset keeps the
+#                            old pin. Written to tingle.json as
+#                            "release_key". Must be an ssh-ed25519 line.
 #
 # Dependencies: curl, unzip, bash, ssh-keygen (OpenSSH 8.0 or later, used by
 # verify.sh to check release signatures) (required); jq (required in update mode,

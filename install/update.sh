@@ -8,7 +8,8 @@
 # options and runs nothing when sourced. It relies on the globals and helpers
 # installer.sh defines before calling update_main (REPO, VERSION,
 # SOURCE_ROOT, normalize_target, path_is_safe, write_tingle_json) and on
-# install/manifest.sh. Bash 3.2 compatible: no associative arrays, no
+# install/manifest.sh and install/verify.sh. Bash 3.2 compatible: no
+# associative arrays, no
 # mapfile; "is this path listed" lookups use temp files and grep -F -x.
 #
 # Functions:
@@ -163,6 +164,20 @@ update_check_tingle_json() {
         update_die "'$json' is corrupt ('release_key' is not a string);" \
             "nothing was changed"
     fi
+}
+
+# update_resolve_release_key
+# The "release_key" pin to write back: TINGLE_VERIFIED_RELEASE_KEY when set
+# (`tingle update` sets it on a first pin or a rotation, after verifying the
+# zip), else the old pin. Never a key read from the incoming tree.
+update_resolve_release_key() {
+    local key="${TINGLE_VERIFIED_RELEASE_KEY:-}"
+    [ -n "$key" ] || return 0
+    if ! tingle_key_is_valid "$key"; then
+        update_die "TINGLE_VERIFIED_RELEASE_KEY is not an ssh-ed25519 public" \
+            "key line; nothing was changed"
+    fi
+    UPDATE_RELEASE_KEY="$key"
 }
 
 # update_check_incoming_manifest
@@ -391,6 +406,7 @@ update_main() {
     UPDATE_WORK="$(mktemp -d "${TMPDIR:-/tmp}/tingle-update.XXXXXX")" \
         || update_die "could not create a scratch directory"
     update_check_tingle_json
+    update_resolve_release_key
     update_check_incoming_manifest
     update_check_edited
 
