@@ -15,6 +15,12 @@ MIN_JQ=1.6
 | D3 | PASS (reproduced on macOS bash 3.2 only) |
 | D5 | PASS (row 5 is incomplete, see note) |
 | D20 | DEVIATION (glob claim confirmed; a newline in a file name breaks the same guarantee) |
+| L | PASS (the #393 run of the implemented loader: `jq` 1.6 to 1.8.2 on bash 3.2.57 and 5.2.37) |
+
+The sections up to D20 record the #368 checks, run on a prototype before
+[#388](https://github.com/darthjee/tingle/issues/388) changed the map reading
+program. [L](#l-the-loader-run-393) records the run of the implemented loader
+([#393](https://github.com/darthjee/tingle/issues/393)).
 
 ## Shared setup
 
@@ -316,6 +322,14 @@ chmod 755 "$W/new/bin/tingle"
 
 ## R: reader matrix
 
+This section records the #368 run of the **previous** map reading program, the
+one in the script below. [#388](https://github.com/darthjee/tingle/issues/388)
+replaced it with the stricter program of the README's
+[map reading contract](README.md#map-reading-contract), which changes the
+expected result of several rows: see
+[Expectations since #388](#expectations-since-388). The run of the current
+program is in [L2](#l2-reader-rows-and-feature-probes).
+
 Environment: debian:bookworm 12.15 amd64 (emulated on arm64), bash 5.2.15, `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2, container default (POSIX) locale, user 65534. Also macOS 26.3.1 arm64, `/bin/bash` 3.2.57, `/usr/bin/jq` 1.7.1-apple and Homebrew `jq` 1.8.1, locale `en_US.UTF-8`.
 
 ```bash
@@ -567,6 +581,30 @@ NUL is shown as `\0`, newline `\n`, tab `\t`, CR `\r`, backslash `\\`. `<NUL>` i
 Summary: R01 to R31 pass on 1.6, 1.7.1, 1.8.1, 1.8.2, 1.7.1-apple and 1.8.1-brew (R30 included). `jq` 1.5 fails R04, R05, R06, R07, R09, F1 and F2: its `-s` can run the program on only part of the input (what precedes a parse error, or the values before the last one at the end of the file), so a map with trailing garbage is accepted.
 
 Verdict: DEVIATION: all planned cases pass on `jq` 1.6 and later, but a map file holding a raw NUL byte can still be accepted (bytes after the NUL silently dropped on 1.5 to 1.8.1 when its line has no final newline; the NUL read as the number 0 on 1.5 and 1.6), so "does not parse or has trailing garbage produces no output at all" does not hold for such a file below `jq` 1.8.2.
+
+### Expectations since #388
+
+The "Expected" column above quotes the previous contract. Under the current
+program ([#388](https://github.com/darthjee/tingle/issues/388)) the rows below
+expect a different result, and the observed output above no longer applies to
+them:
+
+| Rows | Previous expectation | Expectation since #388 |
+|---|---|---|
+| R21 to R24 (a command value that is a string, number, array, `null` or boolean) | three empty fields | no output: the map is not valid |
+| R25, tab in `path` | passed through | no output: a control character in `path` refuses the map |
+| R25b, newlines and tabs in the help texts | passed through | `short_help`: every control character, newline and tab included, becomes `?`; `long_help` keeps newlines and tabs |
+| R26, newline and tab in a command name | passed through | no output: a control character in a name refuses the map |
+| R27, CR in `short_help` | passed through | the CR becomes `?`; spaces, backslash, quotes, UTF-8 and `\u` escapes unchanged |
+| C04, C05 (control characters in the help texts) | (new rows) | each control character becomes `?`, except newline and tab in `long_help` |
+| R32, `null` fields | (new row) | read as `""` |
+| I01, I02 (non-string `path`, `short_help` or `long_help`) | informational | no output: the map is not valid |
+| I03, `\u0000` in `path` | informational | no output: the map is not valid |
+| X01 to X04 (raw NUL byte) | reported as a deviation | no output on every `jq` version: `read_command_map` refuses the file before `jq` runs |
+
+The other rows keep their expectation. The rows were run against the current
+program in [L2](#l2-reader-rows-and-feature-probes): all pass on `jq` 1.6,
+1.7.1, 1.8.1 and 1.8.2 on bash 3.2.57 and 5.2.37, and on macOS.
 
 ## S: sort and glob order
 
@@ -1393,3 +1431,152 @@ done
 The sort splits its input on newlines, so a file name holding a newline becomes two entries. The second is a relative path, which is read from the caller's current directory as a vendor map. The `path` rule still confines what it registers to `vendor/<name>/`, and only someone who can write to `commands/vendor/` can create such a name.
 
 Verdict: DEVIATION: deviation 20 is confirmed, but a vendor file name holding a newline still splits in the spec's sort and makes the loader read a map from the current working directory.
+
+## L: the loader run (#393)
+
+This section records the one-off run made for the loader
+([#393](https://github.com/darthjee/tingle/issues/393)) against the hub as
+implemented, not a prototype. It covers the full `jq` and bash matrix that
+[#388](https://github.com/darthjee/tingle/issues/388) left to the
+implementation, `index([$c])` on `jq` 1.6, D3 with the real name checks, and the
+spelling of the control-character replacement of the vendor loop. The scripts
+were scratch scripts outside the repository: no `jq` binary and no matrix CI job
+were committed.
+
+Environment:
+
+- Host: macOS 26.3.1 (25D771280a) arm64, Docker Desktop, `linux/arm64`
+  containers.
+- Main lane image: Debian 13 trixie, bash 5.2.37(1),
+  `aarch64-unknown-linux-gnu`. Its stock `jq` is 1.7.
+- bash 3.2 lane image: Alpine, bash 3.2.57(1), `aarch64-unknown-linux-musl`. Its
+  stock `jq` is 1.8.2.
+- `jq` binaries: official static GitHub release binaries, bound over
+  `/usr/local/bin/jq`. 1.7.1, 1.8.1 and 1.8.2 as `linux-arm64` (the `amd64`
+  builds also ran), checked against the release `sha256sum.txt`. 1.6 only as
+  `amd64` (`jq-linux64`, SHA-256 `af986793…124c44`, the binary of the #368 run),
+  run under emulation.
+- macOS native: `/bin/bash` 3.2.57(1) `arm64-apple-darwin25`, `/usr/bin/jq`
+  1.7.1-apple and Homebrew `jq` 1.8.1, `LANG=en_US.UTF-8`.
+
+| Check | Verdict |
+|---|---|
+| L1 loader tests on each `jq` | PASS |
+| L2 reader rows and feature probes | PASS |
+| L3 `index([$c])` on `jq` 1.6 | PASS |
+| L4 D3 on macOS with the hub's name checks | PASS (defect reproduced without `LC_ALL=C`, fixed with it) |
+| L5 `${var//[[:cntrl:]]/?}` | PASS (C1 replacement depends on the locale, see below) |
+
+### L1: loader tests on each `jq`
+
+The loader test files of the shell harness (`test_loader_map_reading`,
+`test_loader_registration`, `test_loader_surface`, `test_completion`) ran with
+each `jq` bound over `/usr/local/bin/jq`.
+
+| Lane | `jq` 1.6 | `jq` 1.7.1 | `jq` 1.8.1 | `jq` 1.8.2 |
+|---|---|---|---|---|
+| Debian, bash 5.2.37 | 178 pass, 4 skip | 178 pass, 4 skip | 178 pass, 4 skip | 178 pass, 4 skip |
+| Alpine, bash 3.2.57 | 178 pass, 4 skip | 178 pass, 4 skip (see note) | 178 pass, 4 skip | 178 pass, 4 skip |
+
+Native macOS (`/bin/bash` 3.2.57, `jq` 1.7.1-apple): 182 passed, 0 skipped.
+
+- The 4 skips are the tests that need glibc `en_US.UTF-8` collation (the vendor
+  sort order, the collision winner, and the two name checks under glibc
+  `en_US.UTF-8`). The Debian image lacks that locale, and Alpine uses musl. With
+  the locale generated by hand in the Debian image, they pass on `jq` 1.7 and
+  1.6.
+- Alpine with `jq` 1.7.1: one transient timeout on the first run, under load. It
+  did not come back in two reruns nor in a stress loop of 1,200 invocations.
+
+### L2: reader rows and feature probes
+
+The reader rows of [R](#r-reader-matrix), run with the hub's current
+`JQ_MAP_PROGRAM` and `read_command_map`, against the
+[#388](https://github.com/darthjee/tingle/issues/388) expectations listed under
+[Expectations since #388](#expectations-since-388): R01 to R32, C01 to C05, I01
+to I03, X01 to X04, R30 as a non-root user, and the feature probes F1 to F15
+(including `index([$c])`, `explode`, `implode`, `any` and `all`).
+
+| Platform | `jq` | Result |
+|---|---|---|
+| Debian, bash 5.2.37 | 1.6, 1.7.1, 1.8.1, 1.8.2 (`arm64` and `amd64`) | 472/472 PASS |
+| Alpine, bash 3.2.57 | 1.6, 1.7.1, 1.8.1, 1.8.2 (`arm64` and `amd64`) | 472/472 PASS |
+| macOS, `/bin/bash` 3.2.57 | 1.7.1-apple, 1.8.1 (Homebrew) | 118/118 PASS |
+
+### L3: `index([$c])` on `jq` 1.6
+
+`clean` relies on `index` over arrays. On `jq` 1.6, under both bash versions:
+
+| Expression | Observed |
+|---|---|
+| `[9,10] \| index([10])` | `1` |
+| `[9,10] \| index([9])` | `0` |
+| `[9,10] \| index([63])` | `null` |
+| `[] \| index([9])` | `null` |
+| `index([13]) \| not` | `true` |
+| `index([9]) \| not` | `false` |
+
+Also on `jq` 1.6: C04 (NUL, ESC, DEL, a C1 character and a tab in both help
+texts) gives `x?y?z?w?v?u` for `short_help` and `x?y?z?w?v\tu\nt?` for
+`long_help`; X01 to X04 give no output; R31 is byte-identical to the expected
+stream. No change to the program is needed for `jq` 1.6.
+
+### L4: D3 on macOS with the hub's name checks
+
+macOS, `/bin/bash` 3.2.57, `LANG` and `LC_ALL` set to `en_US.UTF-8`.
+
+| Case | Observed | Pass |
+|---|---|---|
+| `test_name_checks_refuse_upper_and_accented_under_utf8` (both checks) | upper-case and accented names refused | yes |
+| `test_hub_skips_upper_and_accented_maps_under_utf8` | maps with such names skipped | yes |
+| `test_loader_map_reading` name-check, sort and collision tests | pass (not skipped on macOS) | yes |
+| control: the same patterns without `local LC_ALL=C` | `Hello`, `hEllo`, `héllo`, `abÉ`, `é`, `Ab`, `ÀB` accepted; only `helloZ` refused | yes (defect reproduced) |
+
+D3 reproduces on macOS, and the hub's `local LC_ALL=C` fixes it. On Debian with
+`en_US.UTF-8` really generated, the control refuses all of these names: D3 does
+not reproduce on glibc.
+
+### L5: `${var//[[:cntrl:]]/?}`
+
+The vendor loop prints an invalid file name and module name with
+`${var//[[:cntrl:]]/?}`. Probes: newline, tab, ESC, CR, DEL, `0x01`, `0x1F`,
+U+0085 and U+009F (UTF-8) must become `?`; U+00A0, `é` and ASCII must stay
+unchanged.
+
+| Bash | Locale | Result |
+|---|---|---|
+| macOS `/bin/bash` 3.2.57 | `en_US.UTF-8` | PASS |
+| Alpine bash 3.2.57 | `C.UTF-8`, `en_US.UTF-8` | PASS |
+| Debian bash 5.2.37 | `C.UTF-8`, `en_US.UTF-8` (really generated) | PASS |
+| Homebrew bash 5.3.9 (macOS) | UTF-8 | PASS |
+
+Under `C`, C0 characters and DEL are replaced, and the UTF-8 bytes of C1
+characters are left as they are.
+
+- Under a UTF-8 locale every probe passes. Under `C` or `POSIX`, or with a
+  locale that is not installed, C1 characters reach the warning and the
+  `commands --status` record unreplaced. The map is still dropped. The spec text
+  says so in [loader.md](loader.md#the-two-loops).
+- macOS bash 3.2 under UTF-8 also turned a lone invalid byte `\200` into `?`;
+  bash 5.3 did not.
+
+The spelling works and needs no change.
+
+### Notes from the run
+
+- **Missing vendor `path`.** Running a vendor command whose `path` does not
+  exist exited 1 on macOS `/bin/bash` 3.2.57 (the same status the hub gave
+  before the loader for a missing core path) and 127 on bash 5.2. The test only
+  requires a non-zero status with the path on stderr.
+  [loader.md](loader.md#dispatch-and-resolve) is corrected (it said 126 on
+  bash 3.2).
+- **`"${!arr[@]}"` under `set -u`.** On bash 3.2 it is safe on an empty array;
+  only `"${arr[@]}"` (and `"${arr[*]}"`) abort, as the
+  [D2](#d2-set--u-and-empty-arrays) table records. The hub's guarded
+  `${skipped_modules[@]+"${!skipped_modules[@]}"}` in `commands --status` is
+  therefore not needed, and harmless.
+- **No `path` in a vendor command.** An absent or `null` `path` reads as `""`
+  and fails `command_path_is_safe`, so the map is skipped with
+  `unsafe path for '<name>'`: `path` is effectively required in a vendor map.
+
+Verdict: PASS
