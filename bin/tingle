@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
 #
 # tingle - CLI hub that dispatches to the actual implementation scripts
-# registered in commands/*.json.
+# registered in the command maps.
+#
+# Two registries, loaded in this order by one map reader (read_command_map,
+# one jq process per map):
+#   - core maps, commands/*.json: a map that is not a valid command map is
+#     fatal (exit 1); the first file in byte order to define a name wins.
+#   - vendor (module) maps, commands/vendor/<module>.json: each map is
+#     registered whole or skipped whole with a warning on stderr. A vendor map
+#     never aborts the hub, never redefines a core command, another module's
+#     command or a hub verb, and every path must stay inside vendor/<module>/.
+#
+# Hub verbs: no argument, `help` or `--help` (general help), `--help <cmd>`,
+# `resolve <cmd>`, and the internal `commands` / `commands --status` (absent
+# from --help; used by bash completion and `tingle module list`). Anything
+# else is dispatched as `exec <root>/<path> run "$@"`.
+#
+# Must run on bash 3.2: parallel arrays only, and every possibly empty array
+# expansion is guarded for `set -u`.
 #
 set -euo pipefail
 
