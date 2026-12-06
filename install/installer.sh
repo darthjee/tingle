@@ -122,9 +122,9 @@
 # path-only "manifest": ["path", ...]; readers (install/manifest.sh) still
 # accept it, treating those entries as having no hash.
 #
-# Requires its siblings install/manifest.sh and install/update.sh (sourced
-# helper libraries). The first-install path never calls the tingle.json
-# readers, so jq stays optional there.
+# Requires its siblings install/manifest.sh, install/update.sh and
+# install/verify.sh (sourced helper libraries). The first-install path never
+# calls the tingle.json readers, so jq stays optional there.
 #
 # Env vars:
 #   TINGLE_REPO            - GitHub "owner/repo" recorded in tingle.json.
@@ -139,7 +139,8 @@
 #   TINGLE_UPDATE_CLEANUP  - "1" removes the source tree on exit (update mode
 #                            only). `tingle update` sets it.
 #
-# Dependencies: curl, unzip, bash (required); jq (required in update mode,
+# Dependencies: curl, unzip, bash, ssh-keygen (OpenSSH 8.0 or later, used by
+# verify.sh to check release signatures) (required); jq (required in update mode,
 # otherwise warned about), docker (warned about, not required, since it's
 # needed by `tingle linux`).
 #
@@ -152,7 +153,7 @@ DEFAULT_TARGET="$HOME/.tingle"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-for helper in manifest.sh update.sh; do
+for helper in manifest.sh update.sh verify.sh; do
     if [ ! -f "$SCRIPT_DIR/$helper" ]; then
         echo "installer.sh: helper library '$SCRIPT_DIR/$helper' not found;" \
             "the release tree looks incomplete" >&2
@@ -163,6 +164,8 @@ done
 . "$SCRIPT_DIR/manifest.sh"
 # shellcheck source=SCRIPTDIR/update.sh
 . "$SCRIPT_DIR/update.sh"
+# shellcheck source=SCRIPTDIR/verify.sh
+. "$SCRIPT_DIR/verify.sh"
 
 # normalize_target <path>
 # Prints <path> with a leading ~ expanded, made absolute (a relative path is
