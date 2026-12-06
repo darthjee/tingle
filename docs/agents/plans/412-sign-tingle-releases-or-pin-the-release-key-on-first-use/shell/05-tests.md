@@ -1,0 +1,5 @@
+# Tests on the shell harness
+Add pytest tests under `python/tests/shell/` using the #421 harness. Generate a throwaway Ed25519 key with `ssh-keygen`, build a small zip with `MANIFEST` and `VERSION`, sign it, and serve it through `TINGLE_RELEASE_BASE_URL` (a `file://` URL) as the existing update tests do. Cases: valid signature (first install and update); tampered zip; missing `.sig`; wrong key; wrong namespace; rotation (new key adopted, next update uses it); rollback refused and explicit downgrade allowed; pin not overwritten by an update that ships a different key without rotation; first signed release pins an unpinned install; unsigned target refused and `TINGLE_ALLOW_UNSIGNED=1` opt-out; fingerprint mismatch aborting despite `TINGLE_ASSUME_YES`; missing `ssh-keygen`. For `release_cli.sh`: `sign` produces a verifiable `.sig`, `publish --dry-run` lists three assets and refuses without a `.sig`. Keep the bash 3.2 lane green.
+
+## Files to Change
+- `python/tests/shell/` — new tests and any fixture helpers for key, zip and signature creation.
