@@ -19,6 +19,12 @@
 # listing MANIFEST itself. Consumers split a line on the first two spaces
 # only (see install/manifest.sh).
 #
+# Guards: build refuses (exit 1, nothing written to dist/) any packaged
+# sensitive-looking file and, after that check, any path under vendor/,
+# commands/vendor/, sources/vendor/ or sources/cache/ (root-anchored,
+# case-sensitive, checked against the git-tracked list, so untracked module
+# or cache files never trigger it).
+#
 # publish creates or updates (idempotent) the GitHub Release for the tag and
 # uploads both assets, replacing any existing asset of the same name.
 # --dry-run (or RELEASE_DRY_RUN=1) prints the planned API calls without
@@ -36,6 +42,7 @@ INCLUDES="bin commands completions examples install shell python node README.md 
 PRUNE_PATTERN='^python/(tests/|Dockerfile$|pyproject\.toml$|requirements-dev\.txt$)'
 GITKEEP_PATTERN='(^|/)\.gitkeep$'
 SENSITIVE_PATTERN='(^|/)(\.env|\.netrc|\.npmrc|id_[a-z0-9_]+|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$'
+VENDOR_PATTERN='^(vendor|commands/vendor|sources/vendor|sources/cache)/'
 
 resolve_tag() {
   if [ -n "${CIRCLE_TAG:-}" ]; then
@@ -68,6 +75,18 @@ guard_sensitive_files() {
   fi
 }
 
+guard_vendor_paths() {
+  local files="$1"
+  local offenders
+  offenders=$(echo "$files" | grep -E "$VENDOR_PATTERN" || true)
+
+  if [ -n "$offenders" ]; then
+    echo "release_cli.sh: refusing to package vendor paths:" >&2
+    echo "$offenders" >&2
+    exit 1
+  fi
+}
+
 sha_tool() {
   if command -v sha256sum >/dev/null 2>&1; then
     echo "sha256sum"
@@ -84,6 +103,7 @@ cmd_build() {
 
   files=$(resolve_files)
   guard_sensitive_files "$files"
+  guard_vendor_paths "$files"
 
   mkdir -p dist
   rm -f "$zip_path" "${zip_path}.sha256"
