@@ -34,8 +34,10 @@
 #      and pins no key.
 #   5. Verify the zip (ssh-keygen -Y verify, namespace tingle-release)
 #      before unzipping; a failure aborts ("signature verification failed
-#      for tingle-<version>.zip; nothing was changed"). Then unzip and
-#      require the zip's VERSION to equal the requested version.
+#      for tingle-<version>.zip; nothing was changed"). Then unzip and, when
+#      the zip was verified, require its VERSION to equal the requested
+#      version (an unsigned zip installed under TINGLE_ALLOW_UNSIGNED=1 is
+#      not checked).
 #   6. exec install/installer.sh with TINGLE_REPO, TINGLE_VERSION and, when
 #      verified, TINGLE_VERIFIED_RELEASE_KEY (the key line used).
 #

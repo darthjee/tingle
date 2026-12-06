@@ -56,7 +56,8 @@
 #     TINGLE_ALLOW_UNSIGNED=1.
 #   - Rotation: when a zip verified with the pinned key ships a different
 #     install/release_key.pub, that new key becomes the pin.
-#   - Anti-rollback: a signed zip's VERSION must equal the target, and a
+#   - Anti-rollback: a signed zip's VERSION must equal the target (an
+#     unsigned zip's too, when it ships a VERSION file), and a
 #     target lower than the installed version is refused unless it was
 #     pinned by the user (<version> or TINGLE_VERSION).
 # The key to pin (first pin or rotation) reaches the new installer as
@@ -99,8 +100,9 @@
 #      shipped files, then exits 0.
 #   4. Download and verify: fetch <base>/<version>/tingle-<version>.zip, its
 #      .sha256 and its .sig into a `mktemp -d` dir, check the hash (integrity
-#      only), verify the signature (see "Release signatures"), unzip, check
-#      VERSION and require install/installer.sh to exist and be executable.
+#      only), verify the signature (see "Release signatures"), unzip,
+#      require install/installer.sh to exist and be executable, then check
+#      VERSION.
 #      A 404 on the zip prints "release <version> not found in <repo>". A
 #      .sha256 that can't be downloaded, a hash that doesn't match the zip,
 #      or a signature failure aborts and deletes the download (the whole

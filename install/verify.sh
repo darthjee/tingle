@@ -5,11 +5,19 @@
 #
 # This file only defines functions: it sets no shell options (no set -e/-u)
 # and runs nothing when sourced. Bash 3.2 compatible. Sourced by:
-#   - install/bootstrap.sh:     after the download, from the trusted copy
-#   - install/installer.sh:     "$SCRIPT_DIR/verify.sh" (its sibling)
+#   - install/installer.sh:     "$SCRIPT_DIR/verify.sh" (its sibling). It
+#                               only checks TINGLE_VERIFIED_RELEASE_KEY with
+#                               tingle_key_is_valid; install/update.sh (also
+#                               sourced by the installer) relies on the same
+#                               function in update mode.
 #   - shell/update/executor.sh: "<tingle root>/install/verify.sh", i.e. the
 #                               installed copy, never the one in the zip
 #                               being verified
+#
+# Not sourced by install/bootstrap.sh: this file ships inside the zip that
+# bootstrap.sh verifies, so bootstrap.sh carries its own inline copy of the
+# `ssh-keygen -Y verify` call (same namespace, same allowed_signers line).
+# Keep the two in step.
 #
 # Signature format: a detached SSH signature (ssh-keygen -Y sign) with the
 # fixed namespace "tingle-release", made by an Ed25519 key. A key line is one
