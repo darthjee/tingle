@@ -64,9 +64,12 @@ contract as its authoritative spec.
 - **`VERSION`**: written by `build` at the zip root, next to `MANIFEST`. It
   holds the plain tag (`X.Y.Z`) on one line. It is generated, never tracked,
   and is listed in `MANIFEST` like a packaged file. It is part of the zip,
-  so the signature covers it. `tingle update` reads it after verification and
-  refuses a zip whose `VERSION` is not the requested target (see
-  [Anti-rollback](#anti-rollback)).
+  so the signature covers it. `bootstrap.sh` and `tingle update` read it
+  after verification and refuse a zip whose `VERSION` is not the requested
+  version (see [Anti-rollback](#anti-rollback)). The installer copies the
+  whole unpacked tree, so every install made from a signed release has a
+  `VERSION` file at its root, kept up to date by `tingle update` like any
+  other `MANIFEST` file.
 - **`install/release_key.pub`**: the release public key, one OpenSSH
   `ssh-ed25519 ...` line, tracked in the repo and packaged in the zip under
   `install/` (already in `INCLUDES`). `install/bootstrap.sh` embeds the same
@@ -80,19 +83,26 @@ contract as its authoritative spec.
   any of them, or whose `manifest` is not an array is corrupt, and
   `tingle update` refuses it. `manifest` is `[]` when the release has no
   `MANIFEST` (or an empty one); `"manifest": []` means the install does not
-  track hashes. `version` defaults to `"unknown"` (the `TINGLE_VERSION`
-  default when installing from a checkout), which is always treated as out
-  of date. 0.3.x and earlier wrote a path-only `"manifest": ["path", ...]`,
+  track hashes. `version` and `repo` come from the installer's
+  `TINGLE_VERSION` and `TINGLE_REPO`, which `bootstrap.sh` (the requested
+  tag and repo) and `tingle update` (the target and the repo from the old
+  `tingle.json`) both pass. `version` defaults to `"unknown"` only for a
+  hand-run installer without `TINGLE_VERSION` (installs made by
+  `bootstrap.sh` before it passed these variables also recorded
+  `"unknown"`); `"unknown"` is always treated as out of date. 0.3.x and earlier wrote a path-only `"manifest": ["path", ...]`,
   which readers still accept as entries without a hash. Whether an install tracks hashes is decided from this format, never
   from the `version` string. The helpers that hash files, convert `MANIFEST`
   to JSON and read both `tingle.json` formats live in the sourced library
   `install/manifest.sh`.
 
   `tingle.json` also has an optional `"release_key"` string: the pinned
-  release public key line (`ssh-ed25519 ...`). The installer writes it when
-  `bootstrap.sh` (or `tingle update`) hands it a verified key through
-  `TINGLE_VERIFIED_RELEASE_KEY`; a hand-run installer writes none. Update
-  mode preserves it, or replaces it only on a verified rotation. The pin is
+  release public key line (`ssh-ed25519 ...`). The installer writes it from
+  `TINGLE_VERIFIED_RELEASE_KEY`, which `bootstrap.sh` sets on a first
+  install and `tingle update` sets on a first pin or a rotation, both only
+  after the zip verified with that key; a hand-run installer writes none.
+  Update mode writes `TINGLE_VERIFIED_RELEASE_KEY` as the new pin when it is
+  set, and otherwise keeps the old pin; it never reads a key from the
+  incoming tree. The pin is
   not a `MANIFEST`-managed file, so a zip can never overwrite it by itself.
   The field is optional, so `tingle_json_check` does not require it and
   installs without it stay valid (they are unpinned).
@@ -115,16 +125,16 @@ contract as its authoritative spec.
   `https://github.com/darthjee/tingle/releases/download/<tag>/tingle-<tag>.zip`
   (and `…/tingle-<tag>.zip.sha256` for the sidecar,
   `…/tingle-<tag>.zip.sig` for the signature).
-- **CI job**: `build-and-publish-release`, in the `release` workflow,
-  `requires` the four image jobs (`build-and-publish-linux-image`,
-  `build-and-publish-rubycritic-image`,
-  `build-and-publish-js-complexity-image` and
-  `build-and-publish-php-complexity-image`). The private signing key never
-  reaches CI and the zip is not byte-reproducible, so CI cannot sign a zip
-  it built, and `publish` refuses to run without a `.sig`. The CLI release
-  is therefore built, signed and published by the maintainer on their own
-  machine (see [Key custody](#key-custody)); the CI job no longer publishes
-  the zip. `publish` authenticates with a GitHub token
+- **CI job**: `check-release-zip`, in the `release` workflow, on the same
+  tag filter as the image jobs. It only runs `scripts/release_cli.sh build`
+  to check that the tag builds: it does not sign, does not publish, and
+  `requires` no other job. The private signing key never reaches CI and the
+  zip is not byte-reproducible, so CI cannot sign a zip it built, and
+  `publish` refuses to run without a `.sig`. The CLI release is therefore
+  built, signed and published by the maintainer on their own machine (see
+  [Key custody](#key-custody)). Nothing in CI makes the CLI release wait
+  for the image jobs any more; publishing after the images is up to the
+  maintainer. `publish` authenticates with a GitHub token
   (`GITHUB_RELEASE_TOKEN`).
 - **Build/sign/publish script**: `scripts/release_cli.sh` (sibling of
   `scripts/release_image.sh`) performs the `build`, `sign` and `publish`
@@ -175,11 +185,14 @@ locally. `sign` runs before the tag is pushed.
 
 ## Verification
 
-Verification is shared by `install/bootstrap.sh` (first install) and
-`shell/update/executor.sh` (`tingle update`) through the sourced helper
-`install/verify.sh` (Bash 3.2 compatible, no `set` options, like
-`install/manifest.sh`):
+The signature checks live in the sourced helper `install/verify.sh` (Bash
+3.2 compatible, no `set` options, like `install/manifest.sh`).
+`shell/update/executor.sh` (`tingle update`) sources the installed copy,
+never the one in the zip it verifies; `install/installer.sh` and
+`install/update.sh` use it to validate `TINGLE_VERIFIED_RELEASE_KEY`.
 
+- `tingle_key_is_valid <key line>` succeeds only on a single
+  `ssh-ed25519 <base64> [comment]` line with no control character.
 - `tingle_key_fingerprint <key line>` prints the key's `SHA256:...`
   fingerprint (`ssh-keygen -lf` on a temp file).
 - `tingle_verify_zip <zip> <sig> <key line>` returns 0 only on a valid
@@ -227,7 +240,8 @@ pointing at the previous public key file, since the default
 There is no timestamp or serial in the signature. Instead, the signed zip
 carries `VERSION`. `tingle update` requires it to equal the requested
 target, and refuses a target lower than the installed version unless the
-user asked for that version explicitly.
+user asked for that version explicitly. `bootstrap.sh` likewise requires a
+verified zip's `VERSION` to equal the version it was asked to install.
 
 ### Bridge release
 

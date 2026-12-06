@@ -422,8 +422,7 @@ the js_complexity image release (`build-and-publish-js-complexity-image`,
 the php_complexity image release (`build-and-publish-php-complexity-image`,
 `update-php-complexity-description`; see
 [tingle-php-complexity-image.md](tingle-php-complexity-image.md#release-pipeline))
-and the CLI release zip (`build-and-publish-release`), which waits for all
-four image jobs: `build-and-publish-linux-image`,
-`build-and-publish-rubycritic-image`,
-`build-and-publish-js-complexity-image` and
-`build-and-publish-php-complexity-image`.
+and the CLI release zip check (`check-release-zip`), which only builds the
+zip and waits for no image job. The CLI release itself is built, signed and
+published by the maintainer locally (see
+[tingle-release-zip.md](tingle-release-zip.md)).

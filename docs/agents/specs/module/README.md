@@ -2911,20 +2911,26 @@ so the harness runs in two lanes:
 
 - **Main lane: Debian, bash 5, GNU tools.** The existing `tingle_tests` image
   (`python/Dockerfile`) gains
-  `apt-get install --no-install-recommends jq openssl curl ca-certificates zip unzip git`
+  `apt-get install --no-install-recommends jq openssl curl ca-certificates zip unzip git openssh-client`
   and keeps its non-root `tingle` user (uid 1000). The Docker CLI is not
   installed: `docker` is always faked. It runs the whole suite (Python and
   `tests/shell/`).
 - **bash 3.2 lane: Alpine, bash 3.2.57, busybox.** A new
   `python/Dockerfile.bash32`, based on the official `bash:3.2` image pinned by
   digest, adds `python3`, the `requirements-dev.txt` dependencies, `jq`,
-  `openssl`, `curl`, `zip`/`unzip`, `git` and a non-root user. Its own compose service
+  `openssl`, `curl`, `zip`/`unzip`, `git`, `ssh-keygen` (`openssh-keygen`)
+  and a non-root user. Its own compose service
   (e.g. `tingle_shell_tests_bash32`) runs only `pytest tests/shell --no-cov`
   (`--no-cov`, because `--cov-fail-under=75` would fail a shell-only run). Tools
   stay busybox on purpose, which also catches GNU-only flags in our scripts.
 - **Startup check.** A session-scoped fixture checks that every required tool
-  is present and that `jq` is 1.6 or newer, and prints `bash --version` in the
-  pytest header. A missing or too-old tool **fails** the run, never skips it.
+  (`bash`, `sh`, `jq`, `openssl`, `curl`, `zip`, `unzip`, `git`,
+  `ssh-keygen`) is present and that `jq` is 1.6 or newer, and prints
+  `bash --version` in the pytest header. A missing or too-old tool **fails**
+  the run, never skips it.
+- **passwd entry.** `ssh-keygen` (used by the release signing, pinning and
+  rotation tests) refuses to run for a uid with no passwd entry, so both
+  images must make sure the uid the tests run as has one.
 - **Not covered.** [D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)
   (`[a-z]` under UTF-8) reproduces on macOS only: it is checked by hand on a Mac
   and recorded as such. The [`jq` 1.6 minimum](#minimum-jq-version) itself is
