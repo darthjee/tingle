@@ -247,12 +247,24 @@ for cmd_file in ${vendor_files[@]+"${vendor_files[@]}"}; do
     register_vendor_map "$cmd_file"
 done
 
+# Prints the core commands under "Commands:" and, only when a vendor command
+# is registered, a blank line, "Modules:" and the vendor commands. With no
+# vendor command the output is the same as before module support.
 print_commands_list() {
-    echo "Commands:"
     local i
+    echo "Commands:"
     for i in "${!command_names[@]}"; do
+        [ "$i" -lt "$core_count" ] || continue
         printf "  %-13s %s\n" "${command_names[$i]}" "${command_short_helps[$i]}"
     done
+    if [ ${#command_names[@]} -gt "$core_count" ]; then
+        echo
+        echo "Modules:"
+        for i in "${!command_names[@]}"; do
+            [ "$i" -ge "$core_count" ] || continue
+            printf "  %-13s %s\n" "${command_names[$i]}" "${command_short_helps[$i]}"
+        done
+    fi
 }
 
 print_general_help() {
@@ -294,6 +306,27 @@ if [ "$1" = "resolve" ] && [ $# -eq 2 ]; then
         command_not_found "$command_name"
     fi
     echo "$TINGLE_FOLDER/${command_paths[$index]}"
+    exit 0
+fi
+
+# Internal verb (absent from --help): the registered command names, one per
+# line, core then vendor. Used by bash completion.
+if [ "$1" = "commands" ] && [ $# -eq 1 ]; then
+    printf '%s\n' ${command_names[@]+"${command_names[@]}"}
+    exit 0
+fi
+
+# Internal verb (absent from --help): one tab-separated record per registered
+# vendor command and per skipped vendor map. Used by `tingle module list`.
+if [ "$1" = "commands" ] && [ "${2:-}" = "--status" ] && [ $# -eq 2 ]; then
+    for i in "${!command_names[@]}"; do
+        [ "$i" -ge "$core_count" ] || continue
+        printf 'command\t%s\t%s\t%s\n' "${command_modules[$i]}" \
+            "${command_names[$i]}" "${command_short_helps[$i]}"
+    done
+    for i in ${skipped_modules[@]+"${!skipped_modules[@]}"}; do
+        printf 'skipped\t%s\t%s\n' "${skipped_modules[$i]}" "${skipped_reasons[$i]}"
+    done
     exit 0
 fi
 
