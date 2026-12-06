@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from tests.shell.support import fakes, hub, modules, run, signing
+from tests.shell.support import completion, fakes, hub, modules, run, signing
 from tests.shell.support.env import SYSTEM_PATH
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
@@ -213,3 +213,14 @@ def hub_functions(tingle_env):
     return hub.extract_functions(
         tingle_env.root / "bin" / "tingle", tingle_env.tmp / "hub_functions.sh"
     )
+
+
+@pytest.fixture
+def complete(tingle_env):
+    """Return ``complete(*words, root=None, env=None) -> Completion`` for bash completion.
+
+    Sources the root's ``completions/bash/`` scripts in a fresh bash, completes
+    ``tingle <words...>`` (level one for one word, level two for more) and
+    returns ``Completion(code, words, stderr)`` with ``COMPREPLY`` as ``words``.
+    """
+    return functools.partial(completion.complete, tingle_env)
