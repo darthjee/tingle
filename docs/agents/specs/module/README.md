@@ -2911,14 +2911,14 @@ so the harness runs in two lanes:
 
 - **Main lane: Debian, bash 5, GNU tools.** The existing `tingle_tests` image
   (`python/Dockerfile`) gains
-  `apt-get install --no-install-recommends jq openssl curl ca-certificates zip unzip`
+  `apt-get install --no-install-recommends jq openssl curl ca-certificates zip unzip git`
   and keeps its non-root `tingle` user (uid 1000). The Docker CLI is not
   installed: `docker` is always faked. It runs the whole suite (Python and
   `tests/shell/`).
 - **bash 3.2 lane: Alpine, bash 3.2.57, busybox.** A new
   `python/Dockerfile.bash32`, based on the official `bash:3.2` image pinned by
   digest, adds `python3`, the `requirements-dev.txt` dependencies, `jq`,
-  `openssl`, `curl`, `zip`/`unzip` and a non-root user. Its own compose service
+  `openssl`, `curl`, `zip`/`unzip`, `git` and a non-root user. Its own compose service
   (e.g. `tingle_shell_tests_bash32`) runs only `pytest tests/shell --no-cov`
   (`--no-cov`, because `--cov-fail-under=75` would fail a shell-only run). Tools
   stay busybox on purpose, which also catches GNU-only flags in our scripts.
@@ -2986,7 +2986,10 @@ tingle's shipped code.
 - **Guard fakes by default.** Every shell test gets guards for `curl`, `wget`,
   `docker` and `git`. Called, a guard prints
   `unexpected call to <name> in a test` on stderr and exits 127. A test opts in
-  explicitly (e.g. the real-TLS catalog tests remove the `curl` guard). Every
+  explicitly (e.g. the real-TLS catalog tests remove the `curl` guard). `git` is
+  installed in both images but stays guarded: only the release guard tests
+  ([#452](https://github.com/darthjee/tingle/issues/452)), which need a real
+  temporary repository, lift its guard. Every
   other tool is the real one unless a test fakes it.
 
 ### CI and the Makefile

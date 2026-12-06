@@ -13,7 +13,7 @@ from tests.shell.support.env import SYSTEM_PATH
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
 
-REQUIRED_TOOLS = ("bash", "sh", "jq", "openssl", "curl", "zip", "unzip")
+REQUIRED_TOOLS = ("bash", "sh", "jq", "openssl", "curl", "zip", "unzip", "git")
 MIN_JQ_VERSION = (1, 6)
 
 
