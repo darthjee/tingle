@@ -20,9 +20,22 @@ contract as its authoritative spec.
 
   A new runnable language dir must be added to this allowlist explicitly, or
   releases silently omit it.
-- **Build guards**: `scripts/release_cli.sh build` refuses to package in two
+- **Build guards**: `scripts/release_cli.sh build` refuses to package in three
   cases, each exiting 1 with nothing written to `dist/` (no zip, `.sha256` or
-  `MANIFEST`, and artifacts of earlier builds are left untouched):
+  `MANIFEST`, and artifacts of earlier builds are left untouched). The guards
+  run in this order: control characters, then sensitive files, then vendor
+  paths. A path matching several guards prints only the first message. The
+  file list comes from `git ls-files -z`, so the guards, hashing, `MANIFEST`
+  and zip all see the real path bytes, never git's C-quoted form (`"..."` with
+  octal escapes). Non-ASCII (UTF-8) names, spaces, `"`, `\` and glob
+  characters are therefore packaged under their real names, subject to the
+  other guards.
+  - paths containing a control character, which cannot be represented in the
+    newline-separated `MANIFEST` (it prints
+    `release_cli.sh: refusing to package paths with control characters:` and
+    the paths, each shell-escaped with `printf '%q'`, e.g. `$'bin/t\tab'`, so
+    raw control bytes never reach the terminal). A control character is any
+    byte 0x01-0x1F or 0x7F, newline and tab included;
   - sensitive-looking files in the tracked list (it prints
     `release_cli.sh: refusing to package sensitive-looking files:` and the
     paths);
@@ -45,7 +58,7 @@ contract as its authoritative spec.
   back to `shasum -a 256`) over the same file that is zipped. `MANIFEST`
   holds the plain path, never the `\`-prefixed escaped form `sha256sum`
   prints for names containing a backslash or a newline. Paths containing a
-  newline are not supported.
+  control character (newline included) are refused at build time.
 - **`tingle.json`**: written by `install/installer.sh` into the install
   folder:
   `{"version": "X.Y.Z", "repo": "owner/repo", "manifest": [{"path": "...", "sha256": "<64-hex>"}]}`.
