@@ -17,9 +17,8 @@ REQUIRED_TOOLS = ("bash", "sh", "jq", "openssl", "curl", "zip", "unzip")
 MIN_JQ_VERSION = (1, 6)
 
 
-@pytest.fixture(scope="package", autouse=True)
-def _repo_root_guard():
-    """Fail every shell test when ``TINGLE_REPO_ROOT`` is unset or not a directory."""
+def _check_repo_root():
+    """Fail when ``TINGLE_REPO_ROOT`` is unset or not a directory."""
     root = os.environ.get(REPO_ROOT_VAR)
     if not root or not os.path.isdir(root):
         pytest.fail(
@@ -27,6 +26,12 @@ def _repo_root_guard():
             "(make tests)",
             pytrace=False,
         )
+
+
+@pytest.fixture(scope="package", autouse=True)
+def _repo_root_guard():
+    """Fail every shell test when ``TINGLE_REPO_ROOT`` is unset or not a directory."""
+    _check_repo_root()
 
 
 def _jq_version() -> tuple[int, ...]:
@@ -69,6 +74,7 @@ def root_template(tmp_path_factory):
 
     Tests never modify it; each test copies it.
     """
+    _check_repo_root()
     return build_template(tmp_path_factory.mktemp("template") / "root")
 
 
