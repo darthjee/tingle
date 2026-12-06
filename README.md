@@ -40,8 +40,8 @@ TINGLE_VERSION=0.1.0 curl -fsSL https://raw.githubusercontent.com/darthjee/tingl
 - `TINGLE_ASSUME_YES` — set to any value to skip the `y/N` confirmation
   prompt.
 
-Prerequisites: `curl`, `unzip`, `bash`; `jq` for `bin/tingle`; `docker` for
-`tingle linux`, `tingle code_check rubycritic`,
+Prerequisites: `curl`, `unzip`, `bash`; `jq` 1.6 or newer for `bin/tingle`;
+`docker` for `tingle linux`, `tingle code_check rubycritic`,
 `tingle code_check js_complexity` and `tingle code_check php_complexity`.
 
 The installer places everything under `~/.tingle`. Once it finishes, run
@@ -96,7 +96,7 @@ the matching script. Each entry maps a command name to `{"path",
 "short_help", "long_help"}`; on a name collision across files, the first
 file that defines the name wins. These `commands/*.json` files are inert
 JSON data, not sourced/executed code, and are read via `jq` (a required
-dependency for `bin/tingle`).
+dependency for `bin/tingle`, version 1.6 or newer).
 
 Run `tingle`, `tingle help`, or `tingle --help` with no further arguments to
 list all available commands with their short descriptions. Run `tingle
@@ -117,6 +117,33 @@ only needed if you skip the one-liner and set up an already-cloned repo
 manually, or after moving the tingle folder (the existing block is rewritten
 to the new path). Only bash is supported. Run `tingle uninstall` to remove the
 marker block again; it does not delete the tingle folder.
+
+### Module command maps
+
+A module declares its commands in its own map, `commands/vendor/<module>.json`,
+with the same shape as a core map: each key is a command name, and each value
+is an object with optional `path`, `short_help` and `long_help` strings. Core
+maps load first, then vendor maps in byte order of their file names.
+
+- The file name without `.json` is the module name. It must match
+  `^[a-z][a-z0-9-]*$`.
+- Each command name must match `^[a-z][a-z0-9_-]*$` and must not be `help`,
+  `resolve` or `commands`.
+- Each command needs a `path`, which must start with `vendor/<module>/` (the
+  module's own folder), contain no `..` component and no `//`, and not end
+  with `/`.
+
+A vendor map is registered whole or not at all. A map that breaks one of these
+rules, declares no commands, or redefines a core command or a command of
+another module is skipped whole with a warning on stderr, and the other
+commands keep working.
+
+The reserved module names are the core command names, taken from the keys of
+`commands/*.json`, plus the hub verbs `help`, `resolve` and `commands`: do not
+name a module after any of them.
+
+Module commands are listed under a separate `Modules:` section in
+`tingle --help`, after the core `Commands:`.
 
 ## Usage
 
