@@ -51,62 +51,134 @@ Before it unpacks anything, the one-line installer checks that the release
 zip is a genuine tingle release. This section covers only the web installer.
 A cloned repository is not checked this way.
 
+The installer's error and warning messages start with `bootstrap.sh: `, the
+name of the installer script, and are printed on stderr. They are quoted
+below as you see them.
+
 ### Requirements
 
 Besides `curl`, `unzip` and `bash`, the web installer needs `ssh-keygen`
 from **OpenSSH 8.0 or later** to check the release signature. It comes
-preinstalled on macOS and on almost every Linux system. If it is missing or
-too old, the installer stops before downloading the release and prints:
+preinstalled on macOS and on almost every Linux system.
+
+- If `ssh-keygen` is **missing**, the installer stops at once, before it
+  asks anything or downloads anything.
+- If `ssh-keygen` is **too old** (before OpenSSH 8.0), this only shows up
+  when the installer checks the signature: the release has been downloaded
+  by then, but nothing has been unpacked or installed.
+
+Either way it prints:
 
 ```
-ssh-keygen (OpenSSH 8.0 or later) is required to verify the release
+bootstrap.sh: ssh-keygen (OpenSSH 8.0 or later) is required to verify the release
 ```
 
 Install or upgrade OpenSSH (for example the `openssh-client` package on
 Debian and Ubuntu), then run the installer again.
+
+### What the installer shows
+
+Before it asks for confirmation, the installer prints the download URL and
+the **fingerprint** of the release key built into it (a short `SHA256:...`
+value):
+
+```
+This will download and install tingle from:
+  https://github.com/darthjee/tingle/releases/download/<version>/tingle-<version>.zip
+Release signing key fingerprint:
+  SHA256:...
+(trust on first use: compare it with a fingerprint you got out of band, or set TINGLE_RELEASE_KEY_FINGERPRINT)
+Proceed? [y/N]
+```
+
+The `(trust on first use: ...)` line is left out when you set
+`TINGLE_RELEASE_KEY_FINGERPRINT` (see [The key fingerprint](#the-key-fingerprint)).
+Answer `y` or `yes` to go on. Anything else prints `Aborted.` and installs
+nothing. Nothing is downloaded until you answer.
+
+The question is asked on your terminal, because the installer script itself
+arrives through the pipe. With no terminal (for example in a script or a CI
+job), the installer stops with:
+
+```
+bootstrap.sh: no /dev/tty available to confirm; re-run with TINGLE_ASSUME_YES=1 to skip the prompt
+```
+
+Set `TINGLE_ASSUME_YES=1` to skip the question:
+
+```
+curl -fsSL https://raw.githubusercontent.com/darthjee/tingle/main/install/bootstrap.sh | TINGLE_ASSUME_YES=1 bash
+```
+
+Put installer settings like this one right before `bash`, after the `|`.
+That is where the installer runs. A setting written before `curl` only
+reaches `curl`, and the installer never sees it.
 
 ### The signature check
 
 Each tingle release has three files: the zip `tingle-<version>.zip`, its
 checksum `tingle-<version>.zip.sha256`, and its signature
 `tingle-<version>.zip.sig`. The installer script has the tingle release
-public key built in. It downloads the zip and its signature and checks the
-signature against that key. If the signature does not match, the installer
-stops, installs nothing and prints:
+public key built in. After you confirm, it downloads the zip and its
+signature and checks the signature against that key, before it unpacks
+anything. When the check passes, it prints:
 
 ```
-signature verification failed for tingle-<version>.zip; nothing was changed
+Signature verified (SHA256:...)
 ```
+
+If the signature does not match, the installer stops, installs nothing and
+prints:
+
+```
+bootstrap.sh: signature verification failed for tingle-<version>.zip; nothing was changed
+```
+
+Do not install that release by other means. A signature that is there but
+does not match is never accepted, not even with `TINGLE_ALLOW_UNSIGNED`
+(see [Installing an unsigned release](#installing-an-unsigned-release)).
 
 If the release has no signature, or the signature can't be downloaded, the
 installer stops as well:
 
 ```
-could not download the signature <url> (HTTP <status>); nothing was changed
+bootstrap.sh: could not download the signature <url>.sig (HTTP <status>); nothing was changed
 ```
 
-Do not install that release by other means. Try again later, or pick
-another release.
+`<status>` is `000` when the download failed because of the network. Try
+again later, or pick another release.
+
+The signed zip also records its own version. If that is not the version
+you asked for, the installer stops and installs nothing:
+
+```
+bootstrap.sh: tingle-<version>.zip carries VERSION '<other version>', expected '<version>'; nothing was changed
+```
 
 ### The key fingerprint
 
-The installer shows the **fingerprint** of the release key (a short
-`SHA256:...` value) with its download URL, before the
-`Proceed? [y/N]` prompt. Compare this value with a fingerprint for tingle
-that you got from a source you trust.
+The installer shows the fingerprint of its release key before the
+`Proceed? [y/N]` prompt (see [What the installer shows](#what-the-installer-shows)).
+Compare this value with a fingerprint for tingle that you got from a source
+you trust.
 
 To make the installer do the comparison, set
-`TINGLE_RELEASE_KEY_FINGERPRINT` to the fingerprint you expect, as a one-off
-prefix:
+`TINGLE_RELEASE_KEY_FINGERPRINT` to the fingerprint you expect, right
+before `bash`:
 
 ```
-TINGLE_RELEASE_KEY_FINGERPRINT=SHA256:... curl -fsSL https://raw.githubusercontent.com/darthjee/tingle/main/install/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/darthjee/tingle/main/install/bootstrap.sh | TINGLE_RELEASE_KEY_FINGERPRINT=SHA256:... bash
 ```
 
-If the release key does not match it, the installer stops and installs
-nothing. This also happens when `TINGLE_ASSUME_YES` is set:
-`TINGLE_ASSUME_YES` skips the question, but it never skips a fingerprint
-mismatch.
+If the release key does not match it, the installer stops before it asks
+anything or downloads anything, installs nothing and prints:
+
+```
+bootstrap.sh: release key fingerprint mismatch: expected <your fingerprint>, this script carries <its fingerprint>; nothing was changed
+```
+
+This also happens when `TINGLE_ASSUME_YES` is set: `TINGLE_ASSUME_YES` skips
+the question, but it never skips a fingerprint mismatch.
 
 ### Trust on first use
 
@@ -120,14 +192,42 @@ when your copy of it came from somewhere outside GitHub.
 
 ### The key is pinned
 
-After a successful install, the installer saves the release key in the
-`release_key` field of `~/.tingle/tingle.json`. This is the **pinned key**.
-From then on, [`tingle update`](update.md) checks every new release against
-the pinned key, not against a key that comes with the download. Leave this
-field alone: if you edit or remove it, updates will not be checked
-correctly. See
+After a successful install with a verified signature, the installer saves
+the release key in the `release_key` field of `~/.tingle/tingle.json`. This
+is the **pinned key**. From then on, [`tingle update`](update.md) checks
+every new release against the pinned key, not against a key that comes with
+the download. Leave this field alone: if you edit or remove it, updates will
+not be checked correctly. See
 [Release signatures](update.md#release-signatures-web-installs) in the
 `update` guide for how the pinned key is used and replaced.
+
+### Installing an unsigned release
+
+Releases made before tingle started signing have no `.sig` file, so the
+installer refuses them. To install one anyway, set `TINGLE_ALLOW_UNSIGNED=1`
+right before `bash`, together with the version:
+
+```
+curl -fsSL https://raw.githubusercontent.com/darthjee/tingle/main/install/bootstrap.sh | TINGLE_ALLOW_UNSIGNED=1 TINGLE_VERSION=0.9.0 bash
+```
+
+The installer then warns, and installs the release without checking it:
+
+```
+bootstrap.sh: warning: no signature for tingle-0.9.0.zip (HTTP 404); installing it UNVERIFIED because TINGLE_ALLOW_UNSIGNED=1, and pinning no release key
+```
+
+Keep in mind:
+
+- `TINGLE_ALLOW_UNSIGNED=1` only covers a signature that **could not be
+  downloaded**. A signature that is there but does not match always stops
+  the install.
+- With it set, a signature that fails to download for any reason (including
+  a network failure) is treated the same way, and the release is installed
+  unverified. Only use it for a release you know is unsigned.
+- An install made this way has **no pinned key**. The next
+  [`tingle update`](update.md) to a signed release pins one (see
+  [Installs without a pinned key](update.md#installs-without-a-pinned-key)).
 
 ## Usage
 
