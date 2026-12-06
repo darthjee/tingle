@@ -1,5 +1,6 @@
 """Release guards of ``scripts/release_cli.sh build``: sensitive files and vendor paths."""
 
+import hashlib
 import shutil
 import zipfile
 
@@ -12,6 +13,7 @@ TAG = "1.2.3"
 ZIP_NAME = f"tingle-{TAG}.zip"
 VENDOR_MESSAGE = "release_cli.sh: refusing to package vendor paths:"
 SENSITIVE_MESSAGE = "release_cli.sh: refusing to package sensitive-looking files:"
+CONTROL_MESSAGE = "release_cli.sh: refusing to package paths with control characters:"
 BASE_FILES = ("bin/tingle", "commands/core.json")
 WIDE_INCLUDES = "bin commands vendor sources"
 
@@ -186,3 +188,99 @@ def test_untracked_vendor_files_are_ignored(release_repo):
     for name in untracked:
         assert name not in entries
         assert name not in manifest
+
+
+def test_non_ascii_vendor_path_is_refused_by_real_name(release_repo):
+    """A non-ASCII name under ``commands/vendor/`` is not C-quoted past the guard."""
+    release_repo.track("commands/vendor/é.json")
+
+    result = release_repo.build()
+
+    assert result.code == 1
+    assert VENDOR_MESSAGE in result.stderr
+    assert "commands/vendor/é.json" in result.stderr
+    assert "\\303\\251" not in result.stderr
+    assert_no_dist_zip(release_repo)
+
+
+def test_non_ascii_sensitive_path_is_refused(release_repo):
+    """A sensitive file inside a non-ASCII folder is still refused."""
+    release_repo.track("bin/é/.env")
+
+    result = release_repo.build()
+
+    assert result.code == 1
+    assert SENSITIVE_MESSAGE in result.stderr
+    assert_no_dist_zip(release_repo)
+
+
+def _entry_names(repo):
+    """Return the zip entry names as real strings, whatever the UTF-8 flag says."""
+    with zipfile.ZipFile(repo.dist / ZIP_NAME) as archive:
+        names = []
+        for info in archive.infolist():
+            if info.flag_bits & 0x800:
+                names.append(info.filename)
+            else:
+                names.append(info.filename.encode("cp437").decode("utf-8"))
+        return names
+
+
+@pytest.mark.parametrize("name", ["bin/é", 'bin/a"q', "bin/b\\s", "bin/sp ace"])
+def test_unusual_real_names_are_packaged(release_repo, name):
+    """Non-ASCII, quote, backslash and space names are packaged under their real name."""
+    content = f"content of {name}\n"
+    release_repo.write(name, content)
+    release_repo._git("add", "-f", "--", name)
+
+    result = release_repo.build()
+
+    assert result.code == 0, result.stderr
+    assert name in _entry_names(release_repo)
+    assert name in release_repo.manifest_paths()
+    expected = hashlib.sha256(content.encode()).hexdigest()
+    with zipfile.ZipFile(release_repo.dist / ZIP_NAME) as archive:
+        lines = archive.read("MANIFEST").decode().splitlines()
+    assert f"{expected}  {name}" in lines
+
+
+@pytest.mark.parametrize("name", ["bin/t\tab", "bin/nl\nx"])
+def test_control_character_paths_are_refused(release_repo, name):
+    """A tab or newline in a tracked path is refused and never written raw to stderr."""
+    release_repo.track(name)
+
+    result = release_repo.build()
+
+    assert result.code == 1
+    assert CONTROL_MESSAGE in result.stderr
+    assert name not in result.stderr
+    assert "\t" not in result.stderr
+    assert_no_dist_zip(release_repo)
+
+
+def test_control_character_check_runs_first(release_repo):
+    """A control-character path under ``commands/vendor/`` prints only the control message."""
+    release_repo.track("commands/vendor/t\tab")
+
+    result = release_repo.build()
+
+    assert result.code == 1
+    assert CONTROL_MESSAGE in result.stderr
+    assert VENDOR_MESSAGE not in result.stderr
+    assert SENSITIVE_MESSAGE not in result.stderr
+
+
+def test_control_character_refusal_leaves_dist_untouched(release_repo):
+    """An existing zip and checksum are byte-identical after a control-character refusal."""
+    release_repo.dist.mkdir()
+    zip_path = release_repo.dist / ZIP_NAME
+    sha_path = release_repo.dist / f"{ZIP_NAME}.sha256"
+    zip_path.write_bytes(b"old zip \x00\xff bytes")
+    sha_path.write_bytes(b"old sha\n")
+    release_repo.track("bin/t\tab")
+
+    result = release_repo.build()
+
+    assert result.code == 1
+    assert zip_path.read_bytes() == b"old zip \x00\xff bytes"
+    assert sha_path.read_bytes() == b"old sha\n"
