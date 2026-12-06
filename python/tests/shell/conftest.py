@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from tests.shell.support import fakes, modules, run, signing
+from tests.shell.support import fakes, hub, modules, run, signing
 from tests.shell.support.env import SYSTEM_PATH
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
@@ -201,3 +201,15 @@ def installed_root(signing_kit):
         else:
             child.unlink()
     return signing_kit.install_dir
+
+
+@pytest.fixture
+def hub_functions(tingle_env):
+    """Return a script holding the reader and the name/path checks of the copied hub.
+
+    ``bin/tingle`` runs the hub when sourced, so its ``JQ_MAP_PROGRAM``,
+    ``read_command_map`` and the three checks are copied out for ``call_fn``.
+    """
+    return hub.extract_functions(
+        tingle_env.root / "bin" / "tingle", tingle_env.tmp / "hub_functions.sh"
+    )

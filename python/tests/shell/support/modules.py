@@ -61,8 +61,14 @@ def default_path(module: str, command: str) -> str:
 
 
 def write_entrypoint(root: Path, path: str, status: int = 0) -> Path:
-    """Write the executable entry point ``<root>/<path>`` and return it."""
+    """Write the executable entry point ``<root>/<path>`` and return it.
+
+    Refuses a ``path`` that is empty or leaves ``root``, so a malicious fixture
+    never writes outside the test's tree (list it in ``missing`` instead).
+    """
     target = Path(root) / path
+    if not path or path.endswith("/") or not target.resolve().is_relative_to(Path(root).resolve()):
+        raise ValueError(f"entry point {path!r} is not a file inside {root}")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ENTRYPOINT.format(status=int(status)))
     target.chmod(0o755)
