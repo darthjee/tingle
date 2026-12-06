@@ -6,6 +6,7 @@ workflows:
     jobs:
       - lint
       - tests
+      - tests-bash32
       - setup-builder
   release:
     jobs:
@@ -93,21 +94,24 @@ jobs:
           name: Lint
           command: ruff check .
   tests:
-    docker:
-      - image: cimg/python:3.11
-    working_directory: ~/project/python
+    machine:
+      image: ubuntu-2404:current
     steps:
-      - checkout:
-          path: ~/project
-      - run:
-          name: Install dependencies
-          command: pip install -r requirements-dev.txt
+      - checkout
       - run:
           name: Tests
-          command: pytest
+          command: make tests-main
       - run:
           name: Upload coverage to Codacy
-          command: bash <(curl -Ls https://coverage.codacy.com/get.sh) report -r coverage.xml
+          command: bash <(curl -Ls https://coverage.codacy.com/get.sh) report -r python/coverage.xml
+  tests-bash32:
+    machine:
+      image: ubuntu-2404:current
+    steps:
+      - checkout
+      - run:
+          name: Tests (bash 3.2)
+          command: make tests-bash32
   setup-builder:
     machine:
       image: ubuntu-2404:current

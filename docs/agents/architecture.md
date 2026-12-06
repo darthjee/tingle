@@ -477,6 +477,16 @@ under `python/` (e.g. `python/tests/code_check/file_size/`,
 a top-level `tests/`. Future Python commands under this repo should follow
 the same pattern.
 
+`python/tests/shell/` holds the shell test harness: pytest driving
+`bin/tingle`, `install/` and sourced scripts through `subprocess`. It is owned
+by the `shell` agent although it sits under `python/`. It runs in two lanes:
+`make tests-main` (Debian, bash 5, the whole suite) and `make tests-bash32`
+(Alpine, bash 3.2.57, busybox, `tests/shell` only); `make tests` runs both. It
+needs `TINGLE_REPO_ROOT`, which only the compose services set, so the shell
+tests error when run outside the images. The normative rules and the
+alternatives considered are in
+[the module spec](specs/module/README.md#test-harness).
+
 The `docker_check` tests (`python/tests/code_check/docker_check/`, one file
 per module, driving `DockerCheck` through a minimal fake check) and the
 `rubycritic` tests mock `shutil.which` and `subprocess.run`, so Docker never

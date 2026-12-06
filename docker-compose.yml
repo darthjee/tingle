@@ -1,11 +1,29 @@
 services:
+  # Main lane: Debian, bash 5, GNU tools; runs the whole suite with coverage.
   tingle_tests:
     build:
       context: .
       dockerfile: python/Dockerfile
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      - TINGLE_REPO_ROOT=/repo
+      - HOME=/tmp
     volumes:
       - ./python:/app
+      - .:/repo:ro
       # python/ is mounted at /app, so the install root resolves to `/`:
       # expose the shipped examples and the release script there too.
       - ./examples:/examples:ro
       - ./scripts:/scripts:ro
+  # bash 3.2 lane: Alpine, bash 3.2.57, busybox; runs only tests/shell.
+  tingle_shell_tests_bash32:
+    build:
+      context: .
+      dockerfile: python/Dockerfile.bash32
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      - TINGLE_REPO_ROOT=/repo
+      - HOME=/tmp
+    volumes:
+      - ./python:/app
+      - .:/repo:ro

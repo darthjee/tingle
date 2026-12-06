@@ -1,0 +1,125 @@
+"""Fake external commands: POSIX ``sh`` shims on ``PATH``, a call log and guards."""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import shutil
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.shell.support.env import SYSTEM_PATH
+
+if TYPE_CHECKING:
+    from tests.shell.support.root import ShellEnv
+
+MODES = ("spy", "rules", "replace")
+
+# Commands that no test may call by accident (no network, no real repository).
+GUARDED_COMMANDS = ("curl", "wget", "docker", "git")
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One behaviour of a fake, applied when the arguments match ``match``.
+
+    ``match`` is a ``case`` glob over the arguments joined by single spaces:
+    ``*`` and ``?`` are wildcards and every other character is literal. The
+    actions run in order: write ``stderr``, ``kill -TERM $PPID``, ``sleep``
+    (seconds), then ``exit``. Without ``exit`` the call falls through to the
+    real tool (spy and rules modes) or exits 0 (replace mode).
+    """
+
+    match: str
+    exit: int | None = None
+    stderr: str | None = None
+    kill_parent: bool = False
+    sleep: float | None = None
+
+
+def _glob(pattern: str) -> str:
+    """Quote ``pattern`` for a ``case`` label, keeping only ``*`` and ``?`` as wildcards."""
+    parts = re.split(r"([*?])", pattern)
+    return "".join(part if part in ("*", "?") else shlex.quote(part) for part in parts if part)
+
+
+def _rule_lines(rule: Rule) -> list[str]:
+    """Return the shell lines of one ``case`` branch."""
+    lines = [f"  {_glob(rule.match) or chr(39) * 2})"]
+    if rule.stderr is not None:
+        lines.append(f"    printf '%s\\n' {shlex.quote(rule.stderr)} >&2")
+    if rule.kill_parent:
+        lines.append("    kill -TERM $PPID")
+    if rule.sleep is not None:
+        lines.append(f"    sleep {rule.sleep}")
+    if rule.exit is not None:
+        lines.append(f"    exit {int(rule.exit)}")
+    lines.append("    ;;")
+    return lines
+
+
+def render_shim(layout: ShellEnv, name: str, mode: str, rules, real: str | None) -> str:
+    """Return the text of the ``sh`` shim of ``name``."""
+    log = layout.calls_dir / name
+    lines = [
+        "#!/bin/sh",
+        f"printf '%s\\0' \"$#\" \"$@\" >> {shlex.quote(str(log))}",
+    ]
+    if rules:
+        lines.append('case "$*" in')
+        for rule in rules:
+            lines.extend(_rule_lines(rule))
+        lines.append("esac")
+    lines.append(f'exec {shlex.quote(real)} "$@"' if real else "exit 0")
+    return "\n".join(lines) + "\n"
+
+
+def fake_command(layout: ShellEnv, name: str, mode: str = "spy", rules=()) -> str:
+    """Write the shim of ``name`` into ``<tmp>/fakebin/`` (first on ``PATH``).
+
+    ``spy`` logs the call, then runs the real tool; ``rules`` also applies
+    ``rules`` first; ``replace`` has no real tool behind it. Returns the shim path.
+    """
+    if mode not in MODES:
+        raise ValueError(f"unknown fake mode {mode!r}, expected one of {MODES}")
+    real = None
+    if mode != "replace":
+        real = shutil.which(name, path=SYSTEM_PATH)
+        if not real:
+            pytest.fail(
+                f"cannot fake {name!r} in {mode} mode: no real {name} on {SYSTEM_PATH}",
+                pytrace=False,
+            )
+    shim = layout.fakebin / name
+    shim.write_text(render_shim(layout, name, mode, tuple(rules), real))
+    shim.chmod(0o755)
+    return str(shim)
+
+
+def install_guards(layout: ShellEnv) -> None:
+    """Replace the guarded commands with shims that fail with exit 127."""
+    for name in GUARDED_COMMANDS:
+        message = f"unexpected call to {name} in a test"
+        fake_command(layout, name, "replace", [Rule("*", exit=127, stderr=message)])
+
+
+def allow_command(layout: ShellEnv, name: str) -> None:
+    """Remove the fake (typically a guard) of ``name`` so the real tool runs."""
+    (layout.fakebin / name).unlink(missing_ok=True)
+
+
+def calls(layout: ShellEnv, name: str) -> list[list[str]]:
+    """Return the logged calls of ``name``, each as its exact list of arguments."""
+    log = layout.calls_dir / name
+    if not log.exists():
+        return []
+    tokens = [os.fsdecode(token) for token in log.read_bytes().split(b"\0")[:-1]]
+    records, index = [], 0
+    while index < len(tokens):
+        argc = int(tokens[index])
+        records.append(tokens[index + 1 : index + 1 + argc])
+        index += 1 + argc
+    return records

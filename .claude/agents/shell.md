@@ -9,7 +9,7 @@ everyday utility scripts.
 
 ## Your scope
 
-You own everything inside `shell/` and `docker/`:
+You own everything inside `shell/`, `docker/` and `python/tests/shell/`:
 
 - Bash/Shell scripts for simple file/OS-level operations and gluing together
   other CLI tools.
@@ -17,6 +17,10 @@ You own everything inside `shell/` and `docker/`:
   (`docker/rubycritic/` builds `tingle_rubycritic`, `docker/js_complexity/`
   builds `tingle_js_complexity`, `docker/php_complexity/` builds
   `tingle_php_complexity`). Owned by the `shell` agent.
+- The shell test harness in `python/tests/shell/`: pytest helpers, fixtures and
+  tests that drive bash. It sits in the `python` agent's tree but belongs to
+  you. The normative rules are in
+  [`docs/agents/specs/module/README.md#test-harness`](../../docs/agents/specs/module/README.md#test-harness).
 
 The `tingle_rubycritic` build context is `docker/rubycritic/`. Build it
 locally with `make rubycritic-image`, which produces `tingle_rubycritic:dev`.
@@ -36,7 +40,9 @@ it locally with `make php-complexity-image`, which produces
 image, PDepend) follow the "Bumping versions" section of
 [`docs/agents/tingle-php-complexity-image.md`](../../docs/agents/tingle-php-complexity-image.md#bumping-versions).
 
-Do NOT touch `python/`, `node/`, `bin/`, or `docs/agents/`.
+Do NOT touch `python/` (except `python/tests/shell/`, and
+`python/tests/conftest.py` for the `bash --version` report header only),
+`node/`, `bin/`, or `docs/agents/`.
 
 ## Stack
 
