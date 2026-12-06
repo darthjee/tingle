@@ -40,7 +40,9 @@ and run the one-line installer again.
   remote.
 - For a **web install** only:
   - `curl`, `unzip` and `jq`;
-  - `sha256sum` or `shasum`, to verify the download;
+  - `sha256sum` or `shasum`, to check the download's checksum;
+  - `ssh-keygen` from OpenSSH 8.0 or later, to check the release signature
+    (see [Release signatures](#release-signatures-web-installs));
   - network access to GitHub, to download the release (and, when no version
     is pinned, to look up the latest one through the GitHub API).
 
@@ -94,8 +96,15 @@ A pinned version:
   with **no** `v` prefix;
 - must be **0.4.0 or later**; older versions are refused with
   `tingle update can only install 0.4.0 or later`;
-- may be older than the installed version (a downgrade);
+- may be older than the installed version (a downgrade). This is the only
+  way to go back to an older version: without a pinned version,
+  `tingle update` never installs a release older than the one you have;
 - may be a pre-release.
+
+On an install that has a pinned release key, a version released before
+tingle started signing its releases (for example `tingle update 0.9.0`) is
+refused unless you set `TINGLE_ALLOW_UNSIGNED=1`. See
+[Release signatures](#release-signatures-web-installs).
 
 A pin is checked before any network call, and it skips the GitHub API
 lookup, so pinning is also a way around a GitHub API rate limit.
@@ -131,6 +140,12 @@ when there is no terminal to ask on, for example in a script or a CI job:
 ```
 TINGLE_ASSUME_YES=1 tingle update
 ```
+
+When the update is about to pin a release key for the first time (see
+[Installs without a pinned key](#installs-without-a-pinned-key)), the key's
+fingerprint is shown before the prompt. If you set
+`TINGLE_RELEASE_KEY_FINGERPRINT` and the key does not match it, the update
+is refused even when `TINGLE_ASSUME_YES` is set.
 
 A git checkout is updated without a prompt, and `TINGLE_ASSUME_YES` is ignored
 there.
@@ -264,6 +279,9 @@ tingle update
 # Install a specific release, e.g. to go back to an earlier version.
 tingle update 0.4.0
 
+# Go back to a release made before tingle started signing releases.
+TINGLE_ALLOW_UNSIGNED=1 tingle update 0.9.0
+
 # Try a pre-release.
 tingle update 0.5.0-rc1
 
@@ -280,9 +298,12 @@ tingle update
 
 ## What it changes and what it keeps (web installs)
 
-- **The download is verified first.** The release zip is checked against its
-  SHA-256 checksum before anything in the tingle folder is replaced. On a
-  mismatch the download is deleted and nothing is changed.
+- **The download is checked first.** Before anything in the tingle folder is
+  replaced, the release zip is checked against its SHA-256 checksum and its
+  signature is checked against your pinned release key. tingle also checks
+  that the version recorded inside the zip is the version you asked for. If
+  any check fails, the download is deleted and nothing is changed. See
+  [Release signatures](#release-signatures-web-installs).
 - **Shipped files are replaced** with the new release's versions, and files
   that the old release shipped but the new one no longer does are removed
   (along with any directories they leave empty).
@@ -336,6 +357,121 @@ tingle update
   Already-open shells need a restart (or 'source ~/.bashrc') to pick up the new completion.
   ```
 
+## Release signatures (web installs)
+
+Each tingle release has three files: the zip `tingle-<version>.zip`, its
+checksum `tingle-<version>.zip.sha256`, and its signature
+`tingle-<version>.zip.sig`. The checksum only shows that the download is
+not corrupted. It comes from the same place as the zip, so anyone who can
+swap the zip can swap the checksum too. The signature proves that the zip
+was made with the tingle release key, which you already have on your
+machine.
+
+### The pinned key
+
+When you install with the one-line installer, it saves the release key in
+the `release_key` field of `tingle.json`. This is the **pinned key** (see
+[How the web installer checks the release](install.md#how-the-web-installer-checks-the-release)).
+Every `tingle update` checks the new release's signature against the
+pinned key. It never trusts a key that only came with the download. If the
+signature is missing, does not match, or was made with another key, or if
+the zip was changed after it was signed, the update stops. The download is
+deleted and nothing is changed.
+
+An update keeps the pinned key as it is. Leave the `release_key` field in
+`tingle.json` alone.
+
+### Key rotation
+
+The tingle project may move to a new release key. When that happens, the
+next release is still signed with the **current** key, and it carries the
+new key. `tingle update` checks the release against your pinned key as
+usual, then saves the new key as your pinned key. Releases after that are
+checked against the new key. You don't need to do anything.
+
+A new key is accepted only from a release signed by the key you already
+have pinned. A release signed only with an unknown key is refused.
+
+### Lost or leaked key
+
+There is no automatic way to revoke a key. If the tingle project announces
+that its release key was lost or leaked, `tingle update` can't switch to a
+new key on its own. Reinstall tingle by hand:
+
+1. Keep a copy of any files you added to the tingle folder.
+2. Remove the tingle folder (for example `~/.tingle`).
+3. Run the one-line installer again, and check the fingerprint it shows
+   (see [The key fingerprint](install.md#the-key-fingerprint)). The new
+   install pins the new key.
+
+### No silent downgrades
+
+`tingle update` refuses to go back to an older version unless you ask for
+that version yourself:
+
+- Without a version, `tingle update` never installs a release older than
+  the installed one. An attacker can't make it go back to an older, signed
+  release that has known bugs.
+- Each signed zip records its own version, and the signature covers that
+  record. The update is refused if that version is not the version you
+  asked for, so an older signed zip can't be passed off as a newer release.
+- To downgrade on purpose, pin the version:
+  `tingle update <version>` (see [Pin a version](#pin-a-version-web-installs-only)).
+
+### Installs without a pinned key
+
+An install made with the one-line installer before tingle started signing
+its releases has no pinned key, and neither does one that was then updated
+to the first signed release (see
+[The first signed release](#the-first-signed-release-bridge-release)). When
+such an install updates to a signed release, `tingle update`
+checks the signature against the key that comes with that release, shows
+the key's fingerprint before the `Proceed? [y/N]` prompt, and pins it.
+Compare the fingerprint the same way as on a first install. You can also
+set `TINGLE_RELEASE_KEY_FINGERPRINT` to make tingle compare it for you:
+
+```
+TINGLE_RELEASE_KEY_FINGERPRINT=SHA256:... tingle update
+```
+
+If the fingerprints don't match, the update is refused, even when
+`TINGLE_ASSUME_YES` is set.
+
+Now that signed releases exist, an install without a pinned key also
+refuses to update to an unsigned release, unless you set
+`TINGLE_ALLOW_UNSIGNED=1`. This way, deleting a release's `.sig` file is
+not enough to keep you from getting a pinned key.
+
+### The first signed release (bridge release)
+
+The new version is downloaded and checked by the `tingle update` you
+already have installed. An install from before signing does not know how
+to check signatures. So when it updates to the **first signed release**,
+that release is installed **without** a signature check, and only its
+checksum is checked.
+
+Checks start with the **next** update: the first signed release brings a
+`tingle update` that checks signatures. On that next update it pins the
+release key and shows its fingerprint (see
+[Installs without a pinned key](#installs-without-a-pinned-key)), and from
+then on every update is checked against the pinned key. If you want the first signed release to be checked as
+well, reinstall with the one-line installer instead of updating (see
+[Lost or leaked key](#lost-or-leaked-key) for the steps).
+
+### Installing an unsigned release
+
+Releases made before tingle started signing have no signature. On an install
+with a pinned key, `tingle update` refuses them. To install one anyway, for
+example to go back to an older version, set `TINGLE_ALLOW_UNSIGNED=1`:
+
+```
+TINGLE_ALLOW_UNSIGNED=1 tingle update 0.9.0
+```
+
+With this setting, an unsigned release is installed with only its SHA-256
+checksum checked, so the update is no safer than it was before signing.
+Set it as a one-off prefix for the run that needs it, not permanently.
+
 ## Interrupting it
 
 It is safe to interrupt a web-install update (Ctrl-C, a closed terminal, even a power
@@ -386,6 +522,10 @@ Unless stated otherwise, nothing in the tingle folder was changed.
 - **Missing tool:** `tingle update: required tool '<tool>' not found on PATH`,
   where `<tool>` is `curl`, `unzip` or `jq`. Install it, or add it to your
   `PATH`, and try again.
+- **`ssh-keygen` missing or too old:** `ssh-keygen (OpenSSH 8.0 or later) is
+  required to verify the release`. Install or upgrade OpenSSH (for example
+  the `openssh-client` package on Debian and Ubuntu), make sure its
+  `ssh-keygen` is on your `PATH`, and try again.
 
 - **No network:** `could not reach ... to find the latest release (network
   failure)` or `could not download ... (network failure); nothing was
@@ -421,10 +561,32 @@ Unless stated otherwise, nothing in the tingle folder was changed.
   <url>.sha256 (HTTP <status>); nothing was changed`. The release has no
   checksum file, or it could not be downloaded, so the zip can't be verified
   and is not installed. Try again later, or pick another release.
+- **Signature check failed:** `signature verification failed for
+  tingle-<version>.zip; nothing was changed`. The zip's signature does not
+  match your pinned release key: the zip was tampered with, signed with
+  another key, or its signature is damaged. The download was deleted. Do not
+  install that release by other means. If the tingle project announced a new
+  release key, see [Lost or leaked key](#lost-or-leaked-key).
+- **Signature missing:** `could not download the signature <url> (HTTP
+  <status>); nothing was changed`. The release has no `.sig` file, or it
+  could not be downloaded. If the failure was temporary, try again later.
+  If the release is from before tingle started signing and you want it
+  anyway, see
+  [Installing an unsigned release](#installing-an-unsigned-release).
+- **Fingerprint mismatch:** you set `TINGLE_RELEASE_KEY_FINGERPRINT`, and the
+  release key that the update was about to pin does not match it. Nothing
+  was changed. Check where your fingerprint came from, and do not update
+  until the two match.
 - **Bad release zip:** `tingle update: tingle-<version>.zip could not be
   unzipped; nothing was changed`, or `tingle update: tingle-<version>.zip has
   no executable install/installer.sh; nothing was changed`. The zip passed its
-  checksum but is not a usable tingle release. Pick another release.
+  checksum and signature checks but is not a usable tingle release. Pick
+  another release.
+- **Wrong version or downgrade refused:** the version recorded inside the
+  zip is not the version you asked for, or `tingle update` without a version
+  found a release older than the installed one. Nothing was changed. To
+  downgrade on purpose, pin the version: `tingle update <version>`. See
+  [No silent downgrades](#no-silent-downgrades).
 - **Broken release file list:** the release zip's `MANIFEST` (its list of
   shipped files) is missing, malformed or empty, and the update is refused:
   `installer.sh: the release tree has no MANIFEST ('<path>'); nothing was
