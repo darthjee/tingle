@@ -483,7 +483,10 @@ by the `shell` agent although it sits under `python/`. It runs in two lanes:
 `make tests-main` (Debian, bash 5, the whole suite) and `make tests-bash32`
 (Alpine, bash 3.2.57, busybox, `tests/shell` only); `make tests` runs both. It
 needs `TINGLE_REPO_ROOT`, which only the compose services set, so the shell
-tests error when run outside the images. The normative rules and the
+tests error when run outside the images. Both lanes ship `git`, which is
+guarded by default like `curl`, `wget` and `docker`: only tests that need a
+real repository (the release guard tests,
+`python/tests/shell/test_release_guard.py`) lift the guard. The normative rules and the
 alternatives considered are in
 [the module spec](specs/module/README.md#test-harness).
 

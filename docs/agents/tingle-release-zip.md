@@ -20,6 +20,22 @@ contract as its authoritative spec.
 
   A new runnable language dir must be added to this allowlist explicitly, or
   releases silently omit it.
+- **Build guards**: `scripts/release_cli.sh build` refuses to package in two
+  cases, each exiting 1 with nothing written to `dist/` (no zip, `.sha256` or
+  `MANIFEST`, and artifacts of earlier builds are left untouched):
+  - sensitive-looking files in the tracked list (it prints
+    `release_cli.sh: refusing to package sensitive-looking files:` and the
+    paths);
+  - vendor and source-cache paths: any packaged path starting with `vendor/`,
+    `commands/vendor/`, `sources/vendor/` or `sources/cache/` (root-anchored
+    and case-sensitive). The check runs against the tracked list after
+    pruning, never the filesystem, and runs after the sensitive-files guard,
+    so a path that matches both prints only the sensitive-files message. It
+    prints `release_cli.sh: refusing to package vendor paths:` and the paths.
+    Nested `vendor` folders (for example `python/vendor/`) are not refused.
+    The guard holds whether or not `vendor` or `sources` are in `INCLUDES`.
+    See the [Release guard](specs/module/README.md#release-guard) spec and
+    [#392](https://github.com/darthjee/tingle/issues/392).
 - **`MANIFEST`**: embedded at the zip root, in `sha256sum` format — one line
   `<64-hex>  <path>` (lowercase hex, two spaces, repo-relative plain path) per
   packaged file, sorted with `LC_ALL=C` by path; it does not list itself.
