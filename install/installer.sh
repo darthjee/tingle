@@ -23,7 +23,10 @@
 #   - Refuses to run if <target>/tingle.json already exists, pointing at
 #     `tingle update` instead of overwriting an existing install.
 #   - Copies the unpacked tree into <target> (cp -R).
-#   - Writes <target>/tingle.json, embedding the release's MANIFEST.
+#   - Writes <target>/tingle.json, embedding the release's MANIFEST and, when
+#     TINGLE_VERIFIED_RELEASE_KEY is set (by bootstrap.sh, after it verified
+#     the zip's signature with that key), the "release_key" pin. A hand-run
+#     installer writes no pin.
 #   - Ends with `exec "<target>/bin/tingle" install` to wire tingle into
 #     ~/.bashrc.
 #
@@ -69,7 +72,10 @@
 #      stale files may be left behind.
 #   5. Commit: the new tingle.json is written to a temp file in the target
 #      and renamed into place. Until then tingle.json still describes the
-#      old version.
+#      old version. "release_key" is TINGLE_VERIFIED_RELEASE_KEY when set
+#      (`tingle update` sets it on a first pin or a rotation, after verifying
+#      the zip), else the old pin is kept: never a key read from the
+#      incoming tree.
 #   6. Wire: runs "<target>/bin/tingle install" as a child process (not
 #      exec, so the traps still fire), releases the lock and prints the
 #      target, the new version, and that already-open shells need a restart
@@ -114,17 +120,23 @@
 #     "repo": "owner/repo",
 #     "manifest": [
 #       {"path": "bin/tingle", "sha256": "<64-hex>"}
-#     ]
+#     ],
+#     "release_key": "ssh-ed25519 <base64> [comment]"
 #   }
+# "release_key" (optional) is the pinned release public key line: every
+# `tingle update` verifies the release zip's signature against it. It lives
+# outside the MANIFEST-managed files, so an update never overwrites it with
+# a key from the zip being installed. Installs without it are unpinned
+# (made before signing, or by a hand-run installer).
 # "manifest" is built from the release's MANIFEST ("<64-hex>  <path>" lines)
 # and is [] when there is no MANIFEST (hand-built tree) or it is empty. Paths
 # are JSON-escaped (backslashes and double quotes). 0.3.x and earlier wrote a
 # path-only "manifest": ["path", ...]; readers (install/manifest.sh) still
 # accept it, treating those entries as having no hash.
 #
-# Requires its siblings install/manifest.sh and install/update.sh (sourced
-# helper libraries). The first-install path never calls the tingle.json
-# readers, so jq stays optional there.
+# Requires its siblings install/manifest.sh, install/update.sh and
+# install/verify.sh (sourced helper libraries). The first-install path never
+# calls the tingle.json readers, so jq stays optional there.
 #
 # Env vars:
 #   TINGLE_REPO            - GitHub "owner/repo" recorded in tingle.json.
@@ -138,8 +150,17 @@
 #                            (update mode only).
 #   TINGLE_UPDATE_CLEANUP  - "1" removes the source tree on exit (update mode
 #                            only). `tingle update` sets it.
+#   TINGLE_VERIFIED_RELEASE_KEY
+#                          - The release public key line to pin, vouched for
+#                            by a verified signature. First install (set by
+#                            bootstrap.sh): the key the zip was verified
+#                            with. Update mode (set by `tingle update`): the
+#                            first pin or the rotated key; unset keeps the
+#                            old pin. Written to tingle.json as
+#                            "release_key". Must be an ssh-ed25519 line.
 #
-# Dependencies: curl, unzip, bash (required); jq (required in update mode,
+# Dependencies: curl, unzip, bash, ssh-keygen (OpenSSH 8.0 or later, used by
+# verify.sh to check release signatures) (required); jq (required in update mode,
 # otherwise warned about), docker (warned about, not required, since it's
 # needed by `tingle linux`).
 #
@@ -152,7 +173,7 @@ DEFAULT_TARGET="$HOME/.tingle"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-for helper in manifest.sh update.sh; do
+for helper in manifest.sh update.sh verify.sh; do
     if [ ! -f "$SCRIPT_DIR/$helper" ]; then
         echo "installer.sh: helper library '$SCRIPT_DIR/$helper' not found;" \
             "the release tree looks incomplete" >&2
@@ -163,6 +184,8 @@ done
 . "$SCRIPT_DIR/manifest.sh"
 # shellcheck source=SCRIPTDIR/update.sh
 . "$SCRIPT_DIR/update.sh"
+# shellcheck source=SCRIPTDIR/verify.sh
+. "$SCRIPT_DIR/verify.sh"
 
 # normalize_target <path>
 # Prints <path> with a leading ~ expanded, made absolute (a relative path is
@@ -192,25 +215,36 @@ path_is_safe() {
     return 0
 }
 
-# write_tingle_json <target> <manifest json>
-# Writes <target>/tingle.json (VERSION, REPO and the given "manifest" array)
-# to a temp file in <target>, then renames it into place.
+# write_tingle_json <target> <manifest json> [<release key line>]
+# Writes <target>/tingle.json (VERSION, REPO, the given "manifest" array and,
+# when the third argument is non-empty, the "release_key" pin) to a temp
+# file in <target>, then renames it into place.
 write_tingle_json() {
-    local target="$1" manifest_json="$2"
+    local target="$1" manifest_json="$2" release_key="${3:-}"
     local tmp="$target/.tingle.json.tingle-new"
+    local key_field=""
+    if [ -n "$release_key" ]; then
+        key_field="$(printf ',\n  "release_key": "%s"' \
+            "$(tingle_json_escape "$release_key")")"
+    fi
     cat > "$tmp" <<EOF || return 1
 {
   "version": "$VERSION",
   "repo": "$REPO",
-  "manifest": $manifest_json
+  "manifest": $manifest_json$key_field
 }
 EOF
     mv -f "$tmp" "$target/tingle.json" || return 1
 }
 
-for tool in curl unzip bash; do
+for tool in curl unzip bash ssh-keygen; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "installer.sh: required tool '$tool' not found on PATH" >&2
+        if [ "$tool" = "ssh-keygen" ]; then
+            echo "installer.sh: ssh-keygen (OpenSSH 8.0 or later) is required" \
+                "to verify the release" >&2
+        else
+            echo "installer.sh: required tool '$tool' not found on PATH" >&2
+        fi
         exit 1
     fi
 done
@@ -251,9 +285,19 @@ if ! manifest_json="$(tingle_manifest_to_json "$SOURCE_ROOT/MANIFEST")"; then
     exit 1
 fi
 
+# The pin: only the key bootstrap.sh verified this tree with. A hand-run
+# installer (no TINGLE_VERIFIED_RELEASE_KEY) pins nothing; the next
+# `tingle update` pins the key of the first signed release it installs.
+release_key="${TINGLE_VERIFIED_RELEASE_KEY:-}"
+if [ -n "$release_key" ] && ! tingle_key_is_valid "$release_key"; then
+    echo "installer.sh: TINGLE_VERIFIED_RELEASE_KEY is not an ssh-ed25519" \
+        "public key line; nothing was installed" >&2
+    exit 1
+fi
+
 mkdir -p "$target"
 cp -R "$SOURCE_ROOT/." "$target/"
 
-write_tingle_json "$target" "$manifest_json"
+write_tingle_json "$target" "$manifest_json" "$release_key"
 
 exec "$target/bin/tingle" install

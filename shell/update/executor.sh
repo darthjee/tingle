@@ -32,7 +32,42 @@
 #                        Passed to the installer as TINGLE_UPDATE_FORCE=1.
 #                        Refused on a git checkout.
 #   TINGLE_ASSUME_YES  - When set (to any value), skip the y/N confirmation.
-#                        Ignored on a git checkout, which never prompts.
+#                        Ignored on a git checkout, which never prompts. It
+#                        never skips a TINGLE_RELEASE_KEY_FINGERPRINT mismatch.
+#   TINGLE_RELEASE_KEY_FINGERPRINT
+#                      - Optional "SHA256:..." fingerprint that a key about to
+#                        be trusted (first pin or rotation) must match.
+#   TINGLE_ALLOW_UNSIGNED
+#                      - "1" accepts a target with no .sig (HTTP 404: an
+#                        unsigned or pre-signing release), installed
+#                        unverified, keeping the current pin. A .sig that is
+#                        present is always verified; an invalid one is never
+#                        accepted.
+#
+# Release signatures: every release zip ships a detached SSH signature
+# <zip>.sig (ssh-keygen -Y, namespace tingle-release). The trust root is the
+# "release_key" pin in tingle.json (install/verify.sh does the check):
+#   - Pinned install: the .sig must verify against the pin. A missing .sig is
+#     refused unless TINGLE_ALLOW_UNSIGNED=1.
+#   - Unpinned install (made before signing, or by a hand-run installer): a
+#     signed target is verified against its own install/release_key.pub
+#     (trust on first use), whose fingerprint is shown before the prompt and
+#     which is then pinned. An unsigned target is refused unless
+#     TINGLE_ALLOW_UNSIGNED=1.
+#   - Rotation: when a zip verified with the pinned key ships a different
+#     install/release_key.pub, that new key becomes the pin.
+#   - Anti-rollback: a signed zip's VERSION must equal the target (an
+#     unsigned zip's too, when it ships a VERSION file), and a
+#     target lower than the installed version is refused unless it was
+#     pinned by the user (<version> or TINGLE_VERSION).
+# The key to pin (first pin or rotation) reaches the new installer as
+# TINGLE_VERIFIED_RELEASE_KEY; without it, update mode keeps the old pin.
+# The pin is never taken from a zip that was not verified.
+#
+# Messages: "signature verification failed for tingle-<version>.zip; nothing
+# was changed", "could not download the signature <url> (HTTP <status>);
+# nothing was changed", "ssh-keygen (OpenSSH 8.0 or later) is required to
+# verify the release".
 #
 # Flow, in order (every step before the handoff that fails exits non-zero
 # with nothing changed):
@@ -47,8 +82,9 @@
 #      "<branch>: <N> commit(s) behind, <M> ahead of <upstream>" and exit 0.
 #      Otherwise `git pull --ff-only`, then exec <folder>/bin/tingle install.
 #      Steps 2-6 below do not apply to a git checkout.
-#      Web install: require curl, unzip and jq, validate the pin, require a
-#      tingle.json passing tingle_json_check and a writable folder.
+#      Web install: require curl, unzip, jq and ssh-keygen, validate the
+#      pin, require a tingle.json passing tingle_json_check (with a valid
+#      "release_key" when present) and a writable folder.
 #   2. Resolve the target: the pin (validated before any network call), or
 #      GET <api>/releases/latest (.tag_name), the latest stable release. The
 #      target must be X.Y.Z[-suffix] and 0.4.0 or later. The lookup is
@@ -56,22 +92,30 @@
 #      handles a secret. A network failure, a rate limit (HTTP 403/429) or
 #      an unexpected response aborts with a hint to pin a version, which
 #      skips the lookup.
-#   3. Up to date / --check: when the installed version equals the target,
-#      print "tingle is already up to date (<version>)" and exit 0. An
-#      installed version of "unknown" is always out of date. --check prints
-#      "<installed> → <target>" and the edited shipped files, then exits 0.
-#   4. Confirm: a y/N prompt on /dev/tty, skipped by TINGLE_ASSUME_YES.
-#      Without a /dev/tty, abort with a hint to set TINGLE_ASSUME_YES.
-#   5. Download and verify: fetch <base>/<version>/tingle-<version>.zip and
-#      its .sha256 into a `mktemp -d` dir, check the hash, unzip, and require
-#      install/installer.sh to exist and be executable. A 404 prints
-#      "release <version> not found in <repo>". A .sha256 that can't be
-#      downloaded, or a hash that doesn't match the zip, aborts and deletes
-#      the download (the whole temp dir) with nothing changed.
+#   3. Up to date / rollback / --check: when the installed version equals
+#      the target, print "tingle is already up to date (<version>)" and exit
+#      0. An installed version of "unknown" is always out of date. A target
+#      lower than the installed version that the user did not pin is
+#      refused. --check prints "<installed> → <target>" and the edited
+#      shipped files, then exits 0.
+#   4. Download and verify: fetch <base>/<version>/tingle-<version>.zip, its
+#      .sha256 and its .sig into a `mktemp -d` dir, check the hash (integrity
+#      only), verify the signature (see "Release signatures"), unzip,
+#      require install/installer.sh to exist and be executable, then check
+#      VERSION.
+#      A 404 on the zip prints "release <version> not found in <repo>". A
+#      .sha256 that can't be downloaded, a hash that doesn't match the zip,
+#      or a signature failure aborts and deletes the download (the whole
+#      temp dir) with nothing changed.
+#   5. Confirm: print the release key status (pinned, first pin with its
+#      fingerprint, rotation, or unverified), then a y/N prompt on /dev/tty,
+#      skipped by TINGLE_ASSUME_YES. Without a /dev/tty, abort with a hint to
+#      set TINGLE_ASSUME_YES. Declining deletes the download.
 #   6. Hand off: exec <tmp>/install/installer.sh with
 #      TINGLE_UPDATE_TARGET=<folder>, TINGLE_UPDATE_CLEANUP=1,
-#      TINGLE_REPO=<repo from tingle.json>, TINGLE_VERSION=<target>, and
-#      TINGLE_UPDATE_FORCE=1 when --force was given.
+#      TINGLE_REPO=<repo from tingle.json>, TINGLE_VERSION=<target>,
+#      TINGLE_UPDATE_FORCE=1 when --force was given, and
+#      TINGLE_VERIFIED_RELEASE_KEY=<key> on a first pin or a rotation.
 #
 # Safety rule S1: this script sets NO trap (an exec drops traps anyway).
 # Every failure after `mktemp -d` removes the temp dir itself before exiting,
@@ -92,7 +136,9 @@
 #   non-zero    - Any refusal or failure before the handoff: unknown
 #                 install, corrupt tingle.json, folder not writable, invalid
 #                 pin, pin below 0.4.0, release not found, network failure
-#                 or rate limit, missing or mismatched checksum, bad zip,
+#                 or rate limit, missing or mismatched checksum, missing or
+#                 invalid signature, fingerprint mismatch, unpinned
+#                 rollback, VERSION mismatch, ssh-keygen missing, bad zip,
 #                 declined confirmation, no /dev/tty without
 #                 TINGLE_ASSUME_YES. On a git checkout: a pin or --force,
 #                 git missing, uncommitted tracked changes, detached HEAD, no
@@ -104,8 +150,10 @@
 #   TINGLE_RELEASE_API_URL   - Default: https://api.github.com/repos/<repo>
 #   TINGLE_RELEASE_BASE_URL  - Default: https://github.com/<repo>/releases/download
 #
-# Dependencies: <tingle root>/install/manifest.sh. Web install: curl, unzip,
-# jq, sha256sum or shasum. Git checkout: git only.
+# Dependencies: <tingle root>/install/manifest.sh and install/verify.sh (the
+# installed copies, never the ones in the downloaded zip). Web install:
+# curl, unzip, jq, sha256sum or shasum, ssh-keygen (OpenSSH 8.0 or later).
+# Git checkout: git only.
 #
 set -euo pipefail
 
@@ -113,6 +161,8 @@ TINGLE_FOLDER="$(cd "$(dirname "$0")/../.." && pwd)"
 
 # shellcheck source=SCRIPTDIR/../../install/manifest.sh disable=SC1091
 . "$TINGLE_FOLDER/install/manifest.sh"
+# shellcheck source=SCRIPTDIR/../../install/verify.sh disable=SC1091
+. "$TINGLE_FOLDER/install/verify.sh"
 
 usage() {
     echo "usage: tingle update [--check] [--force] [<version>]" >&2
@@ -169,6 +219,35 @@ validate_version() {
         echo "tingle update can only install 0.4.0 or later" >&2
         return 1
     fi
+}
+
+# Succeeds when version $1 is lower than version $2 (both already passed
+# validate_version). X.Y.Z compare numerically; with equal X.Y.Z, a
+# pre-release (X.Y.Z-<suffix>) is lower than the release, and two suffixes
+# compare as strings.
+version_lt() {
+    local a="$1" b="$2" a_core b_core a_suffix b_suffix i x y
+    local -a a_parts b_parts
+    a_core="${a%%-*}"
+    b_core="${b%%-*}"
+    IFS=. read -r -a a_parts <<< "$a_core"
+    IFS=. read -r -a b_parts <<< "$b_core"
+    for i in 0 1 2; do
+        x="${a_parts[$i]}"
+        y="${b_parts[$i]}"
+        if [ "$((10#$x))" -lt "$((10#$y))" ]; then
+            return 0
+        fi
+        if [ "$((10#$x))" -gt "$((10#$y))" ]; then
+            return 1
+        fi
+    done
+    a_suffix="${a#"$a_core"}"
+    b_suffix="${b#"$b_core"}"
+    [ "$a_suffix" = "$b_suffix" ] && return 1
+    [ -z "$a_suffix" ] && return 1
+    [ -z "$b_suffix" ] && return 0
+    [[ "$a_suffix" < "$b_suffix" ]]
 }
 
 # --- Git checkout update path -----------------------------------------------
@@ -273,9 +352,14 @@ fi
 
 # --- Web install path -------------------------------------------------------
 
-for tool in curl unzip jq; do
+for tool in curl unzip jq ssh-keygen; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "tingle update: required tool '$tool' not found on PATH" >&2
+        if [ "$tool" = "ssh-keygen" ]; then
+            echo "tingle update: ssh-keygen (OpenSSH 8.0 or later) is" \
+                "required to verify the release" >&2
+        else
+            echo "tingle update: required tool '$tool' not found on PATH" >&2
+        fi
         exit 1
     fi
 done
@@ -292,6 +376,14 @@ if ! tingle_json_check "$TINGLE_JSON"; then
 fi
 INSTALLED="$(jq -r '.version | tostring' "$TINGLE_JSON")"
 REPO="$(jq -r '.repo | tostring' "$TINGLE_JSON")"
+
+# The pinned release key ("" on an unpinned install).
+if ! PINNED_KEY="$(tingle_json_release_key "$TINGLE_JSON")" \
+    || { [ -n "$PINNED_KEY" ] && ! tingle_key_is_valid "$PINNED_KEY"; }; then
+    echo "tingle update: $TINGLE_JSON is corrupt ('release_key' is not an" \
+        "ssh-ed25519 public key line); nothing was changed" >&2
+    exit 1
+fi
 
 if [ ! -w "$TINGLE_FOLDER" ]; then
     echo "tingle update: the install folder $TINGLE_FOLDER is not writable" >&2
@@ -354,6 +446,17 @@ fi
 
 echo "$INSTALLED → $TARGET"
 
+# Anti-rollback: only a version the user pinned may be lower than the
+# installed one (an "unknown" install has nothing to compare with).
+if [ -z "$PIN" ] && [ "$INSTALLED" != "unknown" ] \
+    && validate_version "$INSTALLED" 2>/dev/null \
+    && version_lt "$TARGET" "$INSTALLED"; then
+    echo "tingle update: the target $TARGET is older than the installed" \
+        "$INSTALLED; refusing a rollback that was not asked for (pin it," \
+        "e.g. 'tingle update $TARGET', to downgrade); nothing was changed" >&2
+    exit 1
+fi
+
 if [ "$CHECK" -eq 1 ]; then
     if tingle_json_tracks_hashes "$TINGLE_JSON"; then
         edited=""
@@ -380,28 +483,16 @@ if [ "$CHECK" -eq 1 ]; then
     exit 0
 fi
 
-# --- 4. Confirmation --------------------------------------------------------
-
-if [ -z "${TINGLE_ASSUME_YES:-}" ]; then
-    # The group makes 2>/dev/null also hide the error from opening /dev/tty.
-    if ! { printf '%s' "Proceed? [y/N] " > /dev/tty; } 2>/dev/null; then
-        echo "tingle update: no /dev/tty available to confirm; re-run with" \
-            "TINGLE_ASSUME_YES=1 to skip the prompt" >&2
-        exit 1
-    fi
-
-    reply=""
-    read -r reply < /dev/tty || true
-    case "$reply" in
-        y|Y|yes|YES) ;;
-        *)
-            echo "Aborted."
-            exit 1
-            ;;
-    esac
+# The prompt (step 5) comes after the download, but a missing /dev/tty is
+# caught here, before any network call.
+# The group makes 2>/dev/null also hide the error from opening /dev/tty.
+if [ -z "${TINGLE_ASSUME_YES:-}" ] && ! { : > /dev/tty; } 2>/dev/null; then
+    echo "tingle update: no /dev/tty available to confirm; re-run with" \
+        "TINGLE_ASSUME_YES=1 to skip the prompt" >&2
+    exit 1
 fi
 
-# --- 5. Download and verify (E7, E8, E9, E9b) -------------------------------
+# --- 4. Download and verify (E7, E8, E9, E9b) -------------------------------
 
 # S1: no trap here. Every failure from now on goes through fail, which
 # removes the temp dir itself before exiting.
@@ -469,12 +560,138 @@ if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
         "'$actual'); the download was deleted and nothing was changed"
 fi
 
+# Signature. The .sha256 above comes from the same place as the zip: it
+# checks integrity, not authenticity. The signature is checked against a key
+# that did not come with this download (the pin), except on a first pin.
+SIG="$ZIP.sig"
+VERIFIED=0
+VERIFY_KEY=""
+# The key handed to the installer as the new pin ("" keeps the old pin).
+NEW_PIN=""
+KEY_NOTE=""
+
+# check_new_key <key line>: sets NEW_FINGERPRINT to the fingerprint of a key
+# about to be trusted, and fails when TINGLE_RELEASE_KEY_FINGERPRINT is set
+# and differs (TINGLE_ASSUME_YES does not matter). Never call it in $(...):
+# fail must exit this shell.
+NEW_FINGERPRINT=""
+check_new_key() {
+    NEW_FINGERPRINT="$(tingle_key_fingerprint "$1")" \
+        || fail "the release key shipped in $ZIP_NAME is not valid; nothing" \
+            "was changed"
+    if [ -n "${TINGLE_RELEASE_KEY_FINGERPRINT:-}" ] \
+        && [ "$TINGLE_RELEASE_KEY_FINGERPRINT" != "$NEW_FINGERPRINT" ]; then
+        fail "release key fingerprint mismatch: expected" \
+            "$TINGLE_RELEASE_KEY_FINGERPRINT, $ZIP_NAME carries" \
+            "$NEW_FINGERPRINT; nothing was changed"
+    fi
+}
+
+status="$(fetch "$ZIP_URL.sig" "$SIG")"
+if [ "$status" = "200" ]; then
+    if [ -n "$PINNED_KEY" ]; then
+        VERIFY_KEY="$PINNED_KEY"
+    else
+        # Unpinned install: trust on first use of the key the zip ships. It
+        # is pinned only if the zip verifies with it.
+        if unzip -p "$ZIP" install/release_key.pub > "$WORK/shipped_key.pub" \
+            2>/dev/null; then
+            VERIFY_KEY="$(head -n 1 "$WORK/shipped_key.pub")"
+        fi
+        if ! tingle_key_is_valid "$VERIFY_KEY"; then
+            fail "signature verification failed for $ZIP_NAME (it ships no" \
+                "valid install/release_key.pub); nothing was changed"
+        fi
+    fi
+    verify_status=0
+    tingle_verify_zip "$ZIP" "$SIG" "$VERIFY_KEY" || verify_status=$?
+    case "$verify_status" in
+        0) VERIFIED=1 ;;
+        2) fail "ssh-keygen (OpenSSH 8.0 or later) is required to verify the" \
+            "release; nothing was changed" ;;
+        *) fail "signature verification failed for $ZIP_NAME; nothing was" \
+            "changed" ;;
+    esac
+elif [ "$status" = "404" ] && [ "${TINGLE_ALLOW_UNSIGNED:-}" = "1" ]; then
+    KEY_NOTE="WARNING: $ZIP_NAME is not signed; installing it UNVERIFIED"
+    KEY_NOTE="$KEY_NOTE because TINGLE_ALLOW_UNSIGNED=1"
+else
+    fail "could not download the signature $ZIP_URL.sig (HTTP $status);" \
+        "nothing was changed"
+fi
+
 if ! unzip -q "$ZIP" -d "$WORK"; then
     fail "$ZIP_NAME could not be unzipped; nothing was changed"
 fi
 
 if [ ! -f "$WORK/install/installer.sh" ] || [ ! -x "$WORK/install/installer.sh" ]; then
     fail "$ZIP_NAME has no executable install/installer.sh; nothing was changed"
+fi
+
+# Anti-rollback: VERSION is covered by the signature, so a signed zip of
+# another version served under this target's URL is caught here. Unsigned
+# (pre-signing) zips have no VERSION.
+zip_version=""
+if [ -f "$WORK/VERSION" ]; then
+    zip_version="$(head -n 1 "$WORK/VERSION")"
+fi
+if { [ "$VERIFIED" -eq 1 ] || [ -f "$WORK/VERSION" ]; } \
+    && [ "$zip_version" != "$TARGET" ]; then
+    fail "$ZIP_NAME carries VERSION '$zip_version', expected '$TARGET';" \
+        "nothing was changed"
+fi
+
+if [ "$VERIFIED" -eq 1 ]; then
+    if [ -z "$PINNED_KEY" ]; then
+        NEW_PIN="$VERIFY_KEY"
+        check_new_key "$NEW_PIN"
+        KEY_NOTE="Release key (not pinned yet, trust on first use; it will be"
+        KEY_NOTE="$KEY_NOTE pinned now): $NEW_FINGERPRINT"
+    else
+        # Rotation: a zip verified with the pinned key may ship a new key.
+        shipped_key=""
+        if [ -f "$WORK/install/release_key.pub" ]; then
+            shipped_key="$(head -n 1 "$WORK/install/release_key.pub")"
+        fi
+        if [ -n "$shipped_key" ] && [ "$shipped_key" != "$PINNED_KEY" ]; then
+            if ! tingle_key_is_valid "$shipped_key"; then
+                fail "$ZIP_NAME ships an invalid install/release_key.pub;" \
+                    "nothing was changed"
+            fi
+            old_fingerprint="$(tingle_key_fingerprint "$PINNED_KEY")" \
+                || fail "could not read the pinned release key; nothing was changed"
+            NEW_PIN="$shipped_key"
+            check_new_key "$NEW_PIN"
+            KEY_NOTE="Release key rotation (signed by the pinned key):"
+            KEY_NOTE="$KEY_NOTE $old_fingerprint → $NEW_FINGERPRINT"
+        else
+            KEY_NOTE="Signature verified with the pinned release key:"
+            KEY_NOTE="$KEY_NOTE $(tingle_key_fingerprint "$PINNED_KEY" || true)"
+        fi
+    fi
+fi
+
+# --- 5. Confirmation --------------------------------------------------------
+
+[ -n "$KEY_NOTE" ] && echo "$KEY_NOTE"
+
+if [ -z "${TINGLE_ASSUME_YES:-}" ]; then
+    # The group makes 2>/dev/null also hide the error from opening /dev/tty.
+    if ! { printf '%s' "Proceed? [y/N] " > /dev/tty; } 2>/dev/null; then
+        fail "no /dev/tty available to confirm; re-run with" \
+            "TINGLE_ASSUME_YES=1 to skip the prompt"
+    fi
+
+    reply=""
+    read -r reply < /dev/tty || true
+    case "$reply" in
+        y|Y|yes|YES) ;;
+        *)
+            rm -rf "$WORK"
+            echo "Aborted."
+            exit 1
+            ;;
+    esac
 fi
 
 # --- 6. Hand off (S1) -------------------------------------------------------
@@ -486,6 +703,12 @@ if [ "$FORCE" -eq 1 ]; then
     export TINGLE_UPDATE_FORCE=1
 else
     unset TINGLE_UPDATE_FORCE
+fi
+# Only a key vouched for by this run's verification may become the pin.
+if [ -n "$NEW_PIN" ]; then
+    export TINGLE_VERIFIED_RELEASE_KEY="$NEW_PIN"
+else
+    unset TINGLE_VERIFIED_RELEASE_KEY
 fi
 TINGLE_UPDATE_TARGET="$TINGLE_FOLDER" TINGLE_UPDATE_CLEANUP=1 \
 TINGLE_REPO="$REPO" TINGLE_VERSION="$TARGET" \

@@ -8,12 +8,12 @@ import subprocess
 
 import pytest
 
-from tests.shell.support import fakes, run
+from tests.shell.support import fakes, run, signing
 from tests.shell.support.env import SYSTEM_PATH
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
 
-REQUIRED_TOOLS = ("bash", "sh", "jq", "openssl", "curl", "zip", "unzip", "git")
+REQUIRED_TOOLS = ("bash", "sh", "jq", "openssl", "curl", "zip", "unzip", "git", "ssh-keygen")
 MIN_JQ_VERSION = (1, 6)
 
 
@@ -115,3 +115,13 @@ def calls(tingle_env):
 def allow_command(tingle_env):
     """Return ``allow_command(name)``, which removes a guard so the real tool runs."""
     return functools.partial(fakes.allow_command, tingle_env)
+
+
+@pytest.fixture
+def signing_kit(tingle_env, allow_command):
+    """Return a ``SigningKit``: keys A and B, a ``file://`` release server and runners.
+
+    Lifts the ``curl`` guard: the real ``curl`` only reads ``file://`` URLs here.
+    """
+    allow_command("curl")
+    return signing.SigningKit(tingle_env)

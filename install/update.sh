@@ -8,7 +8,8 @@
 # options and runs nothing when sourced. It relies on the globals and helpers
 # installer.sh defines before calling update_main (REPO, VERSION,
 # SOURCE_ROOT, normalize_target, path_is_safe, write_tingle_json) and on
-# install/manifest.sh. Bash 3.2 compatible: no associative arrays, no
+# install/manifest.sh and install/verify.sh. Bash 3.2 compatible: no
+# associative arrays, no
 # mapfile; "is this path listed" lookups use temp files and grep -F -x.
 #
 # Functions:
@@ -25,6 +26,8 @@ UPDATE_TARGET=""
 UPDATE_LOCK=""
 UPDATE_WORK=""
 UPDATE_PHASE=""
+# The "release_key" pin written back to tingle.json (empty: no pin).
+UPDATE_RELEASE_KEY=""
 
 update_die() {
     echo "installer.sh: $*" >&2
@@ -157,6 +160,24 @@ update_check_tingle_json() {
         update_die "'$json' is corrupt (unparsable, or 'version', 'repo' or" \
             "'manifest' is missing); nothing was changed"
     fi
+    if ! UPDATE_RELEASE_KEY="$(tingle_json_release_key "$json")"; then
+        update_die "'$json' is corrupt ('release_key' is not a string);" \
+            "nothing was changed"
+    fi
+}
+
+# update_resolve_release_key
+# The "release_key" pin to write back: TINGLE_VERIFIED_RELEASE_KEY when set
+# (`tingle update` sets it on a first pin or a rotation, after verifying the
+# zip), else the old pin. Never a key read from the incoming tree.
+update_resolve_release_key() {
+    local key="${TINGLE_VERIFIED_RELEASE_KEY:-}"
+    [ -n "$key" ] || return 0
+    if ! tingle_key_is_valid "$key"; then
+        update_die "TINGLE_VERIFIED_RELEASE_KEY is not an ssh-ed25519 public" \
+            "key line; nothing was changed"
+    fi
+    UPDATE_RELEASE_KEY="$key"
 }
 
 # update_check_incoming_manifest
@@ -346,7 +367,7 @@ update_prune() {
 update_commit() {
     UPDATE_PHASE="commit"
     if ! write_tingle_json "$UPDATE_TARGET" \
-        "$(cat "$UPDATE_WORK/new_manifest.json")"; then
+        "$(cat "$UPDATE_WORK/new_manifest.json")" "$UPDATE_RELEASE_KEY"; then
         update_die "could not write '$UPDATE_TARGET/tingle.json'; re-run the" \
             "update to finish it"
     fi
@@ -385,6 +406,7 @@ update_main() {
     UPDATE_WORK="$(mktemp -d "${TMPDIR:-/tmp}/tingle-update.XXXXXX")" \
         || update_die "could not create a scratch directory"
     update_check_tingle_json
+    update_resolve_release_key
     update_check_incoming_manifest
     update_check_edited
 

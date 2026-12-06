@@ -463,12 +463,11 @@ ones (`/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/`) and
   `build-and-publish-js-complexity-image` and
   `build-and-publish-php-complexity-image`; each runs its own
   `setup-builder`.
-- `build-and-publish-release` (the CLI release zip) requires all four image
-  jobs: `build-and-publish-linux-image`,
-  `build-and-publish-rubycritic-image`,
-  `build-and-publish-js-complexity-image` and
-  `build-and-publish-php-complexity-image`, so a CLI release is never
-  published without its images.
+- `check-release-zip` (the CLI release zip) only checks that the tag
+  builds and requires no image job. The CLI release is built, signed and
+  published by the maintainer locally (see
+  [tingle-release-zip.md](tingle-release-zip.md)), so publishing it after
+  the images is up to the maintainer.
 - The existing linux jobs keep calling the script without a selector.
 - The `test` workflow is unchanged: no image is built on regular commits.
 

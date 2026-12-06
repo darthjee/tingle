@@ -730,11 +730,11 @@ image jobs (`/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/`) and
   `build-and-publish-linux-image`, `build-and-publish-rubycritic-image` and
   `build-and-publish-php-complexity-image`; each runs its own
   `setup-builder` (which ignores the `js_complexity` argument).
-- `build-and-publish-release` (the CLI release zip) requires
-  `build-and-publish-linux-image`, `build-and-publish-rubycritic-image`,
-  `build-and-publish-js-complexity-image` **and**
-  `build-and-publish-php-complexity-image`, so a CLI release is never
-  published without its images.
+- `check-release-zip` (the CLI release zip) only checks that the tag
+  builds and requires no image job. The CLI release is built, signed and
+  published by the maintainer locally (see
+  [tingle-release-zip.md](tingle-release-zip.md)), so publishing it after
+  the images is up to the maintainer.
 - The `test` workflow builds no image: nothing is built on regular commits.
 
 ## Docker Hub description
