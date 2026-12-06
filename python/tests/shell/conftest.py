@@ -1,5 +1,6 @@
 """Guards that run before any shell test: repository root and required tools."""
 
+import functools
 import os
 import re
 import shutil
@@ -7,8 +8,10 @@ import subprocess
 
 import pytest
 
+from tests.shell.support import run
 from tests.shell.support.env import SYSTEM_PATH
 from tests.shell.support.repo import REPO_ROOT_VAR
+from tests.shell.support.root import build_template, make_layout, make_writable
 
 REQUIRED_TOOLS = ("bash", "sh", "jq", "openssl", "curl", "zip", "unzip")
 MIN_JQ_VERSION = (1, 6)
@@ -58,3 +61,32 @@ def _startup_check():
             f"{'.'.join(map(str, version))}",
             pytrace=False,
         )
+
+
+@pytest.fixture(scope="session")
+def root_template(tmp_path_factory):
+    """Build the read-only template of the tingle tree once per session.
+
+    Tests never modify it; each test copies it.
+    """
+    return build_template(tmp_path_factory.mktemp("template") / "root")
+
+
+@pytest.fixture
+def tingle_env(tmp_path, root_template):
+    """Give the test its own sandbox: a writable copy of the root and an empty environment."""
+    layout = make_layout(tmp_path, root_template)
+    yield layout
+    make_writable(tmp_path)
+
+
+@pytest.fixture
+def run_tingle(tingle_env):
+    """Return ``run_tingle(args, root=None, env=None, timeout=30, cwd=None)`` bound to the test."""
+    return functools.partial(run.run_tingle, tingle_env)
+
+
+@pytest.fixture
+def call_fn(tingle_env):
+    """Return ``call_fn(script, fn, *args, env=None, timeout=30, cwd=None)`` bound to the test."""
+    return functools.partial(run.call_fn, tingle_env)
