@@ -57,6 +57,16 @@
 #             entry and every entry is an object with a string "sha256";
 #             non-zero otherwise (path-only, mixed or []).
 #
+#   tingle_json_release_key <tingle.json>
+#     stdout: the pinned release public key line ("release_key"), or nothing
+#             when the install has no pin (field absent or null).
+#     status: non-zero when tingle_json_check fails or "release_key" is
+#             present but not a string. tingle_json_check itself ignores the
+#             field: it is optional.
+#
+#   tingle_json_escape <string>
+#     stdout: <string> with \ and " escaped for a JSON string literal.
+#
 
 tingle_sha256() {
     local file="${1:-}" out
@@ -139,6 +149,24 @@ tingle_json_entries() {
           else ((.sha256 // "-") | tostring) + "  " + ((.path // "") | tostring)
           end
     ' "$file"
+}
+
+tingle_json_release_key() {
+    local file="${1:-}"
+    tingle_json_check "$file" || return 1
+    jq -r '
+        if (.release_key == null) then ""
+        elif (.release_key | type) == "string" then .release_key
+        else error("release_key is not a string")
+        end
+    ' "$file" 2>/dev/null
+}
+
+tingle_json_escape() {
+    local value="${1:-}"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    printf '%s\n' "$value"
 }
 
 tingle_json_tracks_hashes() {

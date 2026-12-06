@@ -61,8 +61,10 @@ full descriptions. Delegate work to the agent that owns the area:
 - `cli` — entry points under `bin/` (arg parsing, `--help`, exit codes,
   dispatch into the language folders).
 - `node` — Node.js scripts under `node/`.
-- `python` — Python scripts under `python/`.
-- `shell` — Bash/Shell scripts under `shell/`.
+- `python` — Python scripts under `python/`, except `python/tests/shell/`,
+  which belongs to `shell`.
+- `shell` — Bash/Shell scripts under `shell/`, and the shell test harness
+  under `python/tests/shell/`.
 - `product-owner` — content under `docs/agents/` (architecture, flow, folder
   structure, contributing, issues, plans, specs).
 - `guide` — content under `docs/guides/` (end-user guides, one per `tingle`

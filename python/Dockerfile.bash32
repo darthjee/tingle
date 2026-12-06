@@ -1,0 +1,30 @@
+# bash 3.2 lane of the shell test harness: Alpine, bash 3.2.57 and busybox tools.
+# Tag bash:3.2, digest taken on 2026-12-06. Refresh with:
+#   docker buildx imagetools inspect bash:3.2
+FROM bash:3.2@sha256:2556c2da19c32c1614d318645c73a7bf64d38be21cf69e98e3ca51f053983719
+
+# Tools stay busybox on purpose: no coreutils, findutils, grep or sed packages.
+# git and openssh-keygen (ssh-keygen) are the exceptions: separate packages,
+# needed by the release tests.
+RUN apk add --no-cache python3 py3-pip jq openssl curl zip unzip git openssh-keygen
+
+# A virtualenv avoids PEP 668 (no --break-system-packages).
+COPY python/requirements-dev.txt /tmp/requirements-dev.txt
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements-dev.txt \
+    && rm /tmp/requirements-dev.txt
+ENV PATH=/opt/venv/bin:$PATH
+
+RUN adduser -D -u 1000 tingle
+
+# Containers run as the host uid, which may have no passwd entry: the
+# entrypoint adds one (ssh-keygen needs it), so /etc/passwd stays writable.
+# It also replaces the bash image's docker-entrypoint.sh.
+COPY python/docker/test-entrypoint.sh /usr/local/bin/test-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/test-entrypoint.sh && chmod 0666 /etc/passwd
+ENTRYPOINT ["/usr/local/bin/test-entrypoint.sh"]
+WORKDIR /app
+RUN chown tingle:tingle /app
+USER tingle
+
+CMD ["pytest", "tests/shell", "--no-cov"]

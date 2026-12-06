@@ -477,6 +477,24 @@ under `python/` (e.g. `python/tests/code_check/file_size/`,
 a top-level `tests/`. Future Python commands under this repo should follow
 the same pattern.
 
+`python/tests/shell/` holds the shell test harness: pytest driving
+`bin/tingle`, `install/` and sourced scripts through `subprocess`. It is owned
+by the `shell` agent although it sits under `python/`. It runs in two lanes:
+`make tests-main` (Debian, bash 5, the whole suite) and `make tests-bash32`
+(Alpine, bash 3.2.57, busybox, `tests/shell` only); `make tests` runs both. It
+needs `TINGLE_REPO_ROOT`, which only the compose services set, so the shell
+tests error when run outside the images. Both lanes ship `git`, which is
+guarded by default like `curl`, `wget` and `docker`: only tests that need a
+real repository (the release guard tests,
+`python/tests/shell/test_release_guard.py`) lift the guard. Both lanes also
+ship `ssh-keygen` (`openssh-client` on Debian, `openssh-keygen` on Alpine),
+which the startup check requires like the other tools, for the release
+signing, pinning and rotation tests. `ssh-keygen` refuses to run for a uid
+with no passwd entry, so both images must give the uid the tests run as a
+passwd entry. The normative rules and the
+alternatives considered are in
+[the module spec](specs/module/README.md#test-harness).
+
 The `docker_check` tests (`python/tests/code_check/docker_check/`, one file
 per module, driving `DockerCheck` through a minimal fake check) and the
 `rubycritic` tests mock `shutil.which` and `subprocess.run`, so Docker never
@@ -488,6 +506,111 @@ runs in the test suite; a shared container output sample lives in
 Callable entry points intended to be placed on `PATH`. Each file here is a
 thin wrapper that dispatches to the actual implementation in `shell/`,
 `python/`, or `node/` — this is the only folder users should invoke directly.
+
+### `install/`
+
+The install and update scripts, packaged in the release zip:
+`install/bootstrap.sh` (the `curl | bash` entry point, downloads and
+verifies the zip), `install/installer.sh` (copies files and writes
+`tingle.json`), `install/update.sh` (update mode), and the sourced libraries
+`install/manifest.sh` (hashes and `tingle.json` helpers) and
+`install/verify.sh` (signature helpers). `install/release_key.pub` holds the
+release public key. Owned by the `shell` agent. The zip and `tingle.json`
+contracts are in [tingle-release-zip.md](tingle-release-zip.md).
+
+#### Release verification and key pinning
+
+Release zips are signed with `ssh-keygen -Y sign` (Ed25519, namespace
+`tingle-release`) and verified with `ssh-keygen -Y verify` against a temp
+`allowed_signers` file built from one trusted key. The signing side, the
+`.sig` asset and the messages are in
+[tingle-release-zip.md](tingle-release-zip.md#signing).
+
+- **Helper.** `install/verify.sh` defines `tingle_key_is_valid <key line>`,
+  `tingle_key_fingerprint <key line>` and `tingle_verify_zip <zip> <sig>
+  <key line>` (exit 0 only on a valid signature, 2 when `ssh-keygen` is
+  missing or too old). `shell/update/executor.sh` sources the installed
+  copy, never the one in the zip it verifies. `bootstrap.sh` runs before
+  the zip is unzipped, so it carries a minimal inline copy of the verify
+  call. `installer.sh` lists `verify.sh` among its required sibling files
+  and, with `update.sh`, uses `tingle_key_is_valid` to check
+  `TINGLE_VERIFIED_RELEASE_KEY`.
+- **Pin.** The trusted key is the optional `"release_key"` field of
+  `tingle.json` (the public key line). It lives outside the
+  `MANIFEST`-managed files, so an update can never overwrite it with a key
+  from the zip being installed. `tingle_json_check` does not require it.
+- **First install.** `bootstrap.sh` embeds the release public key as a
+  constant. It downloads `tingle-<version>.zip.sig` next to the zip, prints
+  the key fingerprint in its confirmation prompt and, when
+  `TINGLE_RELEASE_KEY_FINGERPRINT` is set, requires it to match.
+  `TINGLE_ASSUME_YES` never skips a fingerprint mismatch. The embedded key
+  is known before any download, so `bootstrap.sh` prompts first, then
+  downloads. It verifies the zip before unzipping, unzips it into a
+  subfolder of its work directory (so the downloaded zip and `.sig` are not
+  copied into the install), requires the zip's `VERSION` to equal the
+  requested version, then execs the installer with `TINGLE_REPO`,
+  `TINGLE_VERSION` and `TINGLE_VERIFIED_RELEASE_KEY` set. The installer
+  records the repo and version in `tingle.json` (before this, web installs
+  recorded `"version": "unknown"`), writes the key as the pin, and copies
+  the tree, so the install gets the zip's `VERSION` file. A hand-run
+  installer writes no pin. The download base URL can be overridden with
+  `TINGLE_RELEASE_BASE_URL`, a test-only hook (as in `executor.sh`) that is
+  not user-facing and is not documented in the guides.
+- **`tingle update`, pinned install.** `executor.sh` downloads the `.sig`
+  with the zip and verifies the zip against the pinned key next to the
+  `.sha256` check. A missing or invalid signature, wrong key, tampered zip
+  or wrong namespace deletes the download and changes nothing. Update mode
+  carries the pin through `write_tingle_json`.
+- **`tingle update` prompt order.** On a web install the y/N prompt comes
+  after the download and the verification, so it can show the key status
+  (pinned, first pin with its fingerprint, rotation, or unverified). A
+  missing `/dev/tty` (without `TINGLE_ASSUME_YES`) is still caught before
+  any network call for the download, and declining the prompt deletes the
+  download. Order: preflight, target lookup, up-to-date and `--check`,
+  `/dev/tty` check, download and verify, prompt, handoff.
+- **`tingle update`, unpinned install** (made before signing). If the target
+  has a `.sig`, it is verified against `install/release_key.pub` from the
+  downloaded zip, the fingerprint is shown in the confirmation prompt (with
+  the same `TINGLE_RELEASE_KEY_FINGERPRINT` rule), and the key is pinned. An
+  unsigned target is refused unless `TINGLE_ALLOW_UNSIGNED=1` is set, so
+  stripping the `.sig` cannot keep an install unpinned.
+- **Rotation.** After a successful verification, if the zip's
+  `install/release_key.pub` differs from the pin, `executor.sh` checks it
+  (valid key line, `TINGLE_RELEASE_KEY_FINGERPRINT` rule) and execs the
+  new release's installer with `TINGLE_VERIFIED_RELEASE_KEY` set to it. On
+  a first pin it does the same with the key the zip was verified with.
+  `install/update.sh` writes `TINGLE_VERIFIED_RELEASE_KEY` as the new
+  `release_key` when it is set, and otherwise keeps the old pin; it never
+  takes a key from the incoming tree, and `executor.sh` unsets the variable
+  when there is nothing to pin, so an inherited value cannot leak through. There is no revocation list: a lost or leaked
+  key means a manual reinstall and re-pin.
+- **Anti-rollback.** After verification, the zip's `VERSION` must equal the
+  target version. A target lower than the installed version is refused
+  unless the user asked for that version explicitly.
+- **Unsigned releases.** On a pinned install, unsigned and pre-signing
+  targets (for example `tingle update 0.9.0`) are refused unless
+  `TINGLE_ALLOW_UNSIGNED=1` is set.
+- **Bridge release.** Installs made before signing run a non-verifying
+  `executor.sh`, which downloads the next update. The first signed release
+  is therefore installed without verification by those installs, and
+  verification starts with the update after it.
+- **Trust on first use.** No channel independent of GitHub publishes the
+  key fingerprint yet, so a first install is trust-on-first-use unless the
+  user compares the fingerprint out of band. Every later update is verified
+  against the pin.
+- **Tools.** `ssh-keygen` (OpenSSH 8.0 or later) joins the required tools of
+  `bootstrap.sh` and of the web-install path of `tingle update`. A missing
+  one fails closed.
+
+Env vars:
+
+| Variable | Used by | Meaning |
+|----------|---------|---------|
+| `TINGLE_RELEASE_KEY_FINGERPRINT` | `bootstrap.sh`, `tingle update` | Optional `SHA256:...` fingerprint that the key about to be trusted must match. |
+| `TINGLE_ALLOW_UNSIGNED` | `tingle update` | `1` opts out of verification for unsigned or pre-signing releases. |
+| `TINGLE_SIGNING_KEY` | `scripts/release_cli.sh sign` | Path of the private signing key. Release-time only. |
+| `TINGLE_SIGNING_PUBLIC_KEY` | `scripts/release_cli.sh sign`, `publish` | Public key file the new `.sig` is checked against (default `install/release_key.pub`; the previous key for a rotation release). Release-time only. |
+| `TINGLE_VERIFIED_RELEASE_KEY` | `installer.sh`, `update.sh` (set by `bootstrap.sh` and by `tingle update`) | The key line to pin, vouched for by a verified signature: on a first install, the key `bootstrap.sh` verified the zip with; on `tingle update`, the first pin or the rotated key (unset keeps the old pin). Written as the `release_key` pin; must be an `ssh-ed25519` line. |
 
 ### `completions/`
 
