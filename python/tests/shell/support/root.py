@@ -23,6 +23,11 @@ class ShellEnv:
     outside: Path
 
     @property
+    def calls_dir(self) -> Path:
+        """Folder of the call logs written by the fake commands."""
+        return self.fakebin / ".calls"
+
+    @property
     def sysbin(self) -> Path:
         """Folder of symlinks built by ``path_without`` (created on demand)."""
         return self.tmp / "sysbin"
@@ -68,6 +73,6 @@ def make_layout(tmp: Path, template: Path) -> ShellEnv:
         fakebin=tmp / "fakebin",
         outside=tmp / "outside",
     )
-    for folder in (layout.home, layout.tmpdir, layout.fakebin, layout.outside):
+    for folder in (layout.home, layout.tmpdir, layout.fakebin, layout.calls_dir, layout.outside):
         folder.mkdir()
     return layout

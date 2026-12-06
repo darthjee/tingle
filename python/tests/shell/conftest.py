@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from tests.shell.support import run
+from tests.shell.support import fakes, run
 from tests.shell.support.env import SYSTEM_PATH
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
@@ -76,6 +76,7 @@ def root_template(tmp_path_factory):
 def tingle_env(tmp_path, root_template):
     """Give the test its own sandbox: a writable copy of the root and an empty environment."""
     layout = make_layout(tmp_path, root_template)
+    fakes.install_guards(layout)
     yield layout
     make_writable(tmp_path)
 
@@ -90,3 +91,21 @@ def run_tingle(tingle_env):
 def call_fn(tingle_env):
     """Return ``call_fn(script, fn, *args, env=None, timeout=30, cwd=None)`` bound to the test."""
     return functools.partial(run.call_fn, tingle_env)
+
+
+@pytest.fixture
+def fake_command(tingle_env):
+    """Return ``fake_command(name, mode="spy", rules=())`` bound to the test."""
+    return functools.partial(fakes.fake_command, tingle_env)
+
+
+@pytest.fixture
+def calls(tingle_env):
+    """Return ``calls(name) -> list[list[str]]``, the logged calls of a fake."""
+    return functools.partial(fakes.calls, tingle_env)
+
+
+@pytest.fixture
+def allow_command(tingle_env):
+    """Return ``allow_command(name)``, which removes a guard so the real tool runs."""
+    return functools.partial(fakes.allow_command, tingle_env)
