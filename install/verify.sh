@@ -22,7 +22,8 @@
 #
 #   tingle_key_is_valid <key line>
 #     status: 0 when <key line> is a single "ssh-ed25519 <base64> [comment]"
-#             line, non-zero otherwise. Prints nothing.
+#             line with no control character, non-zero otherwise. Prints
+#             nothing.
 #
 #   tingle_key_fingerprint <key line>
 #     stdout: the key's SHA256 fingerprint ("SHA256:<base64>"), alone on one
@@ -49,8 +50,11 @@ TINGLE_SIGN_NAMESPACE="tingle-release"
 
 tingle_key_is_valid() {
     local key="$1"
+    local LC_ALL=C
+    # No control character (newline, CR, tab...): the line is written to an
+    # allowed_signers file and to tingle.json.
     case "$key" in
-        *$'\n'*|*$'\r'*) return 1 ;;
+        *[[:cntrl:]]*) return 1 ;;
     esac
     # Exactly: type, base64 blob, optional comment.
     case "$key" in

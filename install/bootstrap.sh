@@ -5,12 +5,39 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/darthjee/tingle/main/install/bootstrap.sh | bash
 #
-# Downloads the pinned release zip (tingle-<tag>.zip) from GitHub Releases,
-# unpacks it into a disposable work directory, and hands off to the
-# installer shipped inside the zip (install/installer.sh).
+# Downloads the pinned release zip (tingle-<tag>.zip) and its detached
+# signature (tingle-<tag>.zip.sig) from GitHub Releases, verifies the
+# signature against the release public key embedded below, unpacks the zip
+# into a disposable work directory, and hands off to the installer shipped
+# inside the zip (install/installer.sh), which pins the key in tingle.json.
 #
 # Kept deliberately small and boring: this is the only script ever run
-# blindly via `curl | bash`, so its surface must stay easy to audit.
+# blindly via `curl | bash`, so its surface must stay easy to audit. It
+# cannot source install/verify.sh (that file is inside the zip it is about
+# to verify), so it carries a minimal inline copy of the verify call.
+#
+# Trust: the embedded key arrives through the same channel as this script,
+# so a first install is trust-on-first-use unless the user compares the
+# fingerprint printed in the prompt (or TINGLE_RELEASE_KEY_FINGERPRINT) with
+# one obtained out of band. Every later `tingle update` is verified against
+# the key pinned at install time.
+#
+# Flow:
+#   1. Require curl, unzip, bash and ssh-keygen (OpenSSH 8.0 or later).
+#   2. Compute the embedded key's fingerprint. When
+#      TINGLE_RELEASE_KEY_FINGERPRINT is set and differs, abort (even with
+#      TINGLE_ASSUME_YES).
+#   3. Print the URL and the fingerprint, then confirm (y/N on /dev/tty).
+#   4. Download the zip and its .sig. A .sig that can't be downloaded aborts
+#      ("could not download the signature <url> (HTTP <status>); nothing was
+#      changed") unless TINGLE_ALLOW_UNSIGNED=1, which installs unverified
+#      and pins no key.
+#   5. Verify the zip (ssh-keygen -Y verify, namespace tingle-release)
+#      before unzipping; a failure aborts ("signature verification failed
+#      for tingle-<version>.zip; nothing was changed"). Then unzip and
+#      require the zip's VERSION to equal the requested version.
+#   6. exec install/installer.sh with TINGLE_REPO, TINGLE_VERSION and, when
+#      verified, TINGLE_VERIFIED_RELEASE_KEY (the key line used).
 #
 # Env vars:
 #   TINGLE_REPO        - GitHub "owner/repo" to install from.
@@ -20,25 +47,76 @@
 #   TINGLE_ASSUME_YES  - When set (to any value), skips the y/N confirmation
 #                         prompt. Meant as a one-off prefix, e.g.:
 #                           TINGLE_ASSUME_YES=1 curl -fsSL ... | bash
-#                         not something you export permanently.
+#                         not something you export permanently. It never
+#                         skips a fingerprint mismatch.
+#   TINGLE_RELEASE_KEY_FINGERPRINT
+#                      - Optional "SHA256:..." fingerprint the embedded
+#                         release key must match.
+#   TINGLE_ALLOW_UNSIGNED
+#                      - "1" installs a release that has no .sig (pre-signing
+#                         versions), unverified and without a pinned key. An
+#                         invalid signature is never accepted.
 #
-# Dependencies: curl, unzip, bash.
+# Test-only hook (NOT user-facing; do not document it elsewhere):
+#   TINGLE_RELEASE_BASE_URL - Default: https://github.com/<repo>/releases/download
+#
+# Dependencies: curl, unzip, bash, ssh-keygen (OpenSSH 8.0 or later), mktemp.
 #
 set -euo pipefail
 
 REPO="${TINGLE_REPO:-darthjee/tingle}"
 VERSION="${TINGLE_VERSION:-0.10.0}"
+# The release public key: the same line as install/release_key.pub.
+RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG4tiSkRA3cIOKBJaMpyHiBdyAo8MMEDnUnaEbxpIo3/ tingle-release-placeholder"
+NAMESPACE="tingle-release"
 
-for tool in curl unzip bash; do
+for tool in curl unzip bash ssh-keygen; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "bootstrap.sh: required tool '$tool' not found on PATH" >&2
+        if [ "$tool" = "ssh-keygen" ]; then
+            echo "bootstrap.sh: ssh-keygen (OpenSSH 8.0 or later) is required" \
+                "to verify the release" >&2
+        else
+            echo "bootstrap.sh: required tool '$tool' not found on PATH" >&2
+        fi
         exit 1
     fi
 done
 
-URL="https://github.com/$REPO/releases/download/$VERSION/tingle-$VERSION.zip"
+WORK="$(mktemp -d)"
+cleanup() {
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+printf '%s\n' "$RELEASE_KEY" > "$WORK/release_key.pub"
+FINGERPRINT="$(ssh-keygen -lf "$WORK/release_key.pub" | awk '{ print $2 }')"
+case "$FINGERPRINT" in
+    SHA256:?*) ;;
+    *)
+        echo "bootstrap.sh: could not compute the release key fingerprint" >&2
+        exit 1
+        ;;
+esac
+
+if [ -n "${TINGLE_RELEASE_KEY_FINGERPRINT:-}" ] \
+    && [ "$TINGLE_RELEASE_KEY_FINGERPRINT" != "$FINGERPRINT" ]; then
+    echo "bootstrap.sh: release key fingerprint mismatch: expected" \
+        "$TINGLE_RELEASE_KEY_FINGERPRINT, this script carries $FINGERPRINT;" \
+        "nothing was changed" >&2
+    exit 1
+fi
+
+BASE_URL="${TINGLE_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}"
+ZIP_NAME="tingle-$VERSION.zip"
+URL="$BASE_URL/$VERSION/$ZIP_NAME"
 echo "This will download and install tingle from:"
 echo "  $URL"
+echo "Release signing key fingerprint:"
+echo "  $FINGERPRINT"
+if [ -z "${TINGLE_RELEASE_KEY_FINGERPRINT:-}" ]; then
+    echo "(trust on first use: compare it with a fingerprint you got out of" \
+        "band, or set TINGLE_RELEASE_KEY_FINGERPRINT)"
+fi
 
 if [ -z "${TINGLE_ASSUME_YES:-}" ]; then
     if ! printf '%s' "Proceed? [y/N] " > /dev/tty 2>/dev/null; then
@@ -57,13 +135,68 @@ if [ -z "${TINGLE_ASSUME_YES:-}" ]; then
     esac
 fi
 
-WORK="$(mktemp -d)"
-cleanup() {
-    rm -rf "$WORK"
-}
-trap cleanup EXIT
+ZIP="$WORK/tingle.zip"
+SIG="$WORK/tingle.zip.sig"
 
-curl -f -fsSL -o "$WORK/tingle.zip" "$URL"
-unzip -q "$WORK/tingle.zip" -d "$WORK"
+curl -f -fsSL -o "$ZIP" "$URL"
 
-exec "$WORK/install/installer.sh"
+# The HTTP status of the .sig download; file:// (test hook) reports none, so
+# a successful curl is a 200 and a failed one a 404.
+if SIG_STATUS="$(curl -L -sS -o "$SIG" -w '%{http_code}' "$URL.sig")"; then
+    [ "$SIG_STATUS" = "000" ] && SIG_STATUS=200
+else
+    case "$URL" in
+        file://*) SIG_STATUS=404 ;;
+        *) SIG_STATUS=000 ;;
+    esac
+fi
+
+VERIFIED_KEY=""
+if [ "$SIG_STATUS" != "200" ]; then
+    if [ "${TINGLE_ALLOW_UNSIGNED:-}" != "1" ]; then
+        echo "bootstrap.sh: could not download the signature $URL.sig (HTTP" \
+            "$SIG_STATUS); nothing was changed" >&2
+        exit 1
+    fi
+    echo "bootstrap.sh: warning: no signature for $ZIP_NAME (HTTP" \
+        "$SIG_STATUS); installing it UNVERIFIED because" \
+        "TINGLE_ALLOW_UNSIGNED=1, and pinning no release key" >&2
+else
+    printf '%s %s\n' "$NAMESPACE" "$RELEASE_KEY" > "$WORK/allowed_signers"
+    if ! VERIFY_OUT="$(ssh-keygen -Y verify -f "$WORK/allowed_signers" \
+        -I "$NAMESPACE" -n "$NAMESPACE" -s "$SIG" < "$ZIP" 2>&1)"; then
+        case "$VERIFY_OUT" in
+            *"illegal option"*|*"unknown option"*|*"invalid option"*)
+                echo "bootstrap.sh: ssh-keygen (OpenSSH 8.0 or later) is" \
+                    "required to verify the release" >&2
+                ;;
+            *)
+                echo "bootstrap.sh: signature verification failed for" \
+                    "$ZIP_NAME; nothing was changed" >&2
+                ;;
+        esac
+        exit 1
+    fi
+    VERIFIED_KEY="$RELEASE_KEY"
+    echo "Signature verified ($FINGERPRINT)"
+fi
+
+unzip -q "$ZIP" -d "$WORK/tree"
+
+if [ -n "$VERIFIED_KEY" ]; then
+    ZIP_VERSION=""
+    if [ -f "$WORK/tree/VERSION" ]; then
+        ZIP_VERSION="$(head -n 1 "$WORK/tree/VERSION")"
+    fi
+    if [ "$ZIP_VERSION" != "$VERSION" ]; then
+        echo "bootstrap.sh: $ZIP_NAME carries VERSION '$ZIP_VERSION', expected" \
+            "'$VERSION'; nothing was changed" >&2
+        exit 1
+    fi
+    export TINGLE_VERIFIED_RELEASE_KEY="$VERIFIED_KEY"
+else
+    unset TINGLE_VERIFIED_RELEASE_KEY
+fi
+
+export TINGLE_REPO="$REPO" TINGLE_VERSION="$VERSION"
+exec "$WORK/tree/install/installer.sh"

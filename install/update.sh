@@ -25,6 +25,8 @@ UPDATE_TARGET=""
 UPDATE_LOCK=""
 UPDATE_WORK=""
 UPDATE_PHASE=""
+# The "release_key" pin written back to tingle.json (empty: no pin).
+UPDATE_RELEASE_KEY=""
 
 update_die() {
     echo "installer.sh: $*" >&2
@@ -156,6 +158,10 @@ update_check_tingle_json() {
         || ! tingle_json_entries "$json" > "$UPDATE_WORK/old_entries"; then
         update_die "'$json' is corrupt (unparsable, or 'version', 'repo' or" \
             "'manifest' is missing); nothing was changed"
+    fi
+    if ! UPDATE_RELEASE_KEY="$(tingle_json_release_key "$json")"; then
+        update_die "'$json' is corrupt ('release_key' is not a string);" \
+            "nothing was changed"
     fi
 }
 
@@ -346,7 +352,7 @@ update_prune() {
 update_commit() {
     UPDATE_PHASE="commit"
     if ! write_tingle_json "$UPDATE_TARGET" \
-        "$(cat "$UPDATE_WORK/new_manifest.json")"; then
+        "$(cat "$UPDATE_WORK/new_manifest.json")" "$UPDATE_RELEASE_KEY"; then
         update_die "could not write '$UPDATE_TARGET/tingle.json'; re-run the" \
             "update to finish it"
     fi
