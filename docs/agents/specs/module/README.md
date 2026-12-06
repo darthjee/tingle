@@ -1179,7 +1179,8 @@ newline-separated sort ([`loader.md`](loader.md#the-two-loops)). A valid module
 name cannot hold a newline, so the sort can no longer split a name, and nothing
 is read from the current working directory. The warning keeps the text of an
 invalid module name, with the file name printed with every control character
-replaced with `?`. Invalid-name warnings come out in glob order, before the
+replaced with `?` (C1 characters only under a UTF-8 locale,
+[L5](technical-checks.md#l5-varcntrl)). Invalid-name warnings come out in glob order, before the
 sort, which affects only the order of those warning lines. The core loop only
 gains `LC_ALL=C`: core file names come with the release. Validating first needs no
 escaping of the names for the sort and no change of its separator.
@@ -1221,7 +1222,9 @@ Rules:
   A `case` range such as `[a-z]` is not enough by itself: on macOS bash 3.2
   under a UTF-8 locale it also accepts some upper-case and accented letters.
   The reference form below was verified on macOS and Alpine bash 3.2.57 and on
-  Debian bash 5.2.15 ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)).
+  Debian bash 5.2.15 ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)),
+  and the hub's copy on macOS `/bin/bash` 3.2.57 under `en_US.UTF-8`
+  ([L4](technical-checks.md#l4-d3-on-macos-with-the-hubs-name-checks)).
   [#388](https://github.com/darthjee/tingle/issues/388) makes this a rule of the
   specs: a bracket range in `[[ =~ ]]` goes through the libc regex and can follow
   locale collation, so the implementation must make it hold, with the explicit
@@ -1301,6 +1304,11 @@ command_path_is_safe() {
 `<name>` passes `module_name_is_valid` before it is used, so it holds no glob
 character and the quoted prefix is matched literally.
 
+An absent or `null` `path` reads as `""` (see the
+[map reading contract](#map-reading-contract)) and fails the rule, so a vendor
+command without a `path` skips its whole map with `unsafe path for '<name>'`.
+`path` is therefore required in a vendor map.
+
 Consequences:
 
 - Vendor code never points at `shell/`, `python/` or `node/`, never leaves the
@@ -1356,7 +1364,7 @@ status to the module with no wrapper process.
 
 | Condition | stderr line |
 |---|---|
-| invalid module name | `Warning: skipping command map '<file>': module name '<module>' is not valid.` (printed by the vendor loop before the sort, with every control character of `<file>` and `<module>` replaced with `?`) |
+| invalid module name | `Warning: skipping command map '<file>': module name '<module>' is not valid.` (printed by the vendor loop before the sort, with every control character of `<file>` and `<module>` replaced with `?`; C1 characters only under a UTF-8 locale, see [the two loops](loader.md#the-two-loops)) |
 | any other vendor defect | `Warning: skipping command map '<file>': <reason>.` |
 | core map invalid (exit 1) | `Error: failed to parse '<file>' as JSON.` |
 | no core map at all (exit 1) | `Error: no command mapping files found in <commands dir>` |
@@ -1499,9 +1507,12 @@ previous program on:
 That result held only within the raw NUL limitation below, which the pre-check
 now closes. The stricter program of
 [#388](https://github.com/darthjee/tingle/issues/388) was prototyped on `jq`
-1.8.1 and bash 3.2.57 only. Its tests must run the full matrix (`jq` 1.6,
-1.7.1, 1.8.1 and 1.8.2; bash 3.2 and 5.2) before the loader ships, and in
-particular check `index([$c])` on arrays on `jq` 1.6.
+1.8.1 and bash 3.2.57 only, and its full matrix was run with the implemented
+loader ([#393](https://github.com/darthjee/tingle/issues/393),
+[L](technical-checks.md#l-the-loader-run-393)): every reader row, feature probe
+and loader test passes on `jq` 1.6, 1.7.1, 1.8.1 and 1.8.2 with bash 3.2.57 and
+5.2.37, and on macOS with `jq` 1.7.1-apple and 1.8.1. `index([$c])` on arrays
+works on `jq` 1.6.
 
 `jq` 1.5, a stretch goal, is not supported. It fails R04, R05, R06, R07, R09,
 F1 and F2: its `-s` can run the program on only part of the input, so it accepts
@@ -2935,6 +2946,11 @@ so the harness runs in two lanes:
   (`[a-z]` under UTF-8) reproduces on macOS only: it is checked by hand on a Mac
   and recorded as such. The [`jq` 1.6 minimum](#minimum-jq-version) itself is
   not tested, since both lanes ship `jq` 1.7 or newer.
+- **Observed versions.** In the #393 run
+  ([L](technical-checks.md#l-the-loader-run-393)) the main lane was Debian 13
+  trixie with bash 5.2.37 and `jq` 1.7, and the bash 3.2 lane was Alpine with
+  bash 3.2.57 and `jq` 1.8.2. The main lane image does not provide glibc
+  `en_US.UTF-8`, so the tests that need it are skipped there.
 
 ### Isolation
 
@@ -3155,6 +3171,7 @@ In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
 | [D3: `[a-z]` under UTF-8](technical-checks.md#d3-a-z-under-a-utf-8-locale) | macOS, Alpine, Debian, under `C` and `en_US.UTF-8`. | PASS: reproduced on macOS bash 3.2.57 only. |
 | [D5: the stricter reader](technical-checks.md#d5-the-stricter-reader-against-todays-hub) | Debian: `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2. macOS: `jq` 1.7.1-apple, 1.8.1. | PASS: row 5 was incomplete and is widened. |
 | [D20: glob characters in a file name](technical-checks.md#d20-glob-characters-in-a-vendor-file-name) | macOS (`jq` 1.8.1), Alpine and Debian (`jq` 1.6). Newline probe: macOS and Debian. | DEVIATION: row 20 is confirmed; a newline in a file name still splits in the sort (row 23). |
+| [L: the loader run](technical-checks.md#l-the-loader-run-393) ([#393](https://github.com/darthjee/tingle/issues/393)) | Debian 13 trixie (bash 5.2.37) and Alpine (bash 3.2.57), `linux/arm64`, `jq` 1.6, 1.7.1, 1.8.1, 1.8.2. macOS (`/bin/bash` 3.2.57): `jq` 1.7.1-apple, 1.8.1. | PASS: the implemented loader and the #388 reader rows pass everywhere; D3 reproduces on macOS and the hub fixes it; C1 replacement in an invalid file name depends on the locale. |
 
 ## Deviations from #364
 
@@ -3181,8 +3198,8 @@ In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
 | 19 | (not stated) | Added clarifications: `install/module.sh` runs on bash 3.2; it refuses every map the loader rejects as invalid, and refuses the install when a core map cannot be read; a refusal reports on stderr and leaves even leftover staging folders untouched; a referenced `path` must be a regular file; the staging copy keeps file permissions; the staged folder is never moved into an existing one; `tingle module` installs into the folder of the running tingle; `list` reports findings even when the registry is empty; `remove` deletes no code when deleting the map fails. | Each is needed for a guarantee or a convention that the draft relies on. |
 | 20 | The sort expands the sorted names unquoted, with globbing on. | Sorting runs with globbing off. | A hand-placed file whose name holds glob characters (for example `a*.json`) lists other maps twice, so a valid module gets a collision warning; a name such as `[ab].json` can also drop out of the list. Re-checked: reproduced on macOS 26.3.1 arm64 bash 3.2.57 (`jq` 1.8.1), Alpine 3.22.8 amd64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 (both `jq` 1.6) ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name), [B](technical-checks.md#b-bash-primitives)). |
 | 21 | The test list. | Adds loader tests for deviations 2, 3 and 20, a `list` test for skipped maps and a `remove` test for invalid names. | They cover defects found in the draft's snippets, and behaviour the draft pins without a test. |
-| 22 | A file that does not parse or has trailing garbage produces no output at all (checked on `jq` 1.8.1). | Resolved by [#388](https://github.com/darthjee/tingle/issues/388): a file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, is refused on every version. `read_command_map` first runs the builtin `IFS= read -r -d '' _nul < "$1"` and prints nothing when it finds a NUL. No process is added, and the minimum `jq` stays 1.6. See [Minimum `jq` version](#minimum-jq-version). | Observed on Debian bookworm amd64 with `jq` 1.5, 1.6, 1.7.1 and 1.8.1, and on macOS arm64 with `jq` 1.7.1-apple and 1.8.1; `jq` 1.8.2 (Linux amd64) refused every probe ([R](technical-checks.md#r-reader-matrix), [D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub)). The pre-check was verified on bash 3.2.57; the matrix on `jq` 1.6, 1.7.1, 1.8.1, 1.8.2 and bash 3.2 and 5.2 is left to the implementation. |
-| 23 | The loader sorts the file names by piping them to `sort`, one per line. | Resolved by [#388](https://github.com/darthjee/tingle/issues/388): the vendor loop checks `module_name_is_valid` on every file name before the sort, warns about an invalid name (with control characters replaced with `?` in the file name) and drops it. A newline can no longer reach the sort, and nothing is read from the current working directory. Both loops also sort with `LC_ALL=C`. See [Precedence](#precedence) and [the two loops](loader.md#the-two-loops). | Reproduced with the sort of these specs on macOS 26.3.1 arm64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The `path` rule still confines what that map registers to `vendor/<name>/`, and only someone who can write to `commands/vendor/` can create such a file name. Verified for the fix on macOS bash 3.2.57 with `vendor/x<newline>evil.json`, `vendor/Bad.json` and a planted `./evil.json`: both invalid names are warned, `evil.json` is not read. Bash 5.2 is left to the implementation. |
+| 22 | A file that does not parse or has trailing garbage produces no output at all (checked on `jq` 1.8.1). | Resolved by [#388](https://github.com/darthjee/tingle/issues/388): a file that holds a raw NUL byte, which `jq` below 1.8.2 can accept, is refused on every version. `read_command_map` first runs the builtin `IFS= read -r -d '' _nul < "$1"` and prints nothing when it finds a NUL. No process is added, and the minimum `jq` stays 1.6. See [Minimum `jq` version](#minimum-jq-version). | Observed on Debian bookworm amd64 with `jq` 1.5, 1.6, 1.7.1 and 1.8.1, and on macOS arm64 with `jq` 1.7.1-apple and 1.8.1; `jq` 1.8.2 (Linux amd64) refused every probe ([R](technical-checks.md#r-reader-matrix), [D5](technical-checks.md#d5-the-stricter-reader-against-todays-hub)). The pre-check was verified on bash 3.2.57; the implementation ran the matrix (`jq` 1.6, 1.7.1, 1.8.1, 1.8.2; bash 3.2.57 and 5.2.37): X01 to X04 give no output everywhere ([L](technical-checks.md#l-the-loader-run-393)). |
+| 23 | The loader sorts the file names by piping them to `sort`, one per line. | Resolved by [#388](https://github.com/darthjee/tingle/issues/388): the vendor loop checks `module_name_is_valid` on every file name before the sort, warns about an invalid name (with control characters replaced with `?` in the file name) and drops it. A newline can no longer reach the sort, and nothing is read from the current working directory. Both loops also sort with `LC_ALL=C`. See [Precedence](#precedence) and [the two loops](loader.md#the-two-loops). | Reproduced with the sort of these specs on macOS 26.3.1 arm64 bash 3.2.57 and Debian bookworm amd64 bash 5.2.15 ([D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name)). The `path` rule still confines what that map registers to `vendor/<name>/`, and only someone who can write to `commands/vendor/` can create such a file name. Verified for the fix on macOS bash 3.2.57 with `vendor/x<newline>evil.json`, `vendor/Bad.json` and a planted `./evil.json`: both invalid names are warned, `evil.json` is not read. The implementation's test of the same case passes on bash 3.2.57 and 5.2.37 ([L1](technical-checks.md#l1-loader-tests-on-each-jq)). |
 
 ## Open questions
 

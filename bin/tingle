@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
 #
 # tingle - CLI hub that dispatches to the actual implementation scripts
-# registered in commands/*.json.
+# registered in the command maps.
+#
+# Two registries, loaded in this order by one map reader (read_command_map,
+# one jq process per map):
+#   - core maps, commands/*.json: a map that is not a valid command map is
+#     fatal (exit 1); the first file in byte order to define a name wins.
+#   - vendor (module) maps, commands/vendor/<module>.json: each map is
+#     registered whole or skipped whole with a warning on stderr. A vendor map
+#     never aborts the hub, never redefines a core command, another module's
+#     command or a hub verb, and every path must stay inside vendor/<module>/.
+#
+# Hub verbs: no argument, `help` or `--help` (general help), `--help <cmd>`,
+# `resolve <cmd>`, and the internal `commands` / `commands --status` (absent
+# from --help; used by bash completion and `tingle module list`). Anything
+# else is dispatched as `exec <root>/<path> run "$@"`.
+#
+# Must run on bash 3.2: parallel arrays only, and every possibly empty array
+# expansion is guarded for `set -u`.
 #
 set -euo pipefail
 
@@ -13,22 +30,18 @@ if ! command -v jq >/dev/null 2>&1; then
     exit 1
 fi
 
-shopt -s nullglob
-cmd_files=("$COMMANDS_DIR"/*.json)
-if [ ${#cmd_files[@]} -eq 0 ]; then
-    echo "Error: no command mapping files found in $COMMANDS_DIR" >&2
-    exit 1
-fi
-
-# Deterministic, alphabetical load order.
-IFS=$'\n' cmd_files=($(printf '%s\n' "${cmd_files[@]}" | sort)); unset IFS
-
 # Parallel arrays keyed by index (portable across bash versions; no
-# associative arrays required).
+# associative arrays required). command_modules holds the owner module of
+# each command, empty for a core command.
 command_names=()
 command_paths=()
 command_short_helps=()
 command_long_helps=()
+command_modules=()
+
+# Parallel arrays recording each skipped vendor map, for `commands --status`.
+skipped_modules=()
+skipped_reasons=()
 
 # Prints the index of $1 in command_names, or nothing if absent.
 find_command_index() {
@@ -42,41 +55,233 @@ find_command_index() {
     done
 }
 
-for cmd_file in "${cmd_files[@]}"; do
-    if ! jq empty "$cmd_file" >/dev/null 2>&1; then
-        echo "Error: failed to parse '$cmd_file' as JSON." >&2
-        exit 1
+# Name checks (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# whatever the caller's locale. install/module.sh holds a byte-identical copy.
+module_name_is_valid() {
+    local LC_ALL=C
+    case "$1" in
+        ''|[!a-z]*|*[!a-z0-9-]*) return 1 ;;
+    esac
+    return 0
+}
+
+command_name_is_valid() {
+    local LC_ALL=C
+    case "$1" in
+        ''|[!a-z]*|*[!a-z0-9_-]*) return 1 ;;
+        help|resolve|commands) return 1 ;;
+    esac
+    return 0
+}
+
+# The `path` rule for vendor commands (README, "The `path` rule").
+command_path_is_safe() {
+    local module="$1" path="$2"
+
+    case "$path" in
+        "vendor/$module/"?*) ;;
+        *) return 1 ;;
+    esac
+
+    case "/$path/" in
+        */../*|*//*) return 1 ;;
+    esac
+
+    return 0
+}
+
+# Map reading contract (README, "Map reading contract"): one jq process per
+# map, NUL-terminated fields: "ok", then name, path, short_help, long_help
+# for each command. No output at all for a file that is not a valid map.
+JQ_MAP_PROGRAM='
+  def isctl: . < 32 or (. >= 127 and . < 160);
+  def hasctl: explode | any(.[]; isctl);
+  def field($k): if has($k) and .[$k] != null then .[$k] else "" end;
+  def clean($keep): explode
+    | map(. as $c | if ($c | isctl) and ($keep | index([$c]) | not) then 63 else $c end)
+    | implode;
+  if length == 1 and (.[0] | type) == "object"
+     and all(.[0] | to_entries[];
+           (.key | hasctl | not)
+           and (.value | type) == "object"
+           and all(("path", "short_help", "long_help") as $k | .value | field($k); type == "string")
+           and (.value | field("path") | hasctl | not))
+  then
+    "ok",
+    (.[0] | to_entries[] | .key,
+      (.value | field("path"), (field("short_help") | clean([])), (field("long_help") | clean([9, 10]))))
+  else error("not a command map") end
+  | tostring + "\u0000"'
+
+read_command_map() {
+    local _nul
+    # A raw NUL byte: refuse the file whatever the jq version (deviation 22).
+    if IFS= read -r -d '' _nul < "$1"; then
+        return 0
     fi
+    jq -s -j "$JQ_MAP_PROGRAM" "$1" 2>/dev/null
+}
 
-    while IFS= read -r name; do
-        [ -z "$name" ] && continue
+# Appends one command to the parallel arrays. The only writer of them.
+append_command() {
+    local name="$1" path="$2" short_help="$3" long_help="$4" module="${5:-}"
 
-        existing_index="$(find_command_index "$name")"
-        if [ -n "$existing_index" ]; then
-            # First file to define a command name wins.
-            continue
+    [ -z "$short_help" ] && short_help="(no description)"
+    [ -z "$long_help" ] && long_help="(no description)"
+
+    command_names+=("$name")
+    command_paths+=("$path")
+    command_short_helps+=("$short_help")
+    command_long_helps+=("$long_help")
+    command_modules+=("$module")
+}
+
+# Registers one core map. Core maps keep today's rules: a map that is not a
+# valid command map is fatal, the first core file to define a name wins
+# silently, and names and paths are not validated.
+register_core_map() {
+    local cmd_file="$1" header name path short_help long_help
+
+    {
+        if ! IFS= read -r -d '' header || [ "$header" != "ok" ]; then
+            echo "Error: failed to parse '$cmd_file' as JSON." >&2
+            exit 1
         fi
 
-        path="$(jq -r --arg name "$name" '.[$name].path // ""' "$cmd_file")"
-        short_help="$(jq -r --arg name "$name" '.[$name].short_help // ""' "$cmd_file")"
-        long_help="$(jq -r --arg name "$name" '.[$name].long_help // ""' "$cmd_file")"
+        while IFS= read -r -d '' name \
+            && IFS= read -r -d '' path \
+            && IFS= read -r -d '' short_help \
+            && IFS= read -r -d '' long_help; do
+            [ -z "$name" ] && continue
+            # First core file to define a command name wins.
+            [ -n "$(find_command_index "$name")" ] && continue
+            append_command "$name" "$path" "$short_help" "$long_help"
+        done
+    } < <(read_command_map "$cmd_file")
+}
 
-        [ -z "$short_help" ] && short_help="(no description)"
-        [ -z "$long_help" ] && long_help="(no description)"
+# Registers one vendor map, whole or not at all. On the first defect it warns
+# on stderr, records the skip for `commands --status` and returns 0: a vendor
+# map never aborts the hub. The module name has already been validated.
+register_vendor_map() {
+    local cmd_file="$1" module header name path short_help long_help
+    local existing_index reason="" i
+    local -a names=() paths=() shorts=() longs=()
 
-        command_names+=("$name")
-        command_paths+=("$path")
-        command_short_helps+=("$short_help")
-        command_long_helps+=("$long_help")
-    done < <(jq -r 'keys_unsorted[]' "$cmd_file")
+    # The vendor loop has already checked the module name.
+    module="${cmd_file##*/}"
+    module="${module%.json}"
+
+    {
+        if ! IFS= read -r -d '' header || [ "$header" != "ok" ]; then
+            reason="not a valid command map"
+        fi
+
+        while [ -z "$reason" ] \
+            && IFS= read -r -d '' name \
+            && IFS= read -r -d '' path \
+            && IFS= read -r -d '' short_help \
+            && IFS= read -r -d '' long_help; do
+            if ! command_name_is_valid "$name"; then
+                reason="invalid or reserved command name '$name'"
+            elif existing_index="$(find_command_index "$name")" && [ -n "$existing_index" ]; then
+                if [ "$existing_index" -lt "$core_count" ]; then
+                    reason="redefines core command '$name'"
+                else
+                    reason="redefines module command '$name'"
+                fi
+            elif ! command_path_is_safe "$module" "$path"; then
+                reason="unsafe path for '$name'"
+            else
+                names+=("$name"); paths+=("$path")
+                shorts+=("$short_help"); longs+=("$long_help")
+            fi
+        done
+    } < <(read_command_map "$cmd_file")
+
+    if [ -z "$reason" ] && [ ${#names[@]} -eq 0 ]; then
+        reason="declares no commands"
+    fi
+
+    if [ -n "$reason" ]; then
+        echo "Warning: skipping command map '$cmd_file': $reason." >&2
+        # Recorded for `commands --status`, with the reason exactly as warned.
+        skipped_modules+=("$module")
+        skipped_reasons+=("$reason")
+        return 0
+    fi
+
+    for i in "${!names[@]}"; do
+        append_command "${names[$i]}" "${paths[$i]}" "${shorts[$i]}" "${longs[$i]}" "$module"
+    done
+}
+
+# Two loops: every core map (commands/*.json) loads before any vendor map
+# (commands/vendor/*.json). Precedence is loop order, not file name order.
+shopt -s nullglob
+core_files=("$COMMANDS_DIR"/*.json)
+vendor_candidates=("$COMMANDS_DIR"/vendor/*.json)
+shopt -u nullglob
+
+if [ ${#core_files[@]} -eq 0 ]; then
+    echo "Error: no command mapping files found in $COMMANDS_DIR" >&2
+    exit 1
+fi
+
+# Vendor file names: an invalid module name is warned about and dropped before
+# the sort, so no name that holds a newline ever reaches it.
+vendor_files=()
+for cmd_file in ${vendor_candidates[@]+"${vendor_candidates[@]}"}; do
+    module="${cmd_file##*/}"
+    module="${module%.json}"
+    if module_name_is_valid "$module"; then
+        vendor_files+=("$cmd_file")
+    else
+        # The file name is printed with every control character replaced with ?.
+        echo "Warning: skipping command map '${cmd_file//[[:cntrl:]]/?}': module name '${module//[[:cntrl:]]/?}' is not valid." >&2
+        # Recorded for `commands --status`: the sanitized stem and the reason.
+        skipped_modules+=("${module//[[:cntrl:]]/?}")
+        skipped_reasons+=("module name '${module//[[:cntrl:]]/?}' is not valid")
+    fi
 done
 
+# Deterministic order: byte order of the file names, in every locale.
+# set -f keeps the file names from being globbed again.
+set -f
+IFS=$'\n' core_files=($(printf '%s\n' "${core_files[@]}" | LC_ALL=C sort))
+IFS=$'\n' vendor_files=($(printf '%s\n' ${vendor_files[@]+"${vendor_files[@]}"} | LC_ALL=C sort))
+unset IFS
+set +f
+
+for cmd_file in "${core_files[@]}"; do
+    register_core_map "$cmd_file"
+done
+
+# Indices below core_count are core commands; the rest are vendor commands.
+core_count=${#command_names[@]}
+
+for cmd_file in ${vendor_files[@]+"${vendor_files[@]}"}; do
+    register_vendor_map "$cmd_file"
+done
+
+# Prints the core commands under "Commands:" and, only when a vendor command
+# is registered, a blank line, "Modules:" and the vendor commands. With no
+# vendor command the output is the same as before module support.
 print_commands_list() {
-    echo "Commands:"
     local i
+    echo "Commands:"
     for i in "${!command_names[@]}"; do
+        [ "$i" -lt "$core_count" ] || continue
         printf "  %-13s %s\n" "${command_names[$i]}" "${command_short_helps[$i]}"
     done
+    if [ ${#command_names[@]} -gt "$core_count" ]; then
+        echo
+        echo "Modules:"
+        for i in "${!command_names[@]}"; do
+            [ "$i" -ge "$core_count" ] || continue
+            printf "  %-13s %s\n" "${command_names[$i]}" "${command_short_helps[$i]}"
+        done
+    fi
 }
 
 print_general_help() {
@@ -118,6 +323,27 @@ if [ "$1" = "resolve" ] && [ $# -eq 2 ]; then
         command_not_found "$command_name"
     fi
     echo "$TINGLE_FOLDER/${command_paths[$index]}"
+    exit 0
+fi
+
+# Internal verb (absent from --help): the registered command names, one per
+# line, core then vendor. Used by bash completion.
+if [ "$1" = "commands" ] && [ $# -eq 1 ]; then
+    printf '%s\n' ${command_names[@]+"${command_names[@]}"}
+    exit 0
+fi
+
+# Internal verb (absent from --help): one tab-separated record per registered
+# vendor command and per skipped vendor map. Used by `tingle module list`.
+if [ "$1" = "commands" ] && [ "${2:-}" = "--status" ] && [ $# -eq 2 ]; then
+    for i in "${!command_names[@]}"; do
+        [ "$i" -ge "$core_count" ] || continue
+        printf 'command\t%s\t%s\t%s\n' "${command_modules[$i]}" \
+            "${command_names[$i]}" "${command_short_helps[$i]}"
+    done
+    for i in ${skipped_modules[@]+"${!skipped_modules[@]}"}; do
+        printf 'skipped\t%s\t%s\n' "${skipped_modules[$i]}" "${skipped_reasons[$i]}"
+    done
     exit 0
 fi
 

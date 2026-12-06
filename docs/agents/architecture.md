@@ -507,6 +507,79 @@ Callable entry points intended to be placed on `PATH`. Each file here is a
 thin wrapper that dispatches to the actual implementation in `shell/`,
 `python/`, or `node/` — this is the only folder users should invoke directly.
 
+#### Command registries
+
+`bin/tingle` (the hub) is the only loader: it alone decides which commands
+are registered. It loads two registries, each made of JSON command maps.
+Every key of a map is a command name, and every value is an object with
+optional string `path`, `short_help` and `long_help` (absent or `null` reads
+as `""`; an empty help text shows as `(no description)`). Unknown extra keys
+are ignored. The normative text is the
+[module spec](specs/module/README.md) and its [loader spec](specs/module/loader.md).
+
+- **Core registry**, `commands/*.json`. Shipped in the release, owned by
+  `cli`. A core map that is not a valid command map is **fatal**: the hub
+  prints `Error: failed to parse '<file>' as JSON.` and exits 1. No core map
+  at all is fatal too. Core names and paths are not validated at load.
+- **Vendor registry**, `commands/vendor/<module>.json`. One map per module,
+  git-ignored, with the module's code under `vendor/<module>/` (also
+  git-ignored). A vendor map **fails open**: on its first defect the whole
+  map is skipped with one warning on stderr
+  (`Warning: skipping command map '<file>': <reason>.`), and the hub goes
+  on. A vendor map never aborts the hub and is registered whole or not at
+  all. A skipped map warns on every invocation and never changes the exit
+  status.
+- **Precedence is loop order.** All core maps load first, then all vendor
+  maps. Each loop reads its files in byte order of the file names
+  (`LC_ALL=C sort`). Between core maps the first file to define a name wins,
+  silently. A vendor map that redefines a core command or another module's
+  command is skipped whole. A skipped map claims no name, so a later map may
+  register a name only the skipped map declared.
+- **Names.** A vendor file name must be a valid module name
+  (`[a-z][a-z0-9-]*`). A vendor command name must be `[a-z][a-z0-9_-]*` and
+  must not be a hub verb (`help`, `resolve`, `commands`). Both checks match
+  ASCII only, whatever the caller's locale (`local LC_ALL=C`).
+- **The `path` rule.** A vendor command's `path` must start with
+  `vendor/<module>/` followed by at least one character, and must hold no
+  `..` component and no `//`. An absent or `null` `path` reads as `""` and
+  fails the rule, so `path` is effectively required in a vendor map (the map
+  is skipped with `unsafe path for '<name>'`). The rule checks the text only;
+  the hub never stats a vendor file.
+- **One reader.** Every map is read by `read_command_map`: one `jq -s -j`
+  process per map file, with NUL-terminated fields. A control character in a
+  command name or `path`, a non-object command value or a non-string field
+  makes the map not valid. Control characters in the help texts become `?`
+  (`long_help` keeps newlines and tabs). A raw NUL byte in the file refuses
+  it on every `jq` version. The minimum `jq` is 1.6.
+- **bash 3.2.** The hub keeps parallel arrays (`command_names`,
+  `command_paths`, `command_short_helps`, `command_long_helps`,
+  `command_modules`, plus `skipped_modules` and `skipped_reasons`), no
+  associative array, and guards every possibly empty `"${arr[@]}"` expansion
+  for `set -u`.
+- **Help.** `--help` lists the core commands under `Commands:`. Only when a
+  vendor command is registered does it add a blank line, `Modules:` and the
+  vendor commands. With no vendor command the output is byte-for-byte the
+  same as before module support.
+- **Internal verbs.** Absent from `--help`, and not command names:
+  - `tingle commands` (sole argument) prints the registered names, one per
+    line, core then vendor. Bash completion uses it.
+  - `tingle commands --status` (exactly these two arguments) prints one
+    tab-separated record per registered vendor command
+    (`command<TAB><module><TAB><name><TAB><short_help>`) and per skipped
+    vendor map (`skipped<TAB><module><TAB><reason>`), and exits 0. It is the
+    internal interface of `tingle module list`, which never re-validates a
+    map or parses stderr.
+- **Dispatch.** Core and vendor commands share one code path:
+  `exec "<root>/<path>" run "$@"`. The hub never observes the command's
+  outcome. A missing or non-executable vendor `path` fails at `exec` with
+  the shell's own error and a non-zero status.
+- **Frozen `run` and `complete` contract.** The flow-verb contract of the
+  [command entrypoint convention](#command-entrypoint-convention) (`run` or
+  `complete` as the first argument, the rest of argv unchanged) is public API
+  for vendor commands and must not change. It is a hub-to-entry-point
+  contract: running another module's entry point directly is unsupported; a
+  module calls other commands through `tingle` on `PATH`.
+
 ### `install/`
 
 The install and update scripts, packaged in the release zip:
@@ -619,8 +692,12 @@ Holds the bash completion scripts for `tingle`:
 - `completions/tingle.bash` — central hub, sourced from `~/.bashrc` by
   `tingle install`. Sources the two files below and registers the
   `complete -F` dispatcher for the `tingle` command.
-- `completions/bash/tingle.sh` — level-one completion: command names (reads
-  `commands/*.json`).
+- `completions/bash/tingle.sh` — level-one completion: command names. It
+  loads no map itself: it runs `bin/tingle commands 2>/dev/null` and feeds
+  the names to `compgen`, so it suggests exactly the core and vendor
+  commands the hub registers, never a skipped vendor map, and no loader
+  warning reaches the terminal. When the hub exits non-zero, it suggests
+  nothing.
 - `completions/bash/commands.sh` — level-two completion: command-specific
   arguments. Delegates to a command's own `completion.<ext>` via
   `tingle resolve <cmd>` when one exists, or falls back to native

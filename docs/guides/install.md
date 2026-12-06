@@ -12,8 +12,8 @@ tingle's bash completion script, so you can run `tingle` from anywhere and use
 ## Prerequisites
 
 - `bash`.
-- `jq`, which `bin/tingle` needs to run (and which the completion script
-  uses too).
+- `jq` 1.6 or newer, which `bin/tingle` needs to run (and which the
+  completion script uses too, through `bin/tingle`).
 
 ## Supported shells
 

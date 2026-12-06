@@ -34,12 +34,28 @@ class ShellEnv:
 
 
 def build_template(destination: Path) -> Path:
-    """Copy the release allowlist from the repository into ``destination``."""
+    """Copy the release allowlist from the repository into ``destination``.
+
+    ``commands/vendor/`` is not copied (see ``_ignore_vendor_maps``).
+    """
     source = repo_root()
     destination.mkdir(parents=True, exist_ok=True)
     for name in RELEASE_ALLOWLIST:
-        shutil.copytree(source / name, destination / name, symlinks=True)
+        shutil.copytree(
+            source / name, destination / name, symlinks=True, ignore=_ignore_vendor_maps
+        )
     return destination
+
+
+def _ignore_vendor_maps(directory, names):
+    """Leave out ``commands/vendor/``: hand-placed maps of the checkout are never copied.
+
+    A developer checkout may hold git-ignored vendor maps; the template must
+    hold only what a release ships, so tests start without any module.
+    """
+    if Path(directory).name == "commands" and Path(directory).parent == repo_root():
+        return [name for name in names if name == "vendor"]
+    return []
 
 
 def make_writable(path: Path) -> None:

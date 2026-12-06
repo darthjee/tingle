@@ -38,7 +38,10 @@ and runs on bash 3.2. A second pair of parallel arrays, `skipped_modules` and
 [`commands --status`](#commands---status)
 ([#390](https://github.com/darthjee/tingle/issues/390)). With `set -u`, bash 3.2 fails on the expansion of an empty
 array ([D2](technical-checks.md#d2-set--u-and-empty-arrays)), so no expansion
-of a possibly empty array may abort the hub.
+of a possibly empty array may abort the hub. Only `"${arr[@]}"` and
+`"${arr[*]}"` abort there; `${#arr[@]}` and `"${!arr[@]}"` are safe on an empty
+array ([D2](technical-checks.md#d2-set--u-and-empty-arrays),
+[L](technical-checks.md#notes-from-the-run)).
 
 The loader, `--help` and completion **never read or hash** a module's
 [integrity record](README.md#integrity-record),
@@ -118,8 +121,12 @@ done
   nothing is ever read from the current working directory. The invalid name is
   the only text in a loader warning that can hold a control character, so the
   file name (and the module name) is printed with every control character
-  replaced with `?`. The warnings of invalid names come out before the sort, in
-  glob order. This is the only module-name check of the loader:
+  replaced with `?`. C0 characters and DEL are replaced in every locale; C1
+  characters (U+0080 to U+009F) are replaced only under a UTF-8 locale. Under
+  `C` or `POSIX`, or when the caller's locale is not installed, they reach the
+  warning and the `commands --status` record unreplaced; the map is still
+  dropped ([L5](technical-checks.md#l5-varcntrl)). The warnings of invalid
+  names come out before the sort, in glob order. This is the only module-name check of the loader:
   [`register_vendor_map`](#register_vendor_map) receives valid names only. The
   core loop only gains `LC_ALL=C`, because core file names come with the
   release.
@@ -130,7 +137,7 @@ done
   and neither glob matches a name that starts with `.`, so a staged
   `.<name>.json.tingle-new` is never loaded.
 
-This block was checked on bash 3.2.57 and 5.2.15: see
+This block was checked on bash 3.2.57 and 5.2.15 for #368: see
 [B](technical-checks.md#b-bash-primitives) (the sort with and without `set -f`),
 [D2](technical-checks.md#d2-set--u-and-empty-arrays) (empty arrays),
 [D20](technical-checks.md#d20-glob-characters-in-a-vendor-file-name) (odd file
@@ -140,10 +147,12 @@ verified in the prototype of
 [#388](https://github.com/darthjee/tingle/issues/388) (macOS bash 3.2.57, with
 `vendor/x<newline>evil.json`, `vendor/Bad.json` and a planted `./evil.json`: both
 invalid names warned as `vendor/x?evil.json`, `evil.json` not read, valid names
-in the order `a-b a a0 ab b`). The exact spelling of the control-character
-replacement (`${var//[[:cntrl:]]/?}` above) was **not** checked: it must be
-verified on bash 3.2 and 5.2, under a UTF-8 locale too, when the loader is
-written, and replaced by an equivalent form if it fails.
+in the order `a-b a a0 ab b`). The implemented loader was run on bash 3.2.57
+and 5.2.37 ([L](technical-checks.md#l-the-loader-run-393)). The spelling of the
+control-character replacement (`${var//[[:cntrl:]]/?}` above) was checked there
+on bash 3.2.57, 5.2.37 and 5.3.9 under UTF-8 locales, and under `C`
+([L5](technical-checks.md#l5-varcntrl)): it works as written, with the C1
+limitation above.
 
 The [naming checks](README.md#naming) match ASCII only, whatever the locale, so
 a bracket range in them must not follow the locale's collation. The loader
@@ -476,9 +485,11 @@ command or a module.
   arguments are unchanged and the command's exit status is the hub's.
 - When a vendor command's `path` is missing or not executable, the hub `exec`s
   it as usual. The shell prints its own error naming the path, and the status is
-  the shell's: 126 or 127, depending on the bash version (a missing file gives
-  126 on bash 3.2 and 127 on bash 5). The hub does not stat `path` before
-  dispatch: no pre-`exec` check and no tingle-specific message.
+  the shell's, non-zero, and depends on the bash version: a missing file gave 1
+  on macOS `/bin/bash` 3.2.57 (as a missing core path did before the loader)
+  and 127 on bash 5.2 ([L](technical-checks.md#notes-from-the-run)). The hub
+  does not stat `path` before dispatch: no pre-`exec` check and no
+  tingle-specific message.
   [`tingle module list`](module-list.md#findings) reports the state as
   **Missing file**. The hub keeps no record of a dispatched command's outcome
   ([#377](https://github.com/darthjee/tingle/issues/377)). See
@@ -518,7 +529,7 @@ file: 3 `jq` calls with the released maps, against 6 today
 | Two core maps define a name | The first file in sort order wins, silently. |
 | Two vendor maps define a name | The first map keeps it; the second is skipped whole, with its other commands. |
 | Vendor map redefines a core command | Skipped whole, including its non-colliding commands. |
-| Vendor `path` empty, absolute, with `..` or `//`, or outside `vendor/<module>/` | The whole map is skipped. |
+| Vendor `path` absent, `null`, empty, absolute, with `..` or `//`, or outside `vendor/<module>/` | The whole map is skipped (`unsafe path for '<name>'`): absent and `null` read as `""`, so `path` is required in a vendor map. |
 | Vendor `path` inside another module's folder | The whole map is skipped. |
 | Invalid vendor map file name, for example `My_Mod.json` | Skipped whole with a warning. |
 | Vendor map not valid JSON, not an object, empty object, or with an empty-string key | Skipped whole with a warning. |
@@ -536,6 +547,7 @@ file: 3 `jq` calls with the released maps, against 6 today
 | Unknown extra key in a command object | Ignored. |
 | Map file holds a raw NUL byte | The map is not valid, on every `jq` version. |
 | Vendor file name that holds a newline, for example `x<newline>evil.json` | Warned about (file name shown with `?`) and dropped before the sort; nothing is read from the current working directory. |
+| Vendor file name that holds a C1 character | Warned about and dropped. The C1 character is shown as `?` under a UTF-8 locale, and unreplaced under `C` or `POSIX`. |
 | Collision between two vendor maps under glibc `en_US.UTF-8` | The same winner as under `LC_ALL=C`: the first map in byte order of the file names. |
 | No core map | Exit 1 with "no command mapping files found". |
 
@@ -575,16 +587,18 @@ Registration:
   (added by these specs). The defect it guards against reproduces on macOS
   bash 3.2, not on Alpine bash 3.2
   ([D3](technical-checks.md#d3-a-z-under-a-utf-8-locale)), so the test is only
-  meaningful on macOS or a system with a similar collation.
+  meaningful on macOS or a system with a similar collation. It passed on macOS
+  `/bin/bash` 3.2.57 under `en_US.UTF-8`, and the defect reproduced there
+  without `LC_ALL=C` ([L4](technical-checks.md#l4-d3-on-macos-with-the-hubs-name-checks)).
 - A vendor file name holding glob characters does not change how other maps
   load (added by these specs).
 
 Map reading edge cases
 ([#388](https://github.com/darthjee/tingle/issues/388)). The reader rows run on
 `jq` 1.6, 1.7.1, 1.8.1 and 1.8.2, and the shell cases on bash 3.2 and 5.2. The
-prototypes were checked on `jq` 1.8.1 and bash 3.2.57 only, so none of this
-matrix has been run yet; in particular, `index([$c])` on arrays must be checked
-on `jq` 1.6.
+matrix was run for #393: every row and test passes on `jq` 1.6, 1.7.1, 1.8.1 and
+1.8.2 with bash 3.2.57 and 5.2.37, and `index([$c])` on arrays works on `jq` 1.6
+([L](technical-checks.md#l-the-loader-run-393)).
 
 - `\u0000` in a command name, in `path`, in `short_help` and in `long_help`:
   the first two refuse the map, the other two give `?`.
@@ -643,8 +657,8 @@ Help, verbs, dispatch and `resolve`:
 - A vendor command that exits with status N makes `tingle <cmd>` exit with N,
   and the run creates no file under the install root.
 - A vendor command whose `path` is missing exits non-zero, and stderr names the
-  path. The test does not pin 126 or 127, because the status depends on the bash
-  version.
+  path. The test does not pin the status, because it depends on the bash
+  version (1 on macOS bash 3.2.57, 127 on bash 5.2).
 
 Completion:
 
