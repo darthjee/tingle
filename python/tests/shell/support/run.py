@@ -59,3 +59,8 @@ def call_fn(
         *map(str, args),
     ]
     return _run(command, layout, env, timeout, cwd)
+
+
+def run_script(layout, script, *args, env=None, timeout=DEFAULT_TIMEOUT, cwd=None) -> Result:
+    """Run the executable ``script`` directly with ``args``, in the sandbox."""
+    return _run([str(script), *map(str, args)], layout, env, timeout, cwd)

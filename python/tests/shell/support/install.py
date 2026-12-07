@@ -24,3 +24,36 @@ def notice(source) -> str:
 def installed_line(name: str = "hello", commands=None) -> str:
     """Return the success line of a ``--path`` install."""
     return f"Installed {name} from path (commands: {', '.join(commands or [name])})\n"
+
+
+# Usage texts of ``tingle module`` (README "Usage errors and help"), as main.sh prints them.
+MODULE_PREFIX = "tingle module: "
+INSTALL_USAGE = ["usage: tingle module install [--check] [--replace [--force]] --path <dir>"]
+INSTALL_HELP = [
+    *INSTALL_USAGE,
+    "",
+    "Options:",
+    "    --path <dir>  Install the module from the local directory <dir>",
+    "    --check       Dry run: print what would happen, write nothing",
+    "    --replace     Replace an installed module of the same name",
+    "    --force       With --replace: go ahead over local edits to the module",
+    "    --help        Print this help and exit",
+]
+MODULE_USAGE = [
+    "usage: tingle module <subcommand> [<args>]",
+    "",
+    "Subcommands:",
+    "    install    Install a module (extra commands) from a local directory",
+    "",
+    "Run tingle module <subcommand> --help for its options.",
+]
+
+
+def install_usage_error(text: str) -> list[str]:
+    """Return the stderr lines of an ``install`` usage error: the message, then the usage."""
+    return [msg(text), *INSTALL_USAGE]
+
+
+def module_usage_error(text: str) -> list[str]:
+    """Return the stderr lines of a subcommand-level usage error: the message, then the usage."""
+    return [MODULE_PREFIX + text, *MODULE_USAGE]

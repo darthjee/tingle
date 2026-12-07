@@ -26,6 +26,37 @@ host integration (git, ssh, kube and aws config, the SSH agent, and
 `docker_run stdin -- sed ...`. See
 [tingle-linux-image.md](tingle-linux-image.md#shell-host-integration).
 
+`shell/module/` holds `tingle module`, the core command that manages modules
+(see [Command registries](#command-registries) and
+[Module trust model](#module-trust-model)). Only the `install` subcommand
+exists for now (`tingle module install [--check] [--replace [--force]] --path
+<dir>`); `list`, `remove`, `check`, `show`, `refresh` and `source` are unknown
+subcommands (usage error, status 2) until their own issues add them, with no
+stubs.
+
+- `shell/module/main.sh`: the flow-verb dispatcher (`run`, `complete`), as in
+  `shell/linux/main.sh`. For `run` it owns **all** parsing: the subcommand
+  level, `--help` (status 0), `install`'s flags and every usage error (status
+  2, messages `tingle module: <message>` or `tingle module install:
+  <message>` followed by the usage lines, on stderr). Echoed user words go
+  through a local copy of `module_sanitize`, since `main.sh` never sources
+  `install/module.sh`. A bare argument (a name or a URL) is refused with
+  `install by name is not supported yet`. On a valid call it `exec`s the
+  executor with a canonical argv.
+- `shell/module/executor.sh`: a thin call into `install/module.sh`,
+  `executor.sh install <check> <replace> <force> <dir>` (each flag `0` or `1`,
+  `<dir>` the raw `--path` value). It validates nothing: it derives the
+  install root from its own folder (as `shell/update/executor.sh` does),
+  sources `install/module.sh`, sets `MODULE_DRY_RUN`, `MODULE_REPLACE`,
+  `MODULE_FORCE` and `MODULE_ORIGIN=path`, and calls `module_install_main`,
+  which runs the guard chain and the write procedure, prints the `--path`
+  trust notice, and exits 0 or 1.
+- `shell/module/completion.sh`: called as `main.sh complete <words...>
+  <cur>`. It offers `install` at the subcommand level, then `install`'s flags
+  (`--force` only once `--replace` is committed, no flag twice) and
+  `__tingle_files__` after `--path`. It inspects only committed words, never
+  runs module code, and always exits 0.
+
 ### `python/`
 
 Python scripts. Best fit for tasks needing richer data manipulation, parsing,
@@ -635,9 +666,9 @@ module write paths (`tingle module install`, and later `remove`). It lives in
 - **Callers.** `install/update.sh` (busy text
   `installer.sh: another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
   then a line saying to remove the lock by hand when no tingle operation is
-  running) and `install/module.sh`. `module.sh` has no command calling it yet:
-  `tingle module install`
-  ([#395](https://github.com/darthjee/tingle/issues/395)) is the first.
+  running) and `install/module.sh`, which `tingle module install`
+  ([#395](https://github.com/darthjee/tingle/issues/395)) calls through
+  `shell/module/executor.sh`.
 - **External tools.** `lock.sh` and `module.sh` call `mv`, `cp` and `rm`
   through `PATH`, never as absolute paths, so the shell test harness can
   inject failures and signals with `PATH` shims.
@@ -735,6 +766,58 @@ Env vars:
 | `TINGLE_SIGNING_KEY` | `scripts/release_cli.sh sign` | Path of the private signing key. Release-time only. |
 | `TINGLE_SIGNING_PUBLIC_KEY` | `scripts/release_cli.sh sign`, `publish` | Public key file the new `.sig` is checked against (default `install/release_key.pub`; the previous key for a rotation release). Release-time only. |
 | `TINGLE_VERIFIED_RELEASE_KEY` | `installer.sh`, `update.sh` (set by `bootstrap.sh` and by `tingle update`) | The key line to pin, vouched for by a verified signature: on a first install, the key `bootstrap.sh` verified the zip with; on `tingle update`, the first pin or the rotated key (unset keeps the old pin). Written as the `release_key` pin; must be an `ssh-ed25519` line. |
+
+### Module trust model
+
+A module is code that the user chooses to run. The normative text is the
+[module spec](specs/module/README.md#trust-model) (*Trust model*, *Curation*
+and *Trust notices*); this section is the lasting summary.
+
+- **Full trust.** Installing a module means trusting it completely. The hub
+  `exec`s a module's entry point as the invoking user, with that user's
+  permissions: no sandbox, no capability restriction and no review at install
+  time. A module can do anything its user can, including running `docker`.
+- **Layout rules are not a security boundary.** The [`path`
+  rule](#command-registries), the refusal of symlinks under `vendor/`, the
+  command-name rule and core-wins precedence keep the layout consistent: they
+  stop a module from taking over a core command or another module by accident
+  or by name. They do not protect against a malicious module.
+- **Consequences.** Install a module only from a place you would trust to run
+  a script on your machine. Whoever can write an install root's
+  `commands/vendor/` and `vendor/` can run code as every user of that install,
+  so on a shared install those folders must be writable only by the users
+  trusted to install modules for everyone. tingle checks no signatures on
+  modules.
+- **Curation.** Only tingle's default source (not implemented yet) is curated,
+  and the promise is narrow: its modules are part of tingle, written and
+  maintained by the tingle author, released with tingle and changed only
+  through the repository's normal code review. They are not independently
+  audited and run with the user's full permissions like any other module.
+  Modules from another source or from `--path` carry no promise from tingle.
+  Docs never describe default-source modules as *verified*, *safe*,
+  *approved* or *audited*: say "maintained by the tingle author". There is no
+  revocation channel: a broken version is fixed by a new release, and
+  installed copies are never removed, disabled or flagged by tingle.
+- **Trust notices.** Notices, never prompts: they go to stderr, ask for no
+  confirmation and change neither stdout nor the exit status. The text is
+  `<source or path> is not maintained by tingle; installing from it means
+  trusting it to run code as you.`
+  - `tingle module install --path <dir>` prints it on **every** run, `--check`
+    included, with `<dir>` sanitized. `module_install_main` in
+    `install/module.sh` prints it.
+  - `tingle module source add`
+    ([#400](https://github.com/darthjee/tingle/issues/400)) will print it once,
+    when a source is added. Not implemented yet.
+  - Installing from the default source, or from a source already added, prints
+    no notice.
+- **Recorded origin.** The install writes the module's origin (`default`,
+  `<source name>` or `path`; only `path` exists for now) as the `source` field
+  of `vendor/<name>/.tingle-integrity.json`. That record is written by tingle,
+  apart from the author-written `module.json`, so a module cannot forge its
+  origin; a `source` key in `module.json` is ignored. `tingle module list`
+  ([#396](https://github.com/darthjee/tingle/issues/396)) shows the recorded
+  origin. The record serves drift detection, not tamper resistance: whoever
+  can write `vendor/` can rewrite it too.
 
 ### `completions/`
 

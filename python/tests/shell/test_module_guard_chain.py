@@ -645,7 +645,9 @@ def test_refused_replacement_leaves_the_old_module(
 # --- check 3: reserved module name ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["update", "install", "linux", "help", "resolve", "commands"])
+@pytest.mark.parametrize(
+    "name", ["update", "install", "linux", "module", "help", "resolve", "commands"]
+)
 @pytest.mark.parametrize("check", [False, True], ids=["real", "check"])
 def test_reserved_module_name_is_refused(make_source, refused, name, check):
     """A core command name or a hub verb as the module name: reserved."""
