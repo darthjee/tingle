@@ -334,9 +334,12 @@ def test_update_refuses_a_live_lock(kit):
     result = kit.update(TARGET)
 
     assert result.code == 1
-    assert result.stderr.splitlines()[-2:] == [
+    busy = (
         f"installer.sh: another tingle operation on '{target}' is in progress "
-        f"(pid {os.getpid()} holds '{lock}'); nothing was changed",
+        f"(pid {os.getpid()} holds '{lock}'); nothing was changed"
+    )
+    assert result.stderr.splitlines()[-2:] == [
+        busy,
         f"installer.sh: if no tingle operation is running, remove '{lock}' by hand",
     ]
     assert kit.tingle_json()["version"] == INSTALLED
