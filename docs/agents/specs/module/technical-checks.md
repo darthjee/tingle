@@ -16,11 +16,14 @@ MIN_JQ=1.6
 | D5 | PASS (row 5 is incomplete, see note) |
 | D20 | DEVIATION (glob claim confirmed; a newline in a file name breaks the same guarantee) |
 | L | PASS (the #393 run of the implemented loader: `jq` 1.6 to 1.8.2 on bash 3.2.57 and 5.2.37) |
+| M | PASS (the #394 run of the install guard chain tests: `jq` 1.6 to 1.8.2 on bash 3.2.57 and 5.2.37; one expected failure pinned a lock race, fixed afterwards) |
 
 The sections up to D20 record the #368 checks, run on a prototype before
 [#388](https://github.com/darthjee/tingle/issues/388) changed the map reading
 program. [L](#l-the-loader-run-393) records the run of the implemented loader
-([#393](https://github.com/darthjee/tingle/issues/393)).
+([#393](https://github.com/darthjee/tingle/issues/393)), and
+[M](#m-the-install-guard-chain-run-394) the run of the install guard chain
+tests ([#394](https://github.com/darthjee/tingle/issues/394)).
 
 ## Shared setup
 
@@ -1578,5 +1581,69 @@ The spelling works and needs no change.
 - **No `path` in a vendor command.** An absent or `null` `path` reads as `""`
   and fails `command_path_is_safe`, so the map is skipped with
   `unsafe path for '<name>'`: `path` is effectively required in a vendor map.
+
+Verdict: PASS
+
+## M: the install guard chain run (#394)
+
+This section records the one-off run made for the install guard chain
+([#394](https://github.com/darthjee/tingle/issues/394)): the tests of
+`install/lock.sh` and `install/module.sh`, run on each `jq`, as
+[L1](#l1-loader-tests-on-each-jq) did for the loader. No `jq` binary and no
+matrix CI job were committed: CI runs the two lanes with their stock `jq`.
+
+Environment:
+
+- Host: macOS 26.3.1 arm64, Docker Desktop, `linux/arm64` containers.
+- Main lane image: Debian, bash 5.2.37(1), `aarch64-unknown-linux-gnu`.
+- bash 3.2 lane image: Alpine, bash 3.2.57(1), `aarch64-unknown-linux-musl`.
+- `jq` binaries: official static GitHub release binaries, bound over
+  `/usr/local/bin/jq`, each version confirmed with `jq --version`. 1.7.1,
+  1.8.1 and 1.8.2 as `linux-arm64`, checked against the release
+  `sha256sum.txt`. 1.6 only as `amd64` (`jq-linux64`, SHA-256
+  `af986793…124c44`, the binary of the #368 and #393 runs), run under
+  emulation.
+- macOS native: `/bin/bash` 3.2.57(1) `arm64-apple-darwin25`, `/usr/bin/jq`
+  1.7.1-apple, pytest 8.3.4. Homebrew `jq` 1.8.1 was not used: the harness's
+  `PATH` does not include `/opt/homebrew/bin`.
+
+| Check | Verdict |
+|---|---|
+| M1 install guard chain tests on each `jq` | PASS (one expected failure, see below) |
+
+### M1: install guard chain tests on each `jq`
+
+The test files added by #394 (`test_module_interface`, `test_lock`,
+`test_module_guard_chain`, `test_module_write`, `test_module_replace`) and
+`test_loader_updater_release.py::test_release_zip_ships_the_module_libraries`
+ran with `--no-cov -p no:cacheprovider`, with each `jq` bound over
+`/usr/local/bin/jq`.
+
+| Lane | `jq` 1.6 | `jq` 1.7.1 | `jq` 1.8.1 | `jq` 1.8.2 |
+|---|---|---|---|---|
+| Debian, bash 5.2.37 | 474 pass, 0 skip, 1 xfail | 474 pass, 0 skip, 1 xfail | 474 pass, 0 skip, 1 xfail | 474 pass, 0 skip, 1 xfail |
+| Alpine, bash 3.2.57 | 474 pass, 0 skip, 1 xfail | 474 pass, 0 skip, 1 xfail | 474 pass, 0 skip, 1 xfail | 474 pass, 0 skip, 1 xfail |
+
+Native macOS (`/bin/bash` 3.2.57, `jq` 1.7.1-apple): 474 passed, 0 skipped,
+1 xfailed.
+
+- **The expected failure** is
+  `test_lock.py::test_slow_clearer_never_clears_a_fresh_lock`. It pinned a real
+  race in `tingle_lock_take`: a clearer that judged a lock stale, but renamed it
+  late, could rename and delete a fresh lock that a faster clearer had just
+  taken, so both processes held the lock. The atomic rename alone makes only
+  one clearer win the rename of a given folder; it cannot tell the stale lock
+  from a fresh one created at the same path in between. The race was fixed
+  after this run (commit `ad6b4a9`): after its rename, a clearer compares the
+  pid in the renamed folder with the pid it judged stale; on a mismatch it puts
+  the lock back and retries, so it then sees the live holder and refuses (see
+  [install-guard.md](install-guard.md#lock)). The `xfail` marker was removed.
+- **After the fix**, the full lanes were run once more with their stock `jq`:
+  `tests-main` 3132 passed, 4 skipped; `tests-bash32` 731 passed, 4 skipped.
+  The per-`jq` matrix above was not run again after the fix, so it is recorded
+  as measured, before the fix.
+- **No skips and no flakes** in any cell. The `jq` 1.6 cells took about 112 to
+  118 s against about 30 s for the others, because the `amd64` binary runs
+  under emulation.
 
 Verdict: PASS

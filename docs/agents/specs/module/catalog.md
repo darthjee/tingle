@@ -220,8 +220,9 @@ reuses the installer's existing tools and patterns
   [lock](install-guard.md#lock) is taken, because they read only the source and
   a temporary folder outside the install root. A slow or hanging download
   therefore never blocks `tingle update`, `install` or `remove`. The lock is
-  taken right before the [recovery step](install-guard.md#recovery-step), and
-  held through checks 1 to 11 and every write step (see
+  taken right before checks 1 and 2 and the
+  [recovery step](install-guard.md#recovery-step), and held through checks 1
+  to 11 and every write step (see
   [Where the lock is taken](install-guard.md#guard-chain)).
 - A `sha256` mismatch is always fatal: tingle cannot tell a stale catalog from
   a tampered file.

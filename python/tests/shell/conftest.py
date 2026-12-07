@@ -10,6 +10,7 @@ import pytest
 
 from tests.shell.support import completion, fakes, hub, modules, run, signing
 from tests.shell.support.env import SYSTEM_PATH
+from tests.shell.support.install import LOCK, notice
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
 
@@ -22,8 +23,7 @@ def _check_repo_root():
     root = os.environ.get(REPO_ROOT_VAR)
     if not root or not os.path.isdir(root):
         pytest.fail(
-            "TINGLE_REPO_ROOT is not set: the shell tests run only in the test images "
-            "(make tests)",
+            "TINGLE_REPO_ROOT is not set: the shell tests run only in the test images (make tests)",
             pytrace=False,
         )
 
@@ -118,6 +118,33 @@ def allow_command(tingle_env):
 
 
 @pytest.fixture
+def tool_rules(tingle_env):
+    """Return ``tool_rules(name, *rules)``: fake ``mv``, ``cp`` or ``rm`` with rules.
+
+    Build the rules with ``fakes.fail_on(glob, status)`` (the call fails) or
+    ``fakes.term_parent_on(glob)`` (TERM to the calling shell, then the real
+    tool runs). Calls whose arguments match no rule run the real tool.
+    """
+    return functools.partial(fakes.tool_rules, tingle_env)
+
+
+@pytest.fixture
+def non_root():
+    """Fail the test loudly when it runs as root, which bypasses permission bits.
+
+    Request it in every permission-based test (unwritable root, unreadable
+    entry, non-writable ``vendor/``): as root such a test would pass without
+    testing anything. Both test images run as a non-root user.
+    """
+    if os.geteuid() == 0:
+        pytest.fail(
+            "this permission test cannot run as root (uid 0 bypasses permission bits); "
+            "run the suite as a non-root user (make tests)",
+            pytrace=False,
+        )
+
+
+@pytest.fixture
 def signing_kit(tingle_env, allow_command):
     """Return a ``SigningKit``: keys A and B, a ``file://`` release server and runners.
 
@@ -155,6 +182,99 @@ def make_module(tingle_env):
         return modules.make_module(root or tingle_env.root, name, commands, **options)
 
     return _make_module
+
+
+@pytest.fixture
+def make_source(tingle_env):
+    """Return ``make_source(name, commands=None, location=None, **options) -> Source``.
+
+    Writes a module source tree outside the install root (by default
+    ``<tmp>/src/<name>``): ``commands.json``, ``module.json`` (``{"name": name}``
+    unless ``module_json`` says otherwise) and one executable entry point per
+    command. See ``support/modules.py`` for ``map_data``, ``missing`` and ``status``.
+    """
+
+    def _make_source(name, commands=None, location=None, **options):
+        path = location or tingle_env.tmp / "src" / name
+        return modules.make_source(path, name, commands, **options)
+
+    return _make_source
+
+
+@pytest.fixture
+def module_lib(tingle_env):
+    """Return the copied root's ``install/module.sh``, for ``call_fn``."""
+    return tingle_env.root / "install" / "module.sh"
+
+
+@pytest.fixture
+def install_module(tingle_env, call_fn):
+    """Return ``install_module(source, root=None, cleanup=(), env=None, timeout=30, **request)``.
+
+    Runs ``module_install_main <root> <source>`` of the root's
+    ``install/module.sh`` in its own bash, with the request globals
+    (``replace``, ``force``, ``check``, ``origin``, ``version``, ``sha256``) set
+    after sourcing. ``source`` is a ``Source`` or a path. Returns a ``Result``.
+    """
+
+    def _install(source, root=None, cleanup=(), env=None, timeout=30, cwd=None, **request):
+        root = root or tingle_env.root
+        library = tingle_env.root / "install" / "module.sh"
+        driver = modules.module_driver(tingle_env.tmp, library, cleanup, **request)
+        path = getattr(source, "path", source)
+        return call_fn(driver, "module_install_main", root, path, env=env, timeout=timeout, cwd=cwd)
+
+    return _install
+
+
+@pytest.fixture
+def refused(tingle_env, install_module):
+    """Return ``refused(source, *lines, notice_for="source", stdout="", **request)``.
+
+    Runs ``install_module`` and asserts a refusal: exit 1, ``stdout``, stderr
+    exactly the trust notice (of ``source``, of ``notice_for``, or none for
+    ``None``) then ``lines``, and nothing written: the root (``root=``),
+    ``outside/`` and ``TMPDIR`` are as before, and no lock was left or taken
+    away. Returns the ``Result``.
+    """
+
+    def _refused(source, *lines, notice_for="source", stdout="", **request):
+        root = request.pop("root", tingle_env.root)
+        had_lock = (root / LOCK).exists()
+        before = modules.tree_state(root)
+        outside = modules.tree_state(tingle_env.outside)
+        result = install_module(source, root=root, **request)
+        expected = list(lines)
+        if notice_for is not None:
+            shown = getattr(source, "path", source) if notice_for == "source" else notice_for
+            expected.insert(0, notice(shown))
+        assert result.code == 1, result.stderr
+        assert result.stdout == stdout
+        assert result.stderr.splitlines() == expected
+        assert modules.tree_state(root) == before
+        assert modules.tree_state(tingle_env.outside) == outside
+        assert list(tingle_env.tmpdir.iterdir()) == []
+        assert (root / LOCK).exists() == had_lock
+        return result
+
+    return _refused
+
+
+@pytest.fixture
+def installed(tingle_env, install_module):
+    """Return ``installed(source, **request)``: run ``install_module`` and assert success.
+
+    Exit 0, and neither a lock nor a temporary folder is left behind.
+    """
+
+    def _installed(source, **request):
+        result = install_module(source, **request)
+        assert result.code == 0, result.stderr
+        assert list(tingle_env.tmpdir.iterdir()) == []
+        assert not (request.get("root", tingle_env.root) / LOCK).exists()
+        return result
+
+    return _installed
 
 
 class JqCounter:

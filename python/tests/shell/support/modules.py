@@ -12,11 +12,23 @@ Maps and module trees are generated from Python data inside a tingle root
 - ``make_module(root, name, ...)`` combines both: a vendor map, one entry point
   per command under ``vendor/<name>/``, and optionally ``module.json`` and an
   integrity record.
+- ``make_source(path, name, ...)`` writes a module *source tree* for the install
+  tests: ``commands.json`` and ``module.json`` at its root and the executable
+  entry points, laid out as they will sit under ``vendor/<name>/``.
+- ``module_driver(...)`` writes a script that sources ``install/module.sh`` and
+  then sets the request globals, for ``call_fn``.
+- ``tree_state(path)`` lists a tree with the hash or target of every entry, to
+  assert that a refusal wrote nothing.
 """
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
+import os
+import shlex
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -152,3 +164,190 @@ def core_command_names(root: Path) -> list[str]:
             if name and name not in names:
                 names.append(name)
     return names
+
+
+# ``make_source``: the default ``module.json`` is ``{"name": <name>}``.
+DEFAULT = object()
+
+
+def _write_raw(path: Path, data) -> None:
+    """Write ``data`` to ``path``: a ``dict``/``list``/scalar as JSON, ``str``/``bytes`` as is."""
+    if isinstance(data, bytes):
+        path.write_bytes(data)
+    elif isinstance(data, str):
+        path.write_text(data)
+    else:
+        path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+@dataclass(frozen=True)
+class Source:
+    """A module source tree written by ``make_source``."""
+
+    name: str
+    path: Path
+    commands: dict = field(default_factory=dict)
+
+    @property
+    def map(self) -> Path:
+        """Return the source's ``commands.json``."""
+        return self.path / "commands.json"
+
+    @property
+    def module_json(self) -> Path:
+        """Return the source's ``module.json``."""
+        return self.path / "module.json"
+
+    def entrypoint(self, command: str) -> Path:
+        """Return the entry point of ``command`` inside the source tree."""
+        prefix = f"vendor/{self.name}/"
+        return self.path / self.commands[command]["path"][len(prefix) :]
+
+
+def make_source(
+    path: Path,
+    name: str,
+    commands=None,
+    *,
+    status: int = 0,
+    missing=(),
+    module_json=DEFAULT,
+    map_data=None,
+) -> Source:
+    """Write a module source tree at ``path`` (created) and return it.
+
+    ``commands`` is as in ``make_module``; each entry point whose ``path``
+    starts with ``vendor/<name>/`` is written at the rest of that path inside
+    the tree (except the commands in ``missing``). ``commands.json`` holds the
+    entries, or ``map_data`` as is (``None``-free raw text, ``bytes`` or JSON
+    data) when given. ``module_json`` defaults to ``{"name": <name>}``; ``None``
+    writes no ``module.json``, and ``str``/``bytes`` are written as is.
+    """
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    if commands is None:
+        commands = [name]
+    if not isinstance(commands, dict):
+        commands = {command: {} for command in commands}
+    entries = {}
+    for command, entry in commands.items():
+        entry = dict(entry)
+        entry.setdefault("path", default_path(name, command))
+        entry.setdefault("short_help", f"{command} from {name}")
+        entries[command] = entry
+    prefix = f"vendor/{name}/"
+    for command, entry in entries.items():
+        target = entry["path"]
+        if command in missing or not isinstance(target, str) or not target.startswith(prefix):
+            continue
+        write_entrypoint(path, target[len(prefix) :], status)
+    _write_raw(path / "commands.json", entries if map_data is None else map_data)
+    if module_json is DEFAULT:
+        module_json = {"name": name}
+    if module_json is not None:
+        _write_raw(path / "module.json", module_json)
+    return Source(name=name, path=path, commands=entries)
+
+
+def tree_state(path: Path) -> dict[str, tuple]:
+    """Return every entry under ``path`` (itself excluded) with what it holds.
+
+    A file maps to ``("file", mode, sha256)`` (``None`` for an unreadable
+    one), a folder to ``("dir", mode)``, a symlink to ``("link", target)``
+    (never followed) and anything else to ``("other", mode)``. Two equal
+    states mean nothing was created, changed or removed, permission bits
+    included.
+    """
+    path = Path(path)
+    state: dict[str, tuple] = {}
+    for current, folders, files in os.walk(path):
+        for entry in sorted(folders + files):
+            full = os.path.join(current, entry)
+            relative = os.path.relpath(full, path)
+            info = os.lstat(full)
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISLNK(info.st_mode):
+                state[relative] = ("link", os.readlink(full))
+            elif stat.S_ISDIR(info.st_mode):
+                state[relative] = ("dir", mode)
+            elif stat.S_ISREG(info.st_mode):
+                try:
+                    digest = hashlib.sha256(Path(full).read_bytes()).hexdigest()
+                except PermissionError:
+                    digest = None
+                state[relative] = ("file", mode, digest)
+            else:
+                state[relative] = ("other", mode)
+    return state
+
+
+_DRIVER_COUNT = itertools.count()
+
+# The request globals of install/module.sh, by keyword of ``module_driver``.
+REQUEST_GLOBALS = {
+    "replace": "MODULE_REPLACE",
+    "force": "MODULE_FORCE",
+    "check": "MODULE_DRY_RUN",
+    "origin": "MODULE_ORIGIN",
+    "version": "MODULE_ORIGIN_VERSION",
+    "sha256": "MODULE_ORIGIN_SHA256",
+}
+
+
+def module_driver(folder: Path, library: Path, cleanup=(), **request) -> Path:
+    """Write a script that sources ``library`` (install/module.sh), then sets the request.
+
+    The globals are set *after* sourcing, since sourcing declares them empty.
+    ``replace``, ``force`` and ``check`` are booleans (``True`` sets ``1``);
+    ``origin``, ``version`` and ``sha256`` are text; ``cleanup`` fills
+    ``MODULE_CLEANUP_PATHS``. Returns the script, for ``call_fn``.
+    """
+    lines = ["#!/usr/bin/env bash", f". {shlex.quote(str(library))}"]
+    for key, value in request.items():
+        if key not in REQUEST_GLOBALS:
+            raise TypeError(f"unknown request global {key!r}")
+        if value is None or value is False:
+            continue
+        text = "1" if value is True else str(value)
+        lines.append(f"{REQUEST_GLOBALS[key]}={shlex.quote(text)}")
+    paths = " ".join(shlex.quote(str(path)) for path in cleanup)
+    lines.append(f"MODULE_CLEANUP_PATHS=({paths})")
+    driver = Path(folder) / f"module_driver_{next(_DRIVER_COUNT)}.sh"
+    driver.write_text("\n".join(lines) + "\n")
+    return driver
+
+
+RECORD_NAME = ".tingle-integrity.json"
+
+
+def integrity_record(folder: Path, source="path", version=None, zip_sha256=None) -> dict:
+    """Return the integrity record (README "Integrity record") that matches ``folder``.
+
+    ``format: 1``, the origin fields, then one entry per regular file (the
+    record itself excluded, symlinks never followed) in ``LC_ALL=C`` order.
+    """
+    folder = Path(folder)
+    files = []
+    for current, _folders, names in os.walk(folder):
+        for name in names:
+            full = Path(current) / name
+            relative = str(full.relative_to(folder))
+            if relative == RECORD_NAME or full.is_symlink() or not full.is_file():
+                continue
+            digest = hashlib.sha256(full.read_bytes()).hexdigest()
+            files.append({"path": relative, "sha256": digest})
+    files.sort(key=lambda entry: entry["path"].encode())
+    return {
+        "format": 1,
+        "source": source,
+        "version": version,
+        "zip_sha256": zip_sha256,
+        "files": files,
+    }
+
+
+def write_record(folder: Path, **origin) -> Path:
+    """Write the matching integrity record into ``folder`` and return its path."""
+    path = Path(folder) / RECORD_NAME
+    path.write_text(json.dumps(integrity_record(folder, **origin)) + "\n")
+    return path

@@ -150,3 +150,17 @@ def test_release_build_leaves_modules_out(checkout):
     for listed in (entries, manifest):
         assert not [path for path in listed if path.startswith(VENDOR_ROOTS)]
         assert not [path for path in listed if "/vendor/" in path or path == "vendor"]
+
+
+def test_release_zip_ships_the_module_libraries(checkout):
+    """The release zip (and its MANIFEST) holds ``install/module.sh`` and ``install/lock.sh``.
+
+    ``shell/module/main.sh`` sources ``install/module.sh``, which sources
+    ``install/lock.sh``; the installer's helper list does not name ``module.sh``.
+    """
+    result = checkout.build()
+
+    assert result.code == 0, result.stderr
+    for listed in (checkout.zip_entries(), checkout.manifest_paths()):
+        assert "install/module.sh" in listed
+        assert "install/lock.sh" in listed

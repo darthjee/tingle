@@ -491,8 +491,12 @@ ship `ssh-keygen` (`openssh-client` on Debian, `openssh-keygen` on Alpine),
 which the startup check requires like the other tools, for the release
 signing, pinning and rotation tests. `ssh-keygen` refuses to run for a uid
 with no passwd entry, so both images must give the uid the tests run as a
-passwd entry. The normative rules and the
-alternatives considered are in
+passwd entry. Write failures and signals between the write steps of
+`install/module.sh` are injected only through the `tool_rules` fixture, which
+fakes `mv`, `cp` or `rm` on `PATH` and fails the call, or sends TERM to the
+calling shell, when its arguments match a glob. Permission tests request the
+`non_root` fixture, which fails them loudly when run as root. The normative
+rules and the alternatives considered are in
 [the module spec](specs/module/README.md#test-harness).
 
 The `docker_check` tests (`python/tests/code_check/docker_check/`, one file
@@ -586,10 +590,57 @@ The install and update scripts, packaged in the release zip:
 `install/bootstrap.sh` (the `curl | bash` entry point, downloads and
 verifies the zip), `install/installer.sh` (copies files and writes
 `tingle.json`), `install/update.sh` (update mode), and the sourced libraries
-`install/manifest.sh` (hashes and `tingle.json` helpers) and
-`install/verify.sh` (signature helpers). `install/release_key.pub` holds the
-release public key. Owned by the `shell` agent. The zip and `tingle.json`
-contracts are in [tingle-release-zip.md](tingle-release-zip.md).
+`install/manifest.sh` (hashes and `tingle.json` helpers),
+`install/verify.sh` (signature helpers), `install/lock.sh` (the shared write
+lock, below) and `install/module.sh` (the module install guard chain and write
+procedure). `install/release_key.pub` holds the release public key. Owned by
+the `shell` agent. The zip and `tingle.json` contracts are in
+[tingle-release-zip.md](tingle-release-zip.md).
+
+The sourced libraries only define functions and a few empty globals: they set
+no shell options and run nothing when sourced, and each one sources its own
+dependencies from its own folder. `install/installer.sh` checks that its
+helpers are present before it starts (`manifest.sh`, `lock.sh`, `update.sh`,
+`verify.sh`): `lock.sh` is in the list because `update.sh` sources it.
+`module.sh` is not, because the installer never sources it.
+
+#### Write lock
+
+One lock serializes every write to an install root: `tingle update` and the
+module write paths (`tingle module install`, and later `remove`). It lives in
+`install/lock.sh`, so there is one copy of the protocol. The normative text is
+[the module spec](specs/module/install-guard.md#lock).
+
+- **Path.** `<root>/.tingle-update.lock/`, the name `tingle update` has always
+  used, so an already-released `tingle update` also serializes against module
+  writes.
+- **Protocol.** `tingle_lock_take <root>` takes the lock with an atomic `mkdir`
+  and writes `$$` to `pid` inside it. It never waits: status 0 means taken
+  (`TINGLE_LOCK_DIR` is set), 1 means a running process holds it
+  (`TINGLE_LOCK_HOLDER` is set to its pid), and 2 means it could not be taken
+  for another reason. It prints nothing; each caller prints its own refusal.
+  `tingle_lock_release` removes the lock only when this process holds it, and
+  is safe to call twice.
+- **Stale lock.** No pid file, a pid that is not all digits, or a process that
+  is gone. A live process of another user (`kill -0` fails with `EPERM`, for
+  example pid 1) still holds the lock. Before clearing a stale lock,
+  `tingle_lock_take` calls the caller's optional
+  `tingle_lock_on_stale <lock> <pid>` hook, so each caller keeps its own
+  warning. The lock is renamed to `<lock>.stale.<$$>` and deleted, so only one
+  of two clearers wins. A clearer that finds, after its rename, a pid other
+  than the one it judged stale has renamed a fresh lock that a faster clearer
+  just took: it puts it back and retries, so it then sees the live holder and
+  refuses. Leftover `<lock>.stale.*` folders are removed once the lock is
+  taken.
+- **Callers.** `install/update.sh` (busy text
+  `installer.sh: another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
+  then a line saying to remove the lock by hand when no tingle operation is
+  running) and `install/module.sh`. `module.sh` has no command calling it yet:
+  `tingle module install`
+  ([#395](https://github.com/darthjee/tingle/issues/395)) is the first.
+- **External tools.** `lock.sh` and `module.sh` call `mv`, `cp` and `rm`
+  through `PATH`, never as absolute paths, so the shell test harness can
+  inject failures and signals with `PATH` shims.
 
 #### Release verification and key pinning
 

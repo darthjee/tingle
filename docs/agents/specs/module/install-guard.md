@@ -43,7 +43,8 @@ treats it ([#387](https://github.com/darthjee/tingle/issues/387)).
   [the hub's copies](#the-map-reading-program).
 - It sources its own dependencies,
   [`install/manifest.sh`](../../../../install/manifest.sh) and the shared
-  [lock](#lock) library, from its own folder, via `${BASH_SOURCE[0]}`. Callers
+  [lock](#lock) library [`install/lock.sh`](../../../../install/lock.sh), from
+  its own folder, via `${BASH_SOURCE[0]}`. Callers
   source this one file. Sourcing a helper twice is harmless, because the helpers
   only define functions.
 - Every `tingle module` subcommand (`install`, `remove`, `check`, `list` and
@@ -58,7 +59,7 @@ treats it ([#387](https://github.com/darthjee/tingle/issues/387)).
 
 | Function | Role | Ends with |
 |---|---|---|
-| `module_install_main <install_root> <source_tree>` | Orchestrates `tingle module install`: check 0, snapshot, lock, recovery, checks 1 to 11, then the [write procedure](#write-procedure) (or the [dry run](#dry-run)). | `exit` |
+| `module_install_main <install_root> <source_tree>` | Orchestrates `tingle module install`: check 0, snapshot, lock, checks 1 and 2, recovery, checks 2a to 11, then the [write procedure](#write-procedure) (or the [dry run](#dry-run)). | `exit` |
 | `module_remove_main <install_root> <name>` | Orchestrates [`tingle module remove`](module-remove.md): lock, recovery, drift guard, removal. | `exit` |
 | `module_snapshot <source_tree> <dest_dir>` | The [snapshot step](#check-details), on its own so that the snapshot guarantee can be tested at function level. | `return` |
 | `module_recover <install_root> <name> [--dry-run]` | The [recovery step](#recovery-step), shared by `install` and `remove`. With `--dry-run` it only reports what it would recover. | `return` |
@@ -98,7 +99,13 @@ the only implementation of the write paths.
   globals set from the catalog entry.
 - `main.sh` refuses `--force` without `--replace` before calling, with the
   message set under [Inputs](#inputs). `module_install_main` refuses that
-  combination too, as a fail-closed guard against a caller bug.
+  combination too, as a fail-closed guard against a caller bug (status 1, since
+  the orchestrator never exits 2).
+- **The `--path` trust notice** is printed by `module_install_main`, not by
+  `main.sh`: when `MODULE_ORIGIN` is `path` or empty, on stderr, with no
+  `tingle module install:` prefix, right after check 0 passes, in a real run and
+  under `--check` alike. `main.sh` must not print it again
+  ([implementation note 4](#implementation-notes-394)).
 
 ### Return or exit
 
@@ -118,7 +125,9 @@ the only implementation of the write paths.
   any [rollback](#failed-write-and-rollback), releases the [lock](#lock) and
   removes the snapshot or fetch temporary folder. It runs on success, on
   failure and when SIGINT or SIGTERM ends the run (where those are not
-  [ignored](#failed-write-and-rollback)).
+  [ignored](#failed-write-and-rollback)). A run ended by a signal exits 1, not
+  128 plus the signal number, so the orchestrator still exits only 0 or 1
+  ([implementation note 10](#implementation-notes-394)).
 - `MODULE_CLEANUP_PATHS` is a bash array of temporary paths that the
   orchestrator's trap also removes. `install/module.sh` declares it empty when
   sourced, so `main.sh` appends to it after sourcing.
@@ -139,11 +148,11 @@ the only implementation of the write paths.
 `module_rehash <module_dir>` compares `<module_dir>` with its
 [integrity record](README.md#integrity-record), keeping the semantics of
 `tingle_sha256` in [`install/manifest.sh`](../../../../install/manifest.sh). It
-is introduced by [#395](https://github.com/darthjee/tingle/issues/395), which
-writes the integrity record, and reused by the
-[drift guard](#replacement-and-the-drift-guard) (`install --replace` and
-`remove`) and by `tingle module check`
-([#414](https://github.com/darthjee/tingle/issues/414)).
+ships with [#394](https://github.com/darthjee/tingle/issues/394), which writes
+the integrity record and whose [drift guard](#replacement-and-the-drift-guard)
+(check 11, `install --replace`) needs it. It is reused by `remove`
+([#397](https://github.com/darthjee/tingle/issues/397)) and by
+`tingle module check` ([#414](https://github.com/darthjee/tingle/issues/414)).
 
 - **Output** on stdout: NUL-terminated records `<kind><TAB><path>`, where
   `<kind>` is `changed`, `missing` or `extra`. They come in record order, with
@@ -154,8 +163,22 @@ writes the integrity record, and reused by the
   |---|---|
   | 0 | the folder matches the record |
   | 1 | drift: at least one `changed` or `missing` record |
-  | 2 | the record is missing or corrupt, or its `format` is unknown. Nothing is printed on stdout, and a reason is printed on stderr. |
+  | 2 | the record is missing or corrupt, or its `format` is unknown, or `<module_dir>` is a symlink or not a folder. Nothing is printed on stdout, and a reason is printed on stderr, prefixed `module_rehash: `. |
 
+- **Corrupt record.** Besides a record that does not parse, is not a single
+  JSON object of `format` 1, or has a `files` entry that is not an object with
+  string `path` and `sha256`, a record is corrupt as a whole when one recorded
+  path is unsafe: empty, absolute, holding a `..` component, holding a NUL or a
+  newline, or going through **any** symlinked folder under `<module_dir>`
+  (whatever the link points to). Every path is checked before any file is
+  opened ([implementation note 8](#implementation-notes-394)).
+- **Hashing.** One hashing process per batch of up to 500 files, with a
+  fallback to `tingle_sha256` per file when a batch fails
+  ([implementation note 9](#implementation-notes-394)).
+- **Known limitation.** A file name that is not valid UTF-8 is recorded with
+  U+FFFD in place of the bad bytes (`jq -R`), so the recorded path names no file
+  and such a module always shows drift
+  ([implementation note 12](#implementation-notes-394)).
 - Callers sanitize the paths before printing them, per
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal).
 
@@ -184,9 +207,11 @@ duplication safe.
 ### Installer helper list
 
 `install/installer.sh` does **not** add `module.sh` to its helper check list.
-The list (`for helper in manifest.sh update.sh`) stays "the helpers the
-installer sources". If the installer ever sources `module.sh`, adding it to the
-list is part of that change. Instead, a release [test](#tests) asserts that the
+The list (`for helper in manifest.sh lock.sh update.sh verify.sh`) stays "the
+helpers the installer sources". It gains `lock.sh`, because `update.sh` now
+sources the shared [lock](#lock) library
+([implementation note 13](#implementation-notes-394)). If the installer ever
+sources `module.sh`, adding it to the list is part of that change. Instead, a release [test](#tests) asserts that the
 release zip contains `install/module.sh`, which `shell/module/main.sh` needs.
 
 ### Interface alternatives considered
@@ -194,7 +219,7 @@ release zip contains `install/module.sh`, which `shell/module/main.sh` needs.
 | Rejected | Why |
 |---|---|
 | Only one entry point (`module_install_main`) | The snapshot test and the shared re-hash routine need separately callable functions. |
-| Step functions only, with `shell/module/main.sh` chaining them | The order of the chain (lock placement, recovery before the checks, the map written last) is a safety property, and it would then live in the caller. |
+| Step functions only, with `shell/module/main.sh` chaining them | The order of the chain (lock placement, recovery before the checks that read the installed state, the map written last) is a safety property, and it would then live in the caller. |
 | `remove` in `shell/module/` | Its lock, recovery and drift guard would be split across two files. |
 | Positional booleans (`module_install_main root tree 1 "" 1 ...`) | Unreadable at the call site and easy to misorder. |
 | `--replace`-style options re-parsed inside `module.sh` | A second parser of the same flags, which can drift from `main.sh`'s. |
@@ -286,9 +311,9 @@ this order. The first failure stops the chain.
 A refusal exits with status 1 (see [Exit codes](README.md#exit-codes)), prints a message on stderr and
 **writes nothing**: nothing is created, changed or removed, including the
 vendor folders. Two writes are exempt: the [lock](#lock), which is released on
-exit, and the [recovery step](#recovery-step), which runs before checks 1 to 11
-and only repairs the staging leftovers of the target name that an earlier
-interrupted run left behind. A refusal at check 0, at the snapshot, at the
+exit, and the [recovery step](#recovery-step), which runs after checks 1 and 2
+and before checks 2a to 11, and only repairs the staging leftovers of the
+target name that an earlier interrupted run left behind. A refusal at check 0, at the snapshot, at the
 fetch step or at the root's writability test comes before both, so it writes
 nothing at all.
 
@@ -310,11 +335,14 @@ and under `--check`, through a trap on exit.
    [check 10](#check-details)). A non-writable root is refused here with the
    writability message, rather than as "could not take the lock".
 3. The lock is taken.
-4. The [recovery step](#recovery-step) runs for the target name.
-5. Checks 1 to 11 run, then every step of the
+4. Checks 1 and 2 run on the snapshot. They read the target name from
+   `module.json`, which the recovery step needs
+   ([implementation note 3](#implementation-notes-394)).
+5. The [recovery step](#recovery-step) runs for the target name.
+6. Checks 2a to 11 run, then every step of the
    [write procedure](#write-procedure), all under the lock. Nothing the checks
    read can change between the check and the write.
-6. An EXIT trap releases the lock, after any
+7. An EXIT trap releases the lock, after any
    [rollback](#failed-write-and-rollback).
 
 `--check` takes no lock; see [Dry run](#dry-run).
@@ -366,7 +394,10 @@ check. It walks the source tree once and refuses:
   The failure is caught before anything is written, not halfway through
   staging.
 
-Both refusals name the entry; their exact texts are in
+Both refusals name the entry by its full resolved source path (the path the
+user can fix), while checks 7, 8 and 9, which run on the snapshot, name an
+entry relative to the module tree
+([implementation note 7](#implementation-notes-394)). Their exact texts are in
 [module-install.md](module-install.md#messages).
 
 It then copies the tree with `cp -RP` into a private `mktemp -d` folder outside
@@ -378,6 +409,13 @@ own function of `install/module.sh`,
 [`module_snapshot`](#installmodulesh-interface), so that it can be tested on its
 own (see [Tests](#tests);
 [#387](https://github.com/darthjee/tingle/issues/387)).
+
+`module_snapshot <source_tree> <dest_dir>`: `<dest_dir>` must not exist yet,
+and its parent must be the private `mktemp -d` folder; the snapshot tree is
+`<dest_dir>` itself, whose root keeps the source folder's mode. The copy runs
+under `umask 0`, so the `rwx` bits are kept as shipped (the parent is private),
+and every folder of the snapshot then gets `u+w`, so the trap can always delete
+it ([implementation note 5](#implementation-notes-394)).
 
 Snapshot alternatives considered:
 
@@ -598,6 +636,10 @@ nothing.
   makes check 5 a pure function of the installed maps, with no loader
   simulation, no dependence on sort order and no second copy of the loader
   policy. It is the same fail-closed stance as check 4.
+- Every map counts, including one whose file name is not a valid module name
+  (the loader drops it, but its names are still claimed). A map that is a
+  symlink or not a regular file is skipped without being read through
+  ([implementation note 11](#implementation-notes-394)).
 - Cost: a broken installed module blocks its names until it is removed or
   replaced. `--replace <broken>` works, because the commands of the module being
   replaced never count.
@@ -629,7 +671,10 @@ root would pass it. Install is the only point where this can be enforced,
 because the loader never looks at files on disk. The snapshot keeps symlinks as
 symlinks (`cp -RP`), so check 8 refuses every symlink in the snapshot. Special
 files and unreadable entries never reach it: the snapshot step has already
-refused them. Only regular files and folders are installed.
+refused them. Only regular files and folders are installed. A symlinked
+`commands.json` or `module.json` is refused earlier, by check 1 or 2, with the
+same symlink text, because those checks read the files and never read through
+a link ([implementation note 14](#implementation-notes-394)).
 
 **9. Reserved entries.** tingle writes `.tingle-integrity.json` into
 `vendor/<name>/`, so a module may not ship it, or any other top-level entry
@@ -696,9 +741,10 @@ refusal writes nothing. It is **fail closed**.
   that is no longer a regular file (a folder or a symlink), or is unreadable,
   counts as changed. Symlinks are never followed.
 - A missing, corrupt or unknown-`format` record is drift. A record with an
-  unsafe path (empty, absolute, holding a `..` component, or resolving through a
-  symlinked folder outside `vendor/<name>/`) is corrupt as a whole, and nothing
-  outside `vendor/<name>/` is read.
+  unsafe path (empty, absolute, holding a `..` component, a NUL or a newline, or
+  going through any symlinked folder under `vendor/<name>/`, see
+  [the re-hash routine](#the-re-hash-routine)) is corrupt as a whole, and
+  nothing outside `vendor/<name>/` is read.
 - Extra (unrecorded) files are run-time files, not drift.
 - On drift without `--force`, the replacement is refused and the drifted files
   are listed on stderr:
@@ -710,13 +756,16 @@ refusal writes nothing. It is **fail closed**.
   use --force to replace it anyway
   ```
 
-  A missing or corrupt record is reported in the same shape, naming the record.
+  A missing or corrupt record is reported in the same shape, naming the record:
+  the indented line is `missing: .tingle-integrity.json` or
+  `corrupt: .tingle-integrity.json` (a record of unknown `format`, or one that
+  is a symlink or holds an unsafe path, is `corrupt`).
 - With `--force`, the replacement proceeds. `--force` with no drift has no
   effect.
 - `--replace` with the same version and zip hash proceeds as a reinstall. With
   `--force`, this is the documented way to repair a drifted module.
 - Re-hashing always reads from disk, with no cache and no size limit; files are
-  hashed in one batch per module.
+  hashed in batches of up to 500 files per process.
 
 Over an orphan half, the same rules as
 [`remove`](module-remove.md#drift-guard) apply
@@ -750,7 +799,11 @@ drift guard when `--replace` is given, but the
   a lone `.tingle-old` back, `--check` runs the checks as if the rollback had
   happened and prints an extra line,
   `Would recover <name> from an interrupted replacement`, so it still reports
-  the status the real run would have.
+  the status the real run would have. Checks 1 and 2 run first, as in a real
+  run, so a source whose map or `module.json` is refused gets its refusal and
+  no `Would recover …` line.
+- A stale lock is neither cleared nor reported under `--check`: only a lock
+  held by a live process is a refusal.
 - [Check 10](#check-details) runs the same writability tests as a real run.
 - The catalog is not refreshed.
 - The trust notice is printed exactly as in a real run.
@@ -785,18 +838,39 @@ for the whole install root, shared with `tingle update`
 - **Path and protocol.** The lock is `<root>/.tingle-update.lock/`, the lock
   `install/update.sh` already takes, with the same protocol: an atomic `mkdir`,
   with the owner's pid written to `pid` inside it.
-- **One copy of the protocol.** The helper moves out of `install/update.sh`
-  into a shared library, used by `tingle update`, `install` and `remove`.
-  Keeping the existing name means a `tingle update` from an already-released
-  version also serializes against module writes.
+- **One copy of the protocol.** The helper lives in the shared library
+  `install/lock.sh`, moved out of `install/update.sh` by
+  [#394](https://github.com/darthjee/tingle/issues/394), and used by
+  `tingle update`, `install` and `remove`. Keeping the existing name means a
+  `tingle update` from an already-released version also serializes against
+  module writes.
+- **Interface.** `tingle_lock_take <root>` never waits and prints nothing. It
+  returns 0 when the lock is taken (`TINGLE_LOCK_DIR` is set), 1 when a running
+  process holds it (`TINGLE_LOCK_HOLDER` is set to its pid) and 2 when it
+  cannot be taken for another reason (the root cannot be written, the pid file
+  cannot be written, or the lock keeps coming back). Before clearing a stale lock it calls the caller's
+  `tingle_lock_on_stale <lock> <old pid or empty>` hook, when defined, so each
+  caller keeps its own warning. `tingle_lock_release` removes the lock only
+  when its `pid` is this process's, and is safe to call twice.
 - **Stale lock.** A lock whose process is gone, or that has no pid file, is
   stale: it is cleared with a message and taken. Only an all-digit value in
-  `pid` counts as a pid; anything else makes the lock stale. A stale lock is
-  cleared by an atomic rename to `<lock>.stale.<pid>`, which is then deleted,
-  so that when two processes judge the same lock stale only one clearer wins.
-  Each clearer then retries the `mkdir`. Leftover `<lock>.stale.*` folders are
-  removed. The helper is shared, so this also fixes the same race in
-  `tingle update`.
+  `pid` counts as a pid; anything else makes the lock stale. A live process of
+  another user, which `kill -0` cannot signal (`EPERM`, for example pid 1),
+  still holds the lock ([implementation note 2](#implementation-notes-394)). A
+  stale lock is cleared by an atomic rename to `<lock>.stale.<pid>`, which is
+  then deleted, so that when two processes judge the same lock stale only one
+  clearer wins. Each clearer then retries the `mkdir`. Leftover
+  `<lock>.stale.*` folders are removed. The helper is shared, so this also
+  fixes the same race in `tingle update`.
+- **A fresh lock is never cleared.** The rename alone is not enough: it lets
+  only one clearer win the rename of a given folder, but a clearer that judged
+  the lock stale and renames late can rename, and then delete, a fresh lock
+  that a faster clearer has just taken at the same path, and both would then
+  hold the lock. So after its rename a clearer compares the pid in the renamed
+  folder with the pid it judged stale. On a mismatch it puts the lock back and
+  retries, then sees the live holder and refuses. A test pinned the race
+  before the fix
+  ([M1](technical-checks.md#m1-install-guard-chain-tests-on-each-jq)).
 - **Held by a running process:** refuse at once and never wait, as `update`
   does. The text is
   `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
@@ -805,9 +879,9 @@ for the whole install root, shared with `tingle update`
   [module-remove.md](module-remove.md#messages)). The exit status is 1. The lock path and
   pid are printed with control characters replaced, per
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal).
-- **Scope.** The lock is taken right before the
-  [recovery step](#recovery-step) and held through checks 1 to 11 and every
-  write step. The fetch step, check 0 and the snapshot run before it (see
+- **Scope.** `install` takes the lock right before checks 1 and 2 and the
+  [recovery step](#recovery-step) (`remove` right before the recovery step),
+  and holds it through checks 1 to 11 and every write step. The fetch step, check 0 and the snapshot run before it (see
   [Where the lock is taken](#guard-chain)). An EXIT trap releases it, after any
   [rollback](#failed-write-and-rollback).
 - **Commands that never take it.** `install --check` writes nothing and
@@ -860,8 +934,9 @@ Lock alternatives considered:
 
 The recovery step repairs what an interrupted earlier run left for the target
 name ([#386](https://github.com/darthjee/tingle/issues/386)). It runs in both
-`install` and [`remove`](module-remove.md), under the [lock](#lock), right
-after the lock is taken and before checks 1 to 11. It replaces the old step 1
+`install` and [`remove`](module-remove.md), under the [lock](#lock): in
+`remove` right after the lock is taken, and in `install` after checks 1 and 2,
+which read the target name, and before checks 2a to 11. It replaces the old step 1
 of the [write procedure](#write-procedure), which removed any leftover
 `.tingle-new` and `.tingle-old`.
 
@@ -872,13 +947,14 @@ apart without guessing:
 | State | Action |
 |---|---|
 | `vendor/.<name>.tingle-old/` exists and `vendor/<name>/` does not | The swap never happened. Rename `.tingle-old` back to `vendor/<name>/` (roll back). The old module then works again with its old map. |
-| `vendor/.<name>.tingle-old/` and `vendor/<name>/` both exist | The swap happened. Delete `.tingle-old`. This also covers a step 6 that was cut off partway through. |
+| `vendor/.<name>.tingle-old/` and `vendor/<name>/` both exist | The swap happened. Delete `.tingle-old`. This also covers a step 6 that was cut off partway through. When `vendor/<name>` is a symlink, `.tingle-old` is kept: check 4 refuses the symlink, and the real folder is not deleted. |
 | Any leftover `vendor/.<name>.tingle-new/` or `vendor/.<name>.tingle-trash/` | Delete it (after the rows above). |
 | A leftover staged map `commands/vendor/.<name>.json.tingle-new` | Delete it ([#390](https://github.com/darthjee/tingle/issues/390)). It is never loaded (the globs skip dot-names), but it is a leftover, and `list` reports it. |
 
 After this step, the guard chain sees a consistent module, and the drift guard
 of `--replace` (or of `remove`) runs on the restored old code as usual. The
-step costs a few `stat` calls.
+step costs a few `stat` calls. A real run's recovery prints nothing; only
+`--check` reports it, with its `Would recover …` line.
 
 Why it is needed: a replacement cut off between step 3 and step 4 leaves no
 `vendor/<name>/`, a complete `.tingle-old`, a complete `.tingle-new` and the
@@ -941,7 +1017,7 @@ whole tree: stage it next to the target, then rename.
 | Step | Action |
 |---|---|
 | 1 | Nothing left to do: leftovers of an earlier interrupted run are handled by the [recovery step](#recovery-step), which runs before the checks. |
-| 2 | Copy the snapshot into `vendor/.<name>.tingle-new/`, keeping only the `rwx` permission bits (setuid, setgid and sticky are stripped), and add `u+w` to every staged folder. Then hash the staged files and write the [integrity record](#the-integrity-record) inside that folder. |
+| 2 | Copy the snapshot into `vendor/.<name>.tingle-new/` (under `umask 0`), keeping only the `rwx` permission bits (setuid, setgid and sticky are stripped), and add `u+w` to every staged folder. Then hash the staged files and write the [integrity record](#the-integrity-record) inside that folder. |
 | 3 | When replacing, rename `vendor/<name>/` to `vendor/.<name>.tingle-old/`. An orphan folder is moved aside the same way. Skipped for a fresh install and for an orphan map, which has no folder. |
 | 4 | Rename `vendor/.<name>.tingle-new/` to `vendor/<name>/`. |
 | 5 | Write the map from the snapshot's `commands.json` with rule S2 (over an orphan map too): stage it as `commands/vendor/.<name>.json.tingle-new`, then rename it to `commands/vendor/<name>.json`. |
@@ -1139,7 +1215,8 @@ What is guaranteed:
 | Another `install`, `remove` or `tingle update` holds the lock | Refused at once with the busy text; nothing written. |
 | Lock whose pid is gone, or with no pid file, or a non-numeric pid | Stale: cleared by an atomic rename to `<lock>.stale.<pid>`, with a message, and taken. |
 | Pid reuse: a stale lock's pid now belongs to an unrelated live process | Refused as busy (known limitation, as in `tingle update`); the message says the lock can be removed by hand. |
-| Two processes clearing the same stale lock | The stale lock is cleared by an atomic rename to `<lock>.stale.<pid>`, then deleted, so only one clearer wins and neither deletes the other's fresh lock. Each clearer then retries the `mkdir`. |
+| Two processes clearing the same stale lock | The stale lock is cleared by an atomic rename to `<lock>.stale.<pid>`, then deleted, so only one clearer wins. A clearer that finds another pid in the folder it renamed has taken a fresh lock: it puts it back, so neither deletes the other's fresh lock. Each clearer then retries the `mkdir`. |
+| The lock's pid is a live process of another user (`kill -0` fails with `EPERM`) | Refused as busy, never cleared as stale. |
 | Lock holder killed by SIGKILL | The lock goes stale and the next run clears it. |
 | Install root on a network filesystem, shared by several hosts | Known limitation: locking across hosts is not supported. |
 | Interrupted while copying | Only `.tingle-new` is left; nothing is registered; the next install or remove of the name deletes it in the recovery step. |
@@ -1169,7 +1246,7 @@ What is guaranteed:
 | A file in the tree is not readable, or a folder cannot be read or entered | Refused by the snapshot step, which names the entry, before anything is written. |
 | A FIFO, socket or device file in the tree | Refused by the snapshot step, which names the entry; the install does not hang. |
 | `commands.json` or `module.json` is a folder | Refused: check 1 (no parse) or check 2. |
-| `commands.json` or `module.json` is a symlink | Refused by check 8. |
+| `commands.json` or `module.json` is a symlink | Refused by check 1 or check 2, with the symlink text of check 8; nothing is read through the link. |
 | `module.json` is missing, or has no string `name` | Refused by check 2. |
 | `module.json`'s root is an array, a string, a number or `null` | Refused by check 2 (it has no `name`). |
 | `module.json` `name` fails the name pattern | Refused by check 2. |
@@ -1377,7 +1454,9 @@ Write-procedure robustness
   - `install --check`, `list`, `check` and the loader never create the lock,
     and `--check` reports a live lock;
   - the fetch step runs before the lock is taken;
-  - `tingle update`'s generalized busy message.
+  - `tingle update`'s generalized busy message;
+  - a live process of another user holds the lock;
+  - a slow clearer never clears a fresh lock that a faster clearer took.
 - **Writability.** For `install` and `remove`, each of these is refused before
   anything is written: a non-writable install root, `vendor/`,
   `commands/vendor/`, and `commands/` when `commands/vendor/` is absent.
@@ -1409,3 +1488,28 @@ How the hard cases are produced:
   bash 3.2.57 and Debian bash 5.x). Behaviour that reproduces on macOS only,
   like [D3](technical-checks.md#d3-a-z-under-a-utf-8-locale), is checked by
   hand on a Mac.
+
+## Implementation notes (#394)
+
+[#394](https://github.com/darthjee/tingle/issues/394) shipped `install/lock.sh`
+and `install/module.sh`. Where the code proved the text above wrong or left it
+open, the text was corrected in place, and each change is recorded here with
+its reason, as #393 did for the loader. `install/module.sh` and its tests are
+the reference.
+
+| # | Change | Reason |
+|---|---|---|
+| 1 | `tingle update`'s busy refusal is the two-line text of [Write lock](README.md#write-lock), with the installer's own prefix and quoting: `installer.sh: another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`, then `installer.sh: if no tingle operation is running, remove '<lock>' by hand`. When the lock cannot be taken for another reason it prints `installer.sh: could not take the lock '<lock>'; nothing was changed`; the separate "could not write the lock file" text is gone. | The holder may now be a module command. The shared helper prints nothing and returns status 2 for every "cannot take" cause, so the caller has one text for all of them. |
+| 2 | A lock whose pid is a live process of another user (`kill -0` fails with `EPERM`, for example pid 1) is held, not stale. The old `update.sh` code treated it as stale. | `EPERM` proves the process exists. Clearing its lock would let two writers run at once on a shared install root. A planted pid 1 then blocks writers, which is already an accepted [limitation](#lock). |
+| 3 | Checks 1 and 2 run before the [recovery step](#recovery-step), still under the lock. Under `--check`, a bad map or `module.json` is refused before any `Would recover …` line. | The recovery step needs the target name, which comes from `module.json` (check 2, which also reads check 1's command list). Both read only the snapshot, so running them first changes nothing under the install root. |
+| 4 | The `--path` [trust notice](README.md#trust-notices) is printed by `module_install_main` when `MODULE_ORIGIN` is `path` or empty: on stderr, with no prefix, after check 0 passes, in a real run and under `--check`. [#395](https://github.com/darthjee/tingle/issues/395)'s `main.sh` must not print it again. | One place prints it, so real runs and dry runs cannot differ. A source refused by check 0 gets the refusal only. |
+| 5 | `module_snapshot <src> <dest>`: `<dest>` must not exist and its parent must be the private `mktemp -d` folder. The snapshot root keeps the source folder's mode. The snapshot and staging copies run under `umask 0`, and snapshot folders get `u+w`. | `cp -RP` copies into an existing `<dest>` as a subfolder, so `<dest>` must be new. `umask 0` keeps the `rwx` bits as shipped (the snapshot's parent is private; staging strips the special bits). `u+w` lets the trap delete a module that ships `0555` folders. |
+| 6 | The texts the specs did not set are fixed by `install/module.sh`, all with the `tingle module install: ` prefix, and listed under [module-install.md Messages](module-install.md#messages). | Tests assert every refusal exactly. |
+| 7 | Snapshot refusals name an entry by its full resolved source path. Checks 7, 8 and 9 name it relative to the module tree. | The snapshot walks the source, whose path the user can fix. Checks 7 to 9 run on the snapshot, whose temporary path means nothing to the user. |
+| 8 | `module_rehash` is stricter than the first text: any symlinked folder in a recorded path (not only one leading outside `vendor/<name>/`) makes the record corrupt, and so does a recorded path holding a NUL or a newline; a `<module_dir>` that is a symlink or not a folder returns 2. Its stderr reasons start with `module_rehash: `. It ships with #394, not #395. | Telling where a symlinked folder leads means following it, which the drift guard must never do. tingle never writes such paths (check 9 refuses newlines). Check 11 needs the routine. |
+| 9 | Files are hashed with one process per batch of up to 500 files, falling back to `tingle_sha256` per file when a batch fails. | One process for the whole module can exceed the argument-length limit (`ARG_MAX`) of a large module. |
+| 10 | A run ended by a signal exits 1. | The orchestrator exits only 0 or 1 ([Exit codes](README.md#exit-codes)); status 2 is for usage errors. |
+| 11 | Recovery: a `.tingle-old` next to a symlinked `vendor/<name>` is kept, and check 4 refuses the run. A real run's recovery prints nothing. Check 5 also counts maps whose file name is not a valid module name, and skips a map that is a symlink or not a regular file without reading through it. | Deleting `.tingle-old` there would destroy the only real folder because of a link the user placed. Only `--check` has a recovery line to print. Check 5 counts every installed map ([#390](https://github.com/darthjee/tingle/issues/390)), and nothing under `commands/vendor/` is read through a link or opened as a FIFO. |
+| 12 | Known limitation: a file name that is not valid UTF-8 comes out of `jq -R` with U+FFFD in place of the bad bytes. The record then names no file, and such a module always shows drift. | `jq` handles text only. Such names are rare in a module, and the drift guard still fails closed: `--force` replaces the module. |
+| 13 | `installer.sh`'s helper list gains `lock.sh`. `module.sh` stays out. | `update.sh` sources `lock.sh`, so a release without it must be refused before anything starts. The installer still never sources `module.sh`. |
+| 14 | A symlinked `commands.json` or `module.json` is refused by check 1 or 2, with check 8's symlink text, not by check 8. | Checks 1 and 2 read those files, and nothing is ever read through a link. |

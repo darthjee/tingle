@@ -21,6 +21,11 @@ MODES = ("spy", "rules", "replace")
 # Commands that no test may call by accident (no network, no real repository).
 GUARDED_COMMANDS = ("curl", "wget", "docker", "git")
 
+# The tools the module write procedure calls through ``PATH`` (install-guard
+# "Write procedure"): the only way a test injects a failure or an interruption
+# between two write steps.
+WRITE_TOOLS = ("mv", "cp", "rm")
+
 
 @dataclass(frozen=True)
 class Rule:
@@ -28,9 +33,10 @@ class Rule:
 
     ``match`` is a ``case`` glob over the arguments joined by single spaces:
     ``*`` and ``?`` are wildcards and every other character is literal. The
-    actions run in order: write ``stderr``, ``kill -TERM $PPID``, ``sleep``
-    (seconds), then ``exit``. Without ``exit`` the call falls through to the
-    real tool (spy and rules modes) or exits 0 (replace mode).
+    actions run in order: write ``stderr``, ``kill -<signal> $PPID`` (TERM by
+    default), ``sleep`` (seconds), then ``exit``. Without ``exit`` the call
+    falls through to the real tool (spy and rules modes) or exits 0 (replace
+    mode).
     """
 
     match: str
@@ -38,6 +44,7 @@ class Rule:
     stderr: str | None = None
     kill_parent: bool = False
     sleep: float | None = None
+    signal: str = "TERM"
 
 
 def _glob(pattern: str) -> str:
@@ -52,7 +59,7 @@ def _rule_lines(rule: Rule) -> list[str]:
     if rule.stderr is not None:
         lines.append(f"    printf '%s\\n' {shlex.quote(rule.stderr)} >&2")
     if rule.kill_parent:
-        lines.append("    kill -TERM $PPID")
+        lines.append(f"    kill -{rule.signal} $PPID")
     if rule.sleep is not None:
         lines.append(f"    sleep {rule.sleep}")
     if rule.exit is not None:
@@ -97,6 +104,39 @@ def fake_command(layout: ShellEnv, name: str, mode: str = "spy", rules=()) -> st
     shim.write_text(render_shim(layout, name, mode, tuple(rules), real))
     shim.chmod(0o755)
     return str(shim)
+
+
+def fail_on(match: str, status: int = 1, stderr: str | None = None) -> Rule:
+    """Return a rule that makes the call fail with ``status`` when its arguments match."""
+    return Rule(match, exit=status, stderr=stderr)
+
+
+def term_parent_on(match: str) -> Rule:
+    """Return a rule that sends TERM to the caller, then runs the real tool, on a match.
+
+    The shim's parent is the shell that ran the tool, so a step of a write
+    procedure run from the main shell is interrupted right there.
+    """
+    return Rule(match, kill_parent=True)
+
+
+def kill_parent_on(match: str, signal: str = "KILL") -> Rule:
+    """Return a rule that kills the caller with ``signal`` on a match, the tool not run.
+
+    With ``KILL`` this is a crash between two write steps: no trap runs.
+    """
+    return Rule(match, kill_parent=True, signal=signal, exit=1)
+
+
+def tool_rules(layout: ShellEnv, name: str, *rules: Rule) -> str:
+    """Fake ``mv``, ``cp`` or ``rm`` with ``rules``; other calls run the real tool.
+
+    Every call is logged (see ``calls``). The first matching rule wins, and a
+    rule without ``exit`` falls through to the real tool. Returns the shim path.
+    """
+    if name not in WRITE_TOOLS:
+        raise ValueError(f"tool_rules fakes only {WRITE_TOOLS}, not {name!r}")
+    return fake_command(layout, name, "rules", rules)
 
 
 def install_guards(layout: ShellEnv) -> None:
