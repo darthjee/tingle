@@ -1,0 +1,43 @@
+# Tests: recovery, write procedure, integrity record, replacement and dry run
+
+- **Valid install.**
+  - Code and map are both present, and the map is written last (spy on `mv`).
+  - The registered map is byte-identical to `commands.json`. `commands.json` and `module.json` are in `vendor/<name>/` and in the record.
+- **Integrity record.**
+  - Has `format: 1`, one entry per regular file in `LC_ALL=C` order, with hashes equal to `tingle_sha256`, and no entry for itself.
+  - A file name with spaces is recorded correctly.
+  - A `--path` origin records `source: path`, with `version` and `zip_sha256` set to `null`.
+- **Recovery.** Before the checks, it removes leftover `.tingle-new` and `.tingle-trash` folders and a staged map, and rolls back or removes a lone `.tingle-old`. With `--dry-run` it only reports.
+- **Interruptions and failures** (the `mv`/`cp`/`rm` rules):
+  - A fresh install interrupted between the code copy and the map write registers no command on the next load.
+  - A run cut off between steps 4 and 5 leaves an orphan folder whose record matches its files.
+  - A failed write rolls back fully, and the lock is released.
+  - A failed step 6 is a warning with exit 0.
+- **Replacement.**
+  - The old code is kept as `.tingle-old` until the new map is written, then deleted.
+  - The record swaps together with the folder: no field of the old record survives, including when the origin changes.
+  - `--replace` on a module that is not installed is a plain install.
+  - `--replace` with the same version and zip hash reinstalls.
+- **Drift guard.**
+  - A changed file is refused, with the file listed and the exact text; `--force` replaces.
+  - A missing file is refused; `--force` replaces.
+  - A missing or corrupt record, or an unknown `format`, is refused; `--force` replaces.
+  - An extra run-time file alone is not drift.
+  - Corrupt record paths (absolute, `..`, empty, or through a symlinked folder) count as corrupt, and nothing outside `vendor/<name>/` is opened.
+  - A recorded path that is now a symlink or a folder is reported as changed and never followed.
+- **Orphans (#385).**
+  - `--replace` over an orphan map replaces it, and `--force` has no effect.
+  - `--replace` over an orphan folder with a matching record replaces it.
+  - An orphan folder with no record, or a bad one, is refused, then replaced with `--force`.
+- **`module_rehash` directly.** Records come in record order with `extra` last, NUL-terminated, and the statuses are 0, 1 and 2.
+- **Lock in the orchestrator.**
+  - A live lock is refused with the busy text and the "remove by hand" line, and the exit status is 1.
+  - A refused `--replace` leaves the old module untouched and the lock released.
+- **Dry run.**
+  - `--check` exits with the same status as the real run.
+  - The install root is byte-identical afterwards. No lock folder is ever created, and a live lock is reported as the real run's refusal.
+  - The temp dir is removed, and the trust notice is printed.
+
+## Files to Change
+- `python/tests/shell/test_module_write.py` — new: recovery, write procedure, integrity record, rollback and interruptions.
+- `python/tests/shell/test_module_replace.py` — new: replacement, the drift guard, `module_rehash`, orphans, the lock and the dry run.
