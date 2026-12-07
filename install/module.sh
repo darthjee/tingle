@@ -58,7 +58,8 @@
 #     --dry-run it writes nothing; when it would roll back, it prints
 #     "Would recover <name> from an interrupted replacement" on stdout and
 #     lets the checks see the recovered state. Returns non-zero (message on
-#     stderr) on a refusal.
+#     stderr) on a refusal. Sets MODULE_RECOVERED_LEFTOVERS to "1" when it
+#     deleted (or, with --dry-run, would delete) a leftover of <name>.
 #
 #   module_rehash <module_dir>
 #     Compares <module_dir> with its .tingle-integrity.json. Prints
@@ -118,6 +119,12 @@ MODULE_HAS_FOLDER=""
 # "1" under --check when the recovery step would roll a lone .tingle-old
 # back: the checks then see the folder as present.
 MODULE_SIM_RECOVER=""
+# "1" when module_recover deleted (or, under --dry-run, would delete) a
+# leftover of the name: a .tingle-new, a .tingle-trash, a staged map, or a
+# .tingle-old beside vendor/<name>/. A lone .tingle-old that is rolled back
+# is not a leftover. Read by module_remove_main ("Removed leftovers of
+# <name>"); install ignores it.
+MODULE_RECOVERED_LEFTOVERS=""
 # The paths of the module being written (module_set_paths).
 MODULE_P_FOLDER=""
 MODULE_P_MAP=""
@@ -855,6 +862,7 @@ module_present() {
 
 module_recover() {
     local root="$1" name="$2" dry="" entry rel
+    MODULE_RECOVERED_LEFTOVERS=""
     if [ "${3:-}" = "--dry-run" ]; then
         dry=1
     fi
@@ -887,7 +895,14 @@ module_recover() {
         if [ -d "$MODULE_P_OLD" ] && ! module_present "$MODULE_P_FOLDER"; then
             MODULE_SIM_RECOVER=1
             printf 'Would recover %s from an interrupted replacement\n' "$name"
+        elif [ -d "$MODULE_P_OLD" ] && [ ! -L "$MODULE_P_FOLDER" ]; then
+            MODULE_RECOVERED_LEFTOVERS=1
         fi
+        for entry in "$MODULE_P_NEW" "$MODULE_P_TRASH" "$MODULE_P_SMAP"; do
+            if module_present "$entry"; then
+                MODULE_RECOVERED_LEFTOVERS=1
+            fi
+        done
         return 0
     fi
     if [ -d "$MODULE_P_OLD" ]; then
@@ -904,9 +919,13 @@ module_recover() {
                 module_refuse "could not delete vendor/.$name.tingle-old; fix its permissions and retry"
                 return 1
             fi
+            MODULE_RECOVERED_LEFTOVERS=1
         fi
     fi
     for entry in "$MODULE_P_NEW" "$MODULE_P_TRASH" "$MODULE_P_SMAP"; do
+        if module_present "$entry"; then
+            MODULE_RECOVERED_LEFTOVERS=1
+        fi
         if ! module_rm_tree "$entry"; then
             module_refuse "could not delete ${entry#"$root"/}; fix its permissions and retry"
             return 1
