@@ -1,4 +1,4 @@
-"""Texts of ``tingle module install`` (module-install "Messages") for the install tests."""
+"""Texts of ``tingle module install`` and ``remove`` ("Messages" of their specs) for the tests."""
 
 import re
 
@@ -45,12 +45,29 @@ MODULE_USAGE = [
     "Subcommands:",
     "    install    Install a module (extra commands) from a local directory",
     "    list       List installed modules and report inconsistencies",
+    "    remove     Remove an installed module, or the leftovers of one",
     "",
     "Run tingle module <subcommand> --help for its options.",
 ]
 
 
 LIST_USAGE = ["usage: tingle module list"]
+
+REMOVE_PREFIX = "tingle module remove: "
+REMOVE_USAGE = ["usage: tingle module remove [--check] [--force] <name>"]
+REMOVE_HELP = [
+    *REMOVE_USAGE,
+    "",
+    "Options:",
+    "    --check       Dry run: print what would be removed, delete nothing",
+    "    --force       Remove even when the module's files were edited locally",
+    "    --help        Print this help and exit",
+]
+
+
+def remove_msg(text: str) -> str:
+    """Return a ``remove`` refusal or warning line: the prefix, then ``text``."""
+    return REMOVE_PREFIX + text
 
 
 def install_usage_error(text: str) -> list[str]:
@@ -61,6 +78,11 @@ def install_usage_error(text: str) -> list[str]:
 def list_usage_error(text: str) -> list[str]:
     """Return the stderr lines of a ``list`` usage error: the message, then the usage."""
     return [f"tingle module list: {text}", *LIST_USAGE]
+
+
+def remove_usage_error(text: str) -> list[str]:
+    """Return the stderr lines of a ``remove`` usage error: the message, then the usage."""
+    return [remove_msg(text), *REMOVE_USAGE]
 
 
 def module_usage_error(text: str) -> list[str]:

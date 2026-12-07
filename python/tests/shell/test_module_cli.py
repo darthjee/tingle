@@ -17,10 +17,13 @@ from tests.shell.support.install import (
     LIST_USAGE,
     LOCK,
     MODULE_USAGE,
+    REMOVE_HELP,
     install_usage_error,
     list_usage_error,
     module_usage_error,
     msg,
+    remove_msg,
+    remove_usage_error,
 )
 from tests.shell.support.modules import tree_state
 
@@ -75,10 +78,10 @@ def test_no_subcommand(usage_error):
 
 
 @pytest.mark.parametrize(
-    "word", ["help", "remove", "check", "show", "refresh", "source", "-x", "--check", "LIST"]
+    "word", ["help", "check", "show", "refresh", "source", "-x", "--check", "LIST", "REMOVE"]
 )
 def test_unknown_subcommand(usage_error, word):
-    """Only ``install`` and ``list`` exist in this version; ``help`` is no alias of ``--help``."""
+    """Only ``install``, ``list`` and ``remove`` exist; ``help`` is no alias of ``--help``."""
     usage_error([word], module_usage_error(f"unknown subcommand '{word}'"))
 
 
@@ -213,6 +216,53 @@ def test_list_unknown_option(usage_error, args, word):
     usage_error(["list", *args], list_usage_error(f"unknown option '{word}'"))
 
 
+# --- remove: usage errors ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param([], id="no-argument"),
+        pytest.param(["--check"], id="check-only"),
+        pytest.param(["--force"], id="force-only"),
+        pytest.param(["--check", "--force", "--"], id="flags-and-double-dash"),
+    ],
+)
+def test_remove_missing_name(usage_error, args):
+    usage_error(["remove", *args], remove_usage_error("missing <name>"))
+
+
+@pytest.mark.parametrize(
+    ("args", "word"),
+    [
+        pytest.param(["a", "b"], "b", id="two-names"),
+        pytest.param(["a", "b", "c"], "b", id="three-names"),
+        pytest.param(["--check", "a", "--force", "b"], "b", id="between-flags"),
+        pytest.param(["a", "--", "b"], "b", id="after-double-dash"),
+        pytest.param(["--", "a", "--force"], "--force", id="flag-after-double-dash"),
+        pytest.param(["a", "b\x1b[31m"], "b?[31m", id="control-characters"),
+    ],
+)
+def test_remove_unexpected_argument(usage_error, args, word):
+    usage_error(["remove", *args], remove_usage_error(f"unexpected argument '{word}'"))
+
+
+@pytest.mark.parametrize(
+    ("args", "word"),
+    [
+        pytest.param(["--bogus", "a"], "--bogus", id="long"),
+        pytest.param(["-x", "a"], "-x", id="short"),
+        pytest.param(["--replace", "a"], "--replace", id="replace"),
+        pytest.param(["--check=1", "a"], "--check=1", id="equals-form"),
+        pytest.param(["a", "--path"], "--path", id="after-the-name"),
+        pytest.param(["--zz", "a", "b"], "--zz", id="wins-over-a-later-error"),
+        pytest.param(["--x\x1by"], "--x?y", id="control-characters"),
+    ],
+)
+def test_remove_unknown_option(usage_error, args, word):
+    usage_error(["remove", *args], remove_usage_error(f"unknown option '{word}'"))
+
+
 # --- --help ---------------------------------------------------------------------------
 
 
@@ -278,12 +328,87 @@ def test_list_help_wins(tingle_env, run_tingle, marker, args):
     assert not marker.exists()
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["--help"], id="alone"),
+        pytest.param(["--bogus", "--help"], id="after-an-unknown-option"),
+        pytest.param(["--help", "--bogus"], id="before-an-unknown-option"),
+        pytest.param(["a", "b", "--help"], id="extra-arguments"),
+        pytest.param(["--check", "--force", "--help"], id="no-name"),
+        pytest.param(["a", "--help", "--", "x"], id="before-double-dash"),
+    ],
+)
+def test_remove_help_wins(tingle_env, run_tingle, marker, args):
+    before = tree_state(tingle_env.root)
+
+    _assert_help(run_tingle(["module", "remove", *args]), REMOVE_HELP)
+    assert tree_state(tingle_env.root) == before
+    assert not (tingle_env.root / LOCK).exists()
+    assert not marker.exists()
+
+
+def test_module_help_lists_remove(run_tingle):
+    result = run_tingle(["module", "--help"])
+
+    assert "    remove     Remove an installed module, or the leftovers of one" in (
+        result.stdout.splitlines()
+    )
+
+
 def test_list_reaches_the_library(tingle_env, run_tingle, marker):
     """A well-formed ``list`` runs list.sh, which sources install/module.sh."""
     result = run_tingle(["module", "list"])
 
     assert result.code == 1
     assert marker.exists()
+
+
+def test_remove_reaches_the_library(tingle_env, run_tingle, marker):
+    """A well-formed ``remove`` sources install/module.sh."""
+    result = run_tingle(["module", "remove", "hello"])
+
+    assert result.code == 1
+    assert marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        pytest.param(["--", "--x"], "--x", id="dash-name"),
+        pytest.param(["--", "--help"], "--help", id="help-after-double-dash"),
+        pytest.param(["-"], "-", id="lone-dash"),
+        pytest.param([""], "", id="empty"),
+        pytest.param(["--check", "--", "-x"], "-x", id="under-check"),
+    ],
+)
+def test_remove_dash_name_is_an_invalid_name(tingle_env, run_tingle, args, shown):
+    """After ``--`` a dash-led word is the name: refused as invalid (1), not a usage error."""
+    before = tree_state(tingle_env.root)
+
+    result = run_tingle(["module", "remove", *args])
+
+    assert result.code == 1, result.stderr
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [remove_msg(f"invalid module name '{shown}'")]
+    assert tree_state(tingle_env.root) == before
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["--check", "--check"], id="check-twice"),
+        pytest.param(["--force", "--force"], id="force-twice"),
+        pytest.param(["--force", "--check"], id="force-and-check"),
+    ],
+)
+def test_remove_repeats_are_accepted(tingle_env, run_tingle, args):
+    """Repeated flags parse cleanly: the call reaches module_remove_main (1, not 2)."""
+    result = run_tingle(["module", "remove", *args, "hello"])
+
+    assert result.code == 1, result.stderr
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [remove_msg("hello is not installed")]
 
 
 def test_help_after_double_dash_is_a_positional(usage_error):
