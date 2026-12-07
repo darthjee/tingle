@@ -12,6 +12,7 @@
 #   tingle module --help
 #   tingle module install [--check] [--replace [--force]] --path <dir>
 #   tingle module list
+#   tingle module remove [--check] [--force] <name>
 #
 # Subcommands:
 #   install   Install a module from a local directory. On a valid call,
@@ -21,6 +22,11 @@
 #   list      List the installed modules and report inconsistencies. Takes
 #             no flag and no argument. On a valid call, runs
 #             `executor.sh list`.
+#   remove    Remove an installed module, an orphan half, or the leftovers
+#             of one. On a valid call, runs
+#             `executor.sh remove <check> <force> <name>`, where <check> and
+#             <force> are 0 or 1 and <name> is the raw positional argument
+#             (validated by module_remove_main, so `remove -- --x` exits 1).
 #
 # Exit status: 2 on a usage error (message and usage lines on stderr), 0 on
 # --help (help on stdout); otherwise the executor's status. A usage error is
@@ -53,6 +59,7 @@ module_usage() {
     echo "Subcommands:"
     echo "    install    Install a module (extra commands) from a local directory"
     echo "    list       List installed modules and report inconsistencies"
+    echo "    remove     Remove an installed module, or the leftovers of one"
     echo ""
     echo "Run tingle module <subcommand> --help for its options."
 }
@@ -74,6 +81,19 @@ install_help() {
 
 list_usage() {
     echo "usage: tingle module list"
+}
+
+remove_usage() {
+    echo "usage: tingle module remove [--check] [--force] <name>"
+}
+
+remove_help() {
+    remove_usage
+    echo ""
+    echo "Options:"
+    echo "    --check       Dry run: print what would be removed, delete nothing"
+    echo "    --force       Remove even when the module's files were edited locally"
+    echo "    --help        Print this help and exit"
 }
 
 # module_error <message>
@@ -100,6 +120,15 @@ install_error() {
 list_error() {
     sanitize "tingle module list: $1" >&2
     list_usage >&2
+    exit 2
+}
+
+# remove_error <message>
+# Prints "tingle module remove: <message>" and the remove usage line on
+# stderr, then exits 2.
+remove_error() {
+    sanitize "tingle module remove: $1" >&2
+    remove_usage >&2
     exit 2
 }
 
@@ -211,6 +240,56 @@ run_list() {
     exec "$SCRIPT_DIR/executor.sh" list
 }
 
+# --- remove --------------------------------------------------------------------
+
+# run_remove [args...]
+# As for install, --help anywhere before `--` wins. Then --check and --force
+# set their flags (a repeat is harmless), `--` ends the options, any other
+# word starting with "-" before `--` is an unknown option, and exactly one
+# positional <name> is required.
+run_remove() {
+    local arg check=0 force=0 options=1
+    local -a positionals=()
+
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && break
+        if [ "$arg" = "--help" ]; then
+            remove_help
+            exit 0
+        fi
+    done
+
+    for arg in "$@"; do
+        if [ "$options" -eq 1 ]; then
+            case "$arg" in
+                --)
+                    options=0
+                    continue
+                    ;;
+                --check)
+                    check=1
+                    continue
+                    ;;
+                --force)
+                    force=1
+                    continue
+                    ;;
+                -?*)
+                    remove_error "unknown option '$arg'"
+                    ;;
+            esac
+        fi
+        positionals+=("$arg")
+    done
+
+    [ "${#positionals[@]}" -gt 0 ] || remove_error "missing <name>"
+    if [ "${#positionals[@]}" -gt 1 ]; then
+        remove_error "unexpected argument '${positionals[1]}'"
+    fi
+
+    exec "$SCRIPT_DIR/executor.sh" remove "$check" "$force" "${positionals[0]}"
+}
+
 # --- Subcommand level ----------------------------------------------------------
 
 run_module() {
@@ -227,6 +306,9 @@ run_module() {
             ;;
         list)
             run_list "$@"
+            ;;
+        remove)
+            run_remove "$@"
             ;;
         *)
             module_error "unknown subcommand '$sub'"

@@ -3,30 +3,39 @@
 # executor.sh - Runs a `tingle module` subcommand whose command line
 # main.sh has already parsed and validated. It is a thin layer over
 # install/module.sh, which holds the only implementation of the guard chain
-# and the write procedure, and over list.sh for the read-only listing: the
-# executor adds no check, no write and no message of its own.
+# and the write procedure (and of `remove`), and over list.sh for the
+# read-only listing: the executor adds no check, no write and no message of
+# its own.
 #
 # Usage (called only by main.sh, never by the user):
 #   executor.sh install <check> <replace> <force> <dir>
 #   executor.sh list
+#   executor.sh remove <check> <force> <name>
 #
 # Inputs:
 #   <check>    - "1" for --check (dry run), "0" otherwise.
 #   <replace>  - "1" for --replace, "0" otherwise.
-#   <force>    - "1" for --force, "0" otherwise (main.sh only passes "1"
-#                together with <replace> "1").
+#   <force>    - "1" for --force, "0" otherwise (for install, main.sh only
+#                passes "1" together with <replace> "1").
 #   <dir>      - The raw --path value. It may be empty or start with "-":
 #                module_resolve and check 0 handle both.
+#   <name>     - The raw <name> of `remove`. It may be empty or start with
+#                "-": module_remove_main refuses an invalid name (exit 1).
 #
 # The module is installed into the folder of the running tingle (two levels
 # above this file). module_install_main prints the --path trust notice, the
 # success line or the refusal, owns the trap and the write lock, and exits 0
 # or 1.
 #
+# `remove` sources install/module.sh in the same way and calls
+# module_remove_main, which prints the success line, the warning or the
+# refusal, owns the trap and the write lock, and exits 0 or 1.
+#
 # `list` takes no further argument and runs list.sh (same directory), which
 # prints the report on stdout.
 #
-# Exit status: module_install_main's (0 or 1) for install; list.sh's (0, or
+# Exit status: module_install_main's (0 or 1) for install;
+# module_remove_main's (0 or 1) for remove; list.sh's (0, or
 # 1 when the loader status cannot be read) for list; 2 on any other shape of
 # arguments, which is a programming error that cannot come from the CLI.
 #
@@ -43,6 +52,24 @@ INSTALL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 
 if [ "$#" -eq 1 ] && [ "$1" = "list" ]; then
     exec "$SCRIPT_DIR/list.sh"
+fi
+
+if [ "$#" -eq 4 ] && [ "$1" = "remove" ]; then
+    # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
+    . "$INSTALL_ROOT/install/module.sh"
+
+    # The request globals, set only after sourcing, which declares them
+    # empty. They are read by module_remove_main (hence the SC2034
+    # directive). MODULE_REPLACE stays empty.
+    # shellcheck disable=SC2034
+    {
+        MODULE_DRY_RUN=""
+        MODULE_FORCE=""
+        [ "$2" = "1" ] && MODULE_DRY_RUN=1
+        [ "$3" = "1" ] && MODULE_FORCE=1
+    }
+
+    module_remove_main "$INSTALL_ROOT" "$4"
 fi
 
 if [ "$#" -ne 5 ] || [ "$1" != "install" ]; then
