@@ -252,10 +252,11 @@ def make_source(
 def tree_state(path: Path) -> dict[str, tuple]:
     """Return every entry under ``path`` (itself excluded) with what it holds.
 
-    A file maps to ``("file", mode, sha256)``, a folder to ``("dir", mode)``,
-    a symlink to ``("link", target)`` (never followed) and anything else to
-    ``("other", mode)``. Two equal states mean nothing was created, changed or
-    removed, permission bits included.
+    A file maps to ``("file", mode, sha256)`` (``None`` for an unreadable
+    one), a folder to ``("dir", mode)``, a symlink to ``("link", target)``
+    (never followed) and anything else to ``("other", mode)``. Two equal
+    states mean nothing was created, changed or removed, permission bits
+    included.
     """
     path = Path(path)
     state: dict[str, tuple] = {}
@@ -270,7 +271,10 @@ def tree_state(path: Path) -> dict[str, tuple]:
             elif stat.S_ISDIR(info.st_mode):
                 state[relative] = ("dir", mode)
             elif stat.S_ISREG(info.st_mode):
-                digest = hashlib.sha256(Path(full).read_bytes()).hexdigest()
+                try:
+                    digest = hashlib.sha256(Path(full).read_bytes()).hexdigest()
+                except PermissionError:
+                    digest = None
                 state[relative] = ("file", mode, digest)
             else:
                 state[relative] = ("other", mode)

@@ -9,84 +9,17 @@ lock is left, and the snapshot's temporary folder is gone.
 
 import json
 import os
-import re
 
 import pytest
 
+from tests.shell.support.install import CONTROL_RE, LOCK, installed_line, msg, notice
 from tests.shell.support.modules import tree_state, write_record
 from tests.shell.test_loader_map_reading import CONTROLS, RAW_NUL_PROBES, WRONG_TYPES
-
-PREFIX = "tingle module install: "
-LOCK = ".tingle-update.lock"
-CONTROL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f\x80-\x9f]")
-
-
-def msg(text):
-    """Return a refusal line: the prefix, then ``text``."""
-    return PREFIX + text
-
-
-def notice(source):
-    """Return the trust notice of a ``--path`` install from ``source``."""
-    return (
-        f"{source} is not maintained by tingle; installing from it means trusting it "
-        "to run code as you."
-    )
-
-
-def installed_line(name="hello", commands=None):
-    return f"Installed {name} from path (commands: {', '.join(commands or [name])})\n"
 
 
 @pytest.fixture
 def root(tingle_env):
     return tingle_env.root
-
-
-@pytest.fixture
-def refused(tingle_env, install_module):
-    """Return ``refused(source, *lines, notice_for=..., **request)``.
-
-    Runs the install and asserts a refusal: exit 1, nothing on stdout, stderr
-    exactly the trust notice (unless ``notice_for`` is ``None``) then
-    ``lines``, and nothing written: the root, ``outside/`` and ``TMPDIR`` are
-    as before, and no lock is left.
-    """
-
-    def _refused(source, *lines, notice_for="source", **request):
-        root = request.pop("root", tingle_env.root)
-        had_lock = (root / LOCK).exists()
-        before = tree_state(root)
-        outside = tree_state(tingle_env.outside)
-        result = install_module(source, root=root, **request)
-        expected = list(lines)
-        if notice_for is not None:
-            shown = getattr(source, "path", source) if notice_for == "source" else notice_for
-            expected.insert(0, notice(shown))
-        assert result.code == 1, result.stderr
-        assert result.stdout == ""
-        assert result.stderr.splitlines() == expected
-        assert tree_state(root) == before
-        assert tree_state(tingle_env.outside) == outside
-        assert list(tingle_env.tmpdir.iterdir()) == []
-        assert (root / LOCK).exists() == had_lock
-        return result
-
-    return _refused
-
-
-@pytest.fixture
-def installed(tingle_env, install_module):
-    """Return ``installed(source, **request)``: assert a successful install, return it."""
-
-    def _installed(source, **request):
-        result = install_module(source, **request)
-        assert result.code == 0, result.stderr
-        assert list(tingle_env.tmpdir.iterdir()) == []
-        assert not (tingle_env.root / LOCK).exists()
-        return result
-
-    return _installed
 
 
 # --- check 0: the source location ------------------------------------------------

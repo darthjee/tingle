@@ -33,9 +33,10 @@ class Rule:
 
     ``match`` is a ``case`` glob over the arguments joined by single spaces:
     ``*`` and ``?`` are wildcards and every other character is literal. The
-    actions run in order: write ``stderr``, ``kill -TERM $PPID``, ``sleep``
-    (seconds), then ``exit``. Without ``exit`` the call falls through to the
-    real tool (spy and rules modes) or exits 0 (replace mode).
+    actions run in order: write ``stderr``, ``kill -<signal> $PPID`` (TERM by
+    default), ``sleep`` (seconds), then ``exit``. Without ``exit`` the call
+    falls through to the real tool (spy and rules modes) or exits 0 (replace
+    mode).
     """
 
     match: str
@@ -43,6 +44,7 @@ class Rule:
     stderr: str | None = None
     kill_parent: bool = False
     sleep: float | None = None
+    signal: str = "TERM"
 
 
 def _glob(pattern: str) -> str:
@@ -57,7 +59,7 @@ def _rule_lines(rule: Rule) -> list[str]:
     if rule.stderr is not None:
         lines.append(f"    printf '%s\\n' {shlex.quote(rule.stderr)} >&2")
     if rule.kill_parent:
-        lines.append("    kill -TERM $PPID")
+        lines.append(f"    kill -{rule.signal} $PPID")
     if rule.sleep is not None:
         lines.append(f"    sleep {rule.sleep}")
     if rule.exit is not None:
@@ -116,6 +118,14 @@ def term_parent_on(match: str) -> Rule:
     procedure run from the main shell is interrupted right there.
     """
     return Rule(match, kill_parent=True)
+
+
+def kill_parent_on(match: str, signal: str = "KILL") -> Rule:
+    """Return a rule that kills the caller with ``signal`` on a match, the tool not run.
+
+    With ``KILL`` this is a crash between two write steps: no trap runs.
+    """
+    return Rule(match, kill_parent=True, signal=signal, exit=1)
 
 
 def tool_rules(layout: ShellEnv, name: str, *rules: Rule) -> str:

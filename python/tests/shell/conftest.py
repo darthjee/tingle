@@ -10,6 +10,7 @@ import pytest
 
 from tests.shell.support import completion, fakes, hub, modules, run, signing
 from tests.shell.support.env import SYSTEM_PATH
+from tests.shell.support.install import LOCK, notice
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
 
@@ -224,6 +225,56 @@ def install_module(tingle_env, call_fn):
         return call_fn(driver, "module_install_main", root, path, env=env, timeout=timeout, cwd=cwd)
 
     return _install
+
+
+@pytest.fixture
+def refused(tingle_env, install_module):
+    """Return ``refused(source, *lines, notice_for="source", stdout="", **request)``.
+
+    Runs ``install_module`` and asserts a refusal: exit 1, ``stdout``, stderr
+    exactly the trust notice (of ``source``, of ``notice_for``, or none for
+    ``None``) then ``lines``, and nothing written: the root (``root=``),
+    ``outside/`` and ``TMPDIR`` are as before, and no lock was left or taken
+    away. Returns the ``Result``.
+    """
+
+    def _refused(source, *lines, notice_for="source", stdout="", **request):
+        root = request.pop("root", tingle_env.root)
+        had_lock = (root / LOCK).exists()
+        before = modules.tree_state(root)
+        outside = modules.tree_state(tingle_env.outside)
+        result = install_module(source, root=root, **request)
+        expected = list(lines)
+        if notice_for is not None:
+            shown = getattr(source, "path", source) if notice_for == "source" else notice_for
+            expected.insert(0, notice(shown))
+        assert result.code == 1, result.stderr
+        assert result.stdout == stdout
+        assert result.stderr.splitlines() == expected
+        assert modules.tree_state(root) == before
+        assert modules.tree_state(tingle_env.outside) == outside
+        assert list(tingle_env.tmpdir.iterdir()) == []
+        assert (root / LOCK).exists() == had_lock
+        return result
+
+    return _refused
+
+
+@pytest.fixture
+def installed(tingle_env, install_module):
+    """Return ``installed(source, **request)``: run ``install_module`` and assert success.
+
+    Exit 0, and neither a lock nor a temporary folder is left behind.
+    """
+
+    def _installed(source, **request):
+        result = install_module(source, **request)
+        assert result.code == 0, result.stderr
+        assert list(tingle_env.tmpdir.iterdir()) == []
+        assert not (request.get("root", tingle_env.root) / LOCK).exists()
+        return result
+
+    return _installed
 
 
 class JqCounter:
