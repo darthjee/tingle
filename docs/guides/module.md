@@ -1,6 +1,6 @@
 # `tingle module`
 
-Install modules (extra commands) into tingle from a local directory.
+Install and list modules (extra commands) of tingle.
 
 ## What it does
 
@@ -16,8 +16,19 @@ ones: you run them as `tingle <command>`, they are listed in `tingle --help`
 under `Modules:`, and they complete with TAB (if you enabled bash completion
 with `tingle install`). No other step is needed.
 
-In this version, `tingle module` has one subcommand, `install`, and a module
-can only be installed from a local directory with `--path <dir>`.
+In this version, `tingle module` has two subcommands:
+
+- [`tingle module install`](#tingle-module-install) installs a module; a
+  module can only be installed from a local directory with `--path <dir>`;
+- [`tingle module list`](#tingle-module-list) shows the installed modules
+  and reports anything that looks wrong with them. It changes nothing.
+
+`tingle module --help` lists them:
+
+```
+    install    Install a module (extra commands) from a local directory
+    list       List installed modules and report inconsistencies
+```
 
 ## Trust: a module runs as you
 
@@ -223,6 +234,140 @@ If an install is interrupted (for example with Ctrl-C):
 - a replacement is rolled back to the old module by the next
   `tingle module install` of the same name, which then goes on as usual.
 
+## `tingle module list`
+
+### Usage
+
+```
+tingle module list
+```
+
+`list` takes no option and no argument. `tingle module list --help` prints
+the usage (`usage: tingle module list`).
+
+### What it shows
+
+`tingle module list` prints one block per installed module, sorted by name,
+with a blank line between blocks:
+
+- a header line with the module name, its recorded version (left out when
+  tingle has none, as for a module installed from a folder), and its
+  **origin** in parentheses: `default`, the name of the source it came from,
+  `path` (installed from a local folder with `--path <dir>`), or `unknown`
+  (tingle has no sound record of where it came from);
+- one line per command of the module, with its short help;
+- the problems found with that module, if any (see [Findings](#findings)).
+
+Problems that do not belong to a listed module (for example a leftover folder
+with no command registered) come last, under `Other findings:`.
+
+`list` is **read-only**: it never changes, repairs, locks or re-checks the
+contents of anything. Each problem comes with a suggested fix for you to run.
+It does not compare the installed files with what was installed either (the
+check `tingle module install --replace` runs before replacing a module).
+
+### Example output
+
+```
+bar  (path)
+  bar       bar things.
+  ! missing file: vendor/bar/bar/main.sh
+    → tingle module install --replace --force --path <dir>
+
+foo  1.2.0  (default)
+  foo-lint  lint things.
+  foo-run   run things.
+
+Other findings:
+  ! interrupted install: vendor/.baz.tingle-new/
+    → tingle module remove baz cleans it up
+  ! orphan folder: vendor/lone/
+    → tingle module remove lone, or tingle module install --replace --force --path <dir>
+```
+
+Here `foo` is healthy, `bar` has a command whose file is gone, and two
+leftovers belong to no listed module. Each problem is a line starting with
+`!`, followed by the suggested fix on a line starting with `→`. In a
+suggested fix, `<dir>` stands for the folder the module was installed from.
+
+When no module is installed, the first line is:
+
+```
+no modules installed
+```
+
+Findings can still follow it, after a blank line and `Other findings:` (for
+example a leftover folder from an interrupted install).
+
+### Findings
+
+Findings never change the exit status: `tingle module list` exits 0 whatever
+it reports. The table uses `foo` for the module name. A finding about a
+listed module appears in its block; the others appear under
+`Other findings:`.
+
+| Finding | What it means | Suggested fix |
+|---|---|---|
+| `orphan folder: vendor/foo/` | The module's folder is there, but no command map is registered for it (often an interrupted first install). | `tingle module remove foo`, or install it again with `tingle module install --replace --path <dir>` (`--replace --force` when its integrity record is missing or corrupt) |
+| `orphan map: commands/vendor/foo.json` | The module's commands are registered, but its folder is gone. The commands of the map are listed under the finding. | `tingle module remove foo`, or `tingle module install --replace --path <dir>` |
+| `missing file: vendor/foo/<path>` | A command of the module points to a file that is missing or not executable. | `tingle module install --replace --force --path <dir>` |
+| `skipped map: commands/vendor/foo.json: <reason>` | tingle ignores this command map, for the reason shown (the same one tingle warns about when it starts). None of its commands work. | Depends on the reason. A map that is not valid, has a bad command name or an unsafe path, or declares no commands: replace the module with a fixed one (`tingle module install --replace --force --path <dir>`), or remove it. A command that clashes with a built-in one: remove the module, or replace it with a version that renames the command. A command that clashes with another module's: remove one of the two modules. |
+| `unmanaged entry: vendor/<entry>/` or `unmanaged entry: commands/vendor/<entry>.json` | A folder under `vendor/`, or a map under `commands/vendor/`, whose name is not a valid module name. tingle cannot manage it. | `tingle cannot manage this name; remove it by hand` |
+| `symlink: vendor/foo (not followed)` or `symlink: commands/vendor/foo.json (not followed)` | The module's folder or map is a symlink. tingle never follows it. | `tingle module remove foo unlinks it; the target is not touched` |
+| `interrupted install: vendor/.foo.tingle-new/` | An install, replacement or removal was cut off and left a staging folder (`.foo.tingle-new`, `.foo.tingle-trash`, or `.foo.tingle-old` next to `vendor/foo/`) or a staged map (`commands/vendor/.foo.json.tingle-new`). | `tingle module remove foo cleans it up`; installing the same module again also cleans it up. |
+| `interrupted replacement: vendor/.foo.tingle-old/` | A replacement was cut off after the old copy was moved aside: the module's folder is gone, and its old code is only in `vendor/.foo.tingle-old/`. | `tingle module install --replace --path <dir>, or tingle module remove foo`; both first put the old copy back. |
+| `invalid module.json: <reason>` | The module's `module.json` was edited by hand and is no longer valid. The reason is one of `not valid JSON`, `not an object`, `version is not a string` or `description is not a string`. The module's commands still work. | `tingle module install --replace --force --path <dir>` |
+| `missing integrity record: vendor/foo/.tingle-integrity.json` | The file in which tingle records what it installed is missing. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
+| `corrupt integrity record: vendor/foo/.tingle-integrity.json` | That record cannot be read. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
+| `requires newer tingle: 0.10.0 (installed: 0.9.0)` | The module needs a newer tingle than the one installed (for example after tingle was downgraded). | `tingle update, or install an older version of the module` |
+| `invalid min_tingle_version: "v1"` | The minimum tingle version the module asks for is not a version number like `1.2.3`. | `replace the module with a fixed one (tingle module install --replace --force --path <dir>)` |
+
+A few more examples of findings as `list` prints them:
+
+```
+Other findings:
+  ! orphan map: commands/vendor/orph.json
+    orph-a  orph-a from orph
+    → tingle module remove orph, or tingle module install --replace --path <dir>
+  ! skipped map: commands/vendor/broken.json: not a valid command map
+    → tingle module install --replace --force --path <dir> with a fixed module, or tingle module remove broken
+  ! unmanaged entry: commands/vendor/My_Mod.json
+    → tingle cannot manage this name; remove it by hand
+```
+
+About the suggested fixes:
+
+- A fix that replaces the module uses `--replace --force`: a missing file or
+  a missing or corrupt record counts as a local change, so a plain
+  `--replace` would be refused. The fixes for an orphan map, an interrupted
+  replacement, and an orphan folder whose record is sound use a plain
+  `--replace`, which is enough there.
+- For a module whose origin is `path` or `unknown`, the fix installs from a
+  folder: `--path <dir>`, where `<dir>` is the module folder. For a module
+  with another origin, it names the module instead (for example
+  `tingle module install --replace --force foo`).
+- A suggested fix may name a command or a form that arrives in a later
+  tingle release (such as `tingle module remove`, or installing by name).
+  Until then, use the `--path <dir>` form, or delete the files the finding
+  names by hand.
+
+### Exit status
+
+- `0` — the list was printed, with or without findings, including
+  `no modules installed`.
+- `1` — tingle could not read which module commands are registered. It
+  prints `tingle module list: cannot read the loader status` on stderr and
+  nothing on stdout.
+- `2` — usage error: an argument or an option was given. The message goes to
+  stderr, followed by the usage line:
+
+  ```
+  tingle module list: unexpected argument 'x'
+  usage: tingle module list
+  ```
+
+  An option prints `tingle module list: unknown option '--bogus'` instead.
+
 ## Examples
 
 ```bash
@@ -240,6 +385,9 @@ tingle module install --replace --path ~/src/my-module-1.0
 
 # Repair a module whose installed files were edited (the edits are lost).
 tingle module install --replace --force --path ~/src/my-module
+
+# List the installed modules and check them for problems.
+tingle module list
 ```
 
 ## Notes
