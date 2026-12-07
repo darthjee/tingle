@@ -7,8 +7,8 @@ shims): a rule fails a step, sends TERM to the orchestrator, or kills it
 (KILL: a crash, no trap runs). Interrupted states for the recovery step are
 built directly on disk.
 
-``tingle module remove`` (#397) and ``list`` (#414) do not exist yet: their
-halves of the recovery matrix belong to those sub-issues.
+The ``tingle module remove`` (#397) half of the recovery matrix is in
+``test_module_remove.py``.
 """
 
 import json

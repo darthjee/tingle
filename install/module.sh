@@ -37,6 +37,20 @@
 #     then tingle_lock_release, then removal of the snapshot and of
 #     MODULE_CLEANUP_PATHS. Exits 0 or 1, never 2.
 #
+#   module_remove_main <install_root> <name>
+#     Orchestrates `tingle module remove` (module-remove.md): the name check,
+#     the install root's writability (outside the lock), then the lock, the
+#     recovery step, the writability of vendor/ and commands/vendor/, the
+#     lookup of the two halves, the drift guard (a missing, corrupt or
+#     unsafe record, or a symlinked folder, does not need MODULE_FORCE) and
+#     the removal order: delete the map, rename vendor/<name> to
+#     vendor/.<name>.tingle-trash, delete the trash (a failure there is a
+#     warning). Prints "Removed leftovers of <name>" when only the recovery
+#     step deleted something. With MODULE_DRY_RUN: no lock, a simulated
+#     recovery and the "Would remove ..." line, writing nothing. Reads
+#     MODULE_FORCE and MODULE_DRY_RUN. Owns the same single trap as
+#     module_install_main. Exits 0 or 1, never 2.
+#
 #   module_snapshot <source_tree> <dest_dir>
 #     The snapshot step: walks <source_tree> once, refusing a special file
 #     (FIFO, socket, device) or an unreadable entry, then copies its contents
@@ -58,7 +72,8 @@
 #     --dry-run it writes nothing; when it would roll back, it prints
 #     "Would recover <name> from an interrupted replacement" on stdout and
 #     lets the checks see the recovered state. Returns non-zero (message on
-#     stderr) on a refusal.
+#     stderr) on a refusal. Sets MODULE_RECOVERED_LEFTOVERS to "1" when it
+#     deleted (or, with --dry-run, would delete) a leftover of <name>.
 #
 #   module_rehash <module_dir>
 #     Compares <module_dir> with its .tingle-integrity.json. Prints
@@ -118,6 +133,12 @@ MODULE_HAS_FOLDER=""
 # "1" under --check when the recovery step would roll a lone .tingle-old
 # back: the checks then see the folder as present.
 MODULE_SIM_RECOVER=""
+# "1" when module_recover deleted (or, under --dry-run, would delete) a
+# leftover of the name: a .tingle-new, a .tingle-trash, a staged map, or a
+# .tingle-old beside vendor/<name>/. A lone .tingle-old that is rolled back
+# is not a leftover. Read by module_remove_main ("Removed leftovers of
+# <name>"); install ignores it.
+MODULE_RECOVERED_LEFTOVERS=""
 # The paths of the module being written (module_set_paths).
 MODULE_P_FOLDER=""
 MODULE_P_MAP=""
@@ -855,6 +876,7 @@ module_present() {
 
 module_recover() {
     local root="$1" name="$2" dry="" entry rel
+    MODULE_RECOVERED_LEFTOVERS=""
     if [ "${3:-}" = "--dry-run" ]; then
         dry=1
     fi
@@ -887,7 +909,14 @@ module_recover() {
         if [ -d "$MODULE_P_OLD" ] && ! module_present "$MODULE_P_FOLDER"; then
             MODULE_SIM_RECOVER=1
             printf 'Would recover %s from an interrupted replacement\n' "$name"
+        elif [ -d "$MODULE_P_OLD" ] && [ ! -L "$MODULE_P_FOLDER" ]; then
+            MODULE_RECOVERED_LEFTOVERS=1
         fi
+        for entry in "$MODULE_P_NEW" "$MODULE_P_TRASH" "$MODULE_P_SMAP"; do
+            if module_present "$entry"; then
+                MODULE_RECOVERED_LEFTOVERS=1
+            fi
+        done
         return 0
     fi
     if [ -d "$MODULE_P_OLD" ]; then
@@ -904,9 +933,13 @@ module_recover() {
                 module_refuse "could not delete vendor/.$name.tingle-old; fix its permissions and retry"
                 return 1
             fi
+            MODULE_RECOVERED_LEFTOVERS=1
         fi
     fi
     for entry in "$MODULE_P_NEW" "$MODULE_P_TRASH" "$MODULE_P_SMAP"; do
+        if module_present "$entry"; then
+            MODULE_RECOVERED_LEFTOVERS=1
+        fi
         if ! module_rm_tree "$entry"; then
             module_refuse "could not delete ${entry#"$root"/}; fix its permissions and retry"
             return 1
@@ -1269,13 +1302,30 @@ module_folder_to_check() {
     fi
 }
 
+# module_print_drift <rehash_out>
+# Prints, on stderr, one indented "changed: <file>" or "missing: <file>" line
+# per drift record of a module_rehash output file (extra entries are not
+# drift), sanitized. Shared by install's and remove's drift guards.
+module_print_drift() {
+    local record kind path
+    while IFS= read -r -d '' record; do
+        kind="${record%%$'\t'*}"
+        path="${record#*$'\t'}"
+        case "$kind" in
+            changed|missing)
+                module_sanitize "  $kind: $path" >&2
+                ;;
+        esac
+    done < "$1"
+}
+
 # module_check_drift <install_root>
 # Check 11. With MODULE_REPLACE and a folder of the name present, re-hashes
 # it: drift (a changed or missing recorded file) or a missing, corrupt or
 # unknown-format record refuses the replacement, listing the files on
 # stderr, unless MODULE_FORCE. Over an orphan map there is nothing to hash.
 module_check_drift() {
-    local root="$1" folder out record kind path status=0
+    local root="$1" folder out status=0
     [ -n "$MODULE_REPLACE" ] || return 0
     [ -n "$MODULE_HAS_FOLDER" ] || return 0
     folder="$(module_folder_to_check "$root")"
@@ -1287,15 +1337,7 @@ module_check_drift() {
     fi
     module_refuse "$MODULE_NAME has local changes:"
     if [ "$status" -eq 1 ]; then
-        while IFS= read -r -d '' record; do
-            kind="${record%%$'\t'*}"
-            path="${record#*$'\t'}"
-            case "$kind" in
-                changed|missing)
-                    module_sanitize "  $kind: $path" >&2
-                    ;;
-            esac
-        done < "$out"
+        module_print_drift "$out"
     elif [ -L "$folder/.tingle-integrity.json" ] \
         || module_present "$folder/.tingle-integrity.json"; then
         echo "  corrupt: .tingle-integrity.json" >&2
@@ -1470,5 +1512,166 @@ module_install_main() {
     if [ -n "$MODULE_OLD_LEFT" ]; then
         module_warn "vendor/.$MODULE_NAME.tingle-old/ was left behind; the next install or remove of $MODULE_NAME deletes it"
     fi
+    exit 0
+}
+
+# module_remove_check_drift <install_root>
+# The drift guard of `remove`: re-hashes the folder half (or, under a
+# simulated recovery, the .tingle-old it would be rolled back from) against
+# its record. Only drift (a changed or missing recorded file) refuses, unless
+# MODULE_FORCE; a missing, corrupt, unknown-format or unsafe record does not.
+# A symlinked folder, or a folder half that is not a folder, is not read.
+module_remove_check_drift() {
+    local root="$1" folder out status=0
+    [ -n "$MODULE_HAS_FOLDER" ] || return 0
+    folder="$(module_folder_to_check "$root")"
+    if [ -L "$folder" ] || [ ! -d "$folder" ]; then
+        return 0
+    fi
+    if [ -z "$MODULE_TMP" ]; then
+        if ! MODULE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX")" \
+            || [ -z "$MODULE_TMP" ]; then
+            MODULE_TMP=""
+            module_refuse "could not create a temporary folder; nothing was changed"
+            return 1
+        fi
+    fi
+    out="$MODULE_TMP/rehash"
+    module_rehash "$folder" > "$out" 2>/dev/null || status=$?
+    if [ "$status" -ne 1 ] || [ -n "$MODULE_FORCE" ]; then
+        rm -f -- "$out"
+        return 0
+    fi
+    module_refuse "$MODULE_NAME has local changes:"
+    module_print_drift "$out"
+    echo "use --force to remove it anyway" >&2
+    rm -f -- "$out"
+    return 1
+}
+
+# module_remove_commands
+# Fills MODULE_CMDS with the command names of the map half, read only when
+# it is a readable regular file (never through a symlink). A map that is not
+# a valid command map leaves it empty.
+module_remove_commands() {
+    local header name _
+    MODULE_CMDS=()
+    [ -n "$MODULE_HAS_MAP" ] || return 0
+    if [ -L "$MODULE_P_MAP" ] || [ ! -f "$MODULE_P_MAP" ] || [ ! -r "$MODULE_P_MAP" ]; then
+        return 0
+    fi
+    {
+        if IFS= read -r -d '' header && [ "$header" = "ok" ]; then
+            # name, then path, short_help and long_help (not needed here).
+            while IFS= read -r -d '' name \
+                && IFS= read -r -d '' _ \
+                && IFS= read -r -d '' _ \
+                && IFS= read -r -d '' _; do
+                [ -n "$name" ] && MODULE_CMDS+=("$name")
+            done
+        fi
+    } < <(read_command_map "$MODULE_P_MAP")
+    return 0
+}
+
+# module_remove_success_line <removed|would>
+# Prints the success line of module-remove.md ("Removed <name> (commands:
+# <cmds>)", "Removed orphan map for <name>", "Removed orphan folder
+# vendor/<name>/"), or its "Would remove ..." form.
+module_remove_success_line() {
+    local verb="Removed" cmds="" name
+    if [ "$1" = "would" ]; then
+        verb="Would remove"
+    fi
+    if [ -n "$MODULE_HAS_MAP" ] && [ -n "$MODULE_HAS_FOLDER" ]; then
+        while IFS= read -r name; do
+            [ -n "$name" ] && cmds="${cmds:+$cmds, }$name"
+        done < <(printf '%s\n' ${MODULE_CMDS[@]+"${MODULE_CMDS[@]}"} | LC_ALL=C sort)
+        module_sanitize "$verb $MODULE_NAME (commands: $cmds)"
+    elif [ -n "$MODULE_HAS_MAP" ]; then
+        module_sanitize "$verb orphan map for $MODULE_NAME"
+    else
+        module_sanitize "$verb orphan folder vendor/$MODULE_NAME/"
+    fi
+}
+
+module_remove_main() {
+    local root="$1" name="$2" dry=""
+    MODULE_VERB="remove"
+    MODULE_TMP=""
+    MODULE_PHASE=""
+    MODULE_SIM_RECOVER=""
+    MODULE_RECOVERED_LEFTOVERS=""
+    MODULE_HAS_MAP=""
+    MODULE_HAS_FOLDER=""
+    MODULE_CMDS=()
+    trap module_on_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    # The name is checked before it reaches any path.
+    if ! module_name_is_valid "$name"; then
+        module_refuse "invalid module name '$name'"
+        exit 1
+    fi
+    MODULE_NAME="$name"
+    [ -n "$MODULE_DRY_RUN" ] && dry="--dry-run"
+
+    # The root outside the lock, then the lock (none under --check), the
+    # recovery step and the folders the removal writes to.
+    module_check_root_writable "$root" || exit 1
+    module_take_lock "$root" || exit 1
+    module_recover "$root" "$name" ${dry:+"$dry"} || exit 1
+    module_check_vendor_writable "$root" || exit 1
+
+    # The halves; a symlink at either path counts as that half.
+    module_present "$MODULE_P_MAP" && MODULE_HAS_MAP=1
+    if module_present "$MODULE_P_FOLDER" || [ -n "$MODULE_SIM_RECOVER" ]; then
+        MODULE_HAS_FOLDER=1
+    fi
+    if [ -z "$MODULE_HAS_MAP" ] && [ -z "$MODULE_HAS_FOLDER" ]; then
+        if [ -n "$MODULE_RECOVERED_LEFTOVERS" ]; then
+            if [ -n "$MODULE_DRY_RUN" ]; then
+                printf 'Would remove leftovers of %s\n' "$name"
+            else
+                printf 'Removed leftovers of %s\n' "$name"
+            fi
+            exit 0
+        fi
+        module_refuse "$name is not installed"
+        exit 1
+    fi
+
+    module_remove_commands
+    module_remove_check_drift "$root" || exit 1
+
+    if [ -n "$MODULE_DRY_RUN" ]; then
+        module_remove_success_line would
+        exit 0
+    fi
+
+    # Removal order: the map first, then the folder renamed aside, then the
+    # trash deleted. Never a trailing slash: a symlink is unlinked, never
+    # followed.
+    if [ -n "$MODULE_HAS_MAP" ]; then
+        rm -f -- "$MODULE_P_MAP" 2>/dev/null
+        if module_present "$MODULE_P_MAP"; then
+            module_refuse "could not delete commands/vendor/$name.json; fix its permissions and retry"
+            exit 1
+        fi
+    fi
+    if [ -n "$MODULE_HAS_FOLDER" ]; then
+        if ! mv -- "$MODULE_P_FOLDER" "$MODULE_P_TRASH" 2>/dev/null \
+            || module_present "$MODULE_P_FOLDER"; then
+            module_refuse "could not move vendor/$name/ aside; fix the permissions of vendor/ and retry"
+            exit 1
+        fi
+        if ! module_rm_tree "$MODULE_P_TRASH"; then
+            module_remove_success_line removed
+            module_warn "vendor/.$name.tingle-trash/ was left behind; the next install or remove of $name deletes it"
+            exit 0
+        fi
+    fi
+    module_remove_success_line removed
     exit 0
 }

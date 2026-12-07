@@ -26,6 +26,7 @@ from tests.shell.test_loader_map_reading import (
 
 PUBLIC_FUNCTIONS = (
     "module_install_main",
+    "module_remove_main",
     "module_snapshot",
     "module_recover",
     "module_rehash",

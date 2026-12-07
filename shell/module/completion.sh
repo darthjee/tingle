@@ -12,20 +12,40 @@
 #   - after `install` otherwise: `--check`, `--replace`, `--path`, and
 #     `--force` only once `--replace` is committed; a flag already committed
 #     is not offered again, and nothing is offered after `--`;
+#   - after `remove`: `--check` and `--force`, each not repeated, then the
+#     module names: the file names of <root>/commands/vendor/*.json (without
+#     `.json`) and the folder names of <root>/vendor/*/, orphan halves
+#     included, kept only when they pass module_name_is_valid (so `.tingle-*`
+#     staging entries and invalid names are hidden), deduplicated, in
+#     LC_ALL=C order. Nothing once the name is committed, and nothing after
+#     `--`;
 #   - nothing otherwise (`list` takes no flag and no argument).
-# `--help` and module names are never offered. Always exits 0. Reads no
-# file: no jq, no hashing, no lock, no network, no module code.
+# `--help` is never offered. Always exits 0. Listing the names of
+# commands/vendor/ and vendor/ is its only file access: no jq, no hashing,
+# no lock, no network, no module code.
 #
 # Usage:
 #   main.sh complete [<words...>] <current-word>
 #
-# Dependencies: none.
+# Dependencies: none (the root is two levels above this file).
 #
 set -euo pipefail
 
 # Must match the subcommands main.sh knows (its run_module case statement).
-SUBCOMMANDS="install list"
+SUBCOMMANDS="install list remove"
 FILES_SENTINEL="__tingle_files__"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# A copy of module_name_is_valid from bin/tingle and install/module.sh, which
+# this file must not source: the three copies must stay byte-identical (a
+# test compares the text).
+module_name_is_valid() {
+    local LC_ALL=C
+    case "$1" in
+        ''|[!a-z]*|*[!a-z0-9-]*) return 1 ;;
+    esac
+    return 0
+}
 
 committed=()
 if [ "$#" -gt 1 ]; then
@@ -64,9 +84,59 @@ complete_install() {
     return 0
 }
 
+# module_names
+# Prints the valid module names of the install root, one per line, sorted
+# and deduplicated: from commands/vendor/*.json and vendor/*/ (a symlink
+# counts as that half). A missing folder gives no names.
+module_names() {
+    local root entry name
+    root="$(cd "$SCRIPT_DIR/../.." && pwd -P)" || return 0
+    {
+        for entry in "$root"/commands/vendor/*.json; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            name="${entry##*/}"
+            name="${name%.json}"
+            if module_name_is_valid "$name"; then
+                printf '%s\n' "$name"
+            fi
+        done
+        for entry in "$root"/vendor/*; do
+            [ -d "$entry" ] || [ -L "$entry" ] || continue
+            name="${entry##*/}"
+            if module_name_is_valid "$name"; then
+                printf '%s\n' "$name"
+            fi
+        done
+    } | LC_ALL=C sort -u
+}
+
+# complete_remove <committed words after `remove`...>
+complete_remove() {
+    local word check="" force="" offer="" name
+    for word in "$@"; do
+        case "$word" in
+            --) return 0 ;;
+            --check) check=1 ;;
+            --force) force=1 ;;
+            -*) ;;
+            *) return 0 ;;
+        esac
+    done
+    [ -n "$check" ] || offer="$offer --check"
+    [ -n "$force" ] || offer="$offer --force"
+    while IFS= read -r name; do
+        offer="$offer $name"
+    done < <(module_names)
+    [ -z "$offer" ] || echo "${offer# }"
+    return 0
+}
+
 case "${committed[0]}" in
     install)
         complete_install "${committed[@]:1}"
+        ;;
+    remove)
+        complete_remove "${committed[@]:1}"
         ;;
     *)
         ;;

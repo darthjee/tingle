@@ -1,6 +1,6 @@
 # `tingle module`
 
-Install and list modules (extra commands) of tingle.
+Install, list and remove modules (extra commands) of tingle.
 
 ## What it does
 
@@ -16,18 +16,21 @@ ones: you run them as `tingle <command>`, they are listed in `tingle --help`
 under `Modules:`, and they complete with TAB (if you enabled bash completion
 with `tingle install`). No other step is needed.
 
-In this version, `tingle module` has two subcommands:
+In this version, `tingle module` has three subcommands:
 
 - [`tingle module install`](#tingle-module-install) installs a module; a
   module can only be installed from a local directory with `--path <dir>`;
 - [`tingle module list`](#tingle-module-list) shows the installed modules
-  and reports anything that looks wrong with them. It changes nothing.
+  and reports anything that looks wrong with them. It changes nothing;
+- [`tingle module remove`](#tingle-module-remove) removes an installed
+  module, or cleans up what an interrupted install or removal left behind.
 
 `tingle module --help` lists them:
 
 ```
     install    Install a module (extra commands) from a local directory
     list       List installed modules and report inconsistencies
+    remove     Remove an installed module, or the leftovers of one
 ```
 
 ## Trust: a module runs as you
@@ -216,11 +219,11 @@ The main cases:
 | `<name> is already installed` | Add `--replace` to replace it. |
 | `module name '<name>' is reserved` | The name is a built-in command or a tingle verb (`help`, `resolve`, `commands`); rename the module in `module.json`. |
 | `command '<cmd>' is already provided by core` | Rename that command in the module's `commands.json`. |
-| `command '<cmd>' is already provided by <other module>` | Rename the command, or remove the other module first (`tingle module remove` is not available yet: delete its `commands/vendor/<other module>.json` and `vendor/<other module>/` by hand). |
+| `command '<cmd>' is already provided by <other module>` | Rename the command, or remove the other module first (`tingle module remove <other module>`). |
 | `<name> has an orphan folder vendor/<name>/` | An earlier install was interrupted. Run the same install again with `--replace`. |
 | `<name> has an orphan map` | The module's folder is gone but its map is still registered. Install it again with `--replace`. |
 | `<name> has local changes:` | See [Replacing and downgrading](#replacing-and-downgrading); add `--force` to replace it anyway. |
-| `another tingle operation is in progress (pid <pid> holds <lock>)` | Another `tingle module install` or `tingle update` is running. Wait for it and retry. If none is running, remove the lock folder it names by hand. |
+| `another tingle operation is in progress (pid <pid> holds <lock>)` | Another `tingle module install`, `tingle module remove` or `tingle update` is running. Wait for it and retry. If none is running, remove the lock folder it names by hand. |
 | `<dir> is not a directory` | Check the path; for a zip, unzip it and pass the folder. |
 | `<dir> overlaps the install root <root>` | Move the module folder outside the tingle folder. |
 | `<name> requires tingle >= <version>` | The module needs a newer tingle; run `tingle update` first. |
@@ -346,10 +349,14 @@ About the suggested fixes:
   folder: `--path <dir>`, where `<dir>` is the module folder. For a module
   with another origin, it names the module instead (for example
   `tingle module install --replace --force foo`).
-- A suggested fix may name a command or a form that arrives in a later
-  tingle release (such as `tingle module remove`, or installing by name).
-  Until then, use the `--path <dir>` form, or delete the files the finding
-  names by hand.
+- A fix that names `tingle module remove` removes what the finding is about:
+  an orphan half, a symlink (only the link, never its target), or the
+  leftovers of an interrupted run. When the module itself is installed,
+  `remove <name>` removes the module too, so prefer the `install --replace`
+  fix to keep it. See [`tingle module remove`](#tingle-module-remove).
+- A suggested fix may name a form that arrives in a later tingle release
+  (installing by name, such as `tingle module install --replace --force foo`).
+  Until then, use the `--path <dir>` form.
 
 ### Exit status
 
@@ -367,6 +374,270 @@ About the suggested fixes:
   ```
 
   An option prints `tingle module list: unknown option '--bogus'` instead.
+
+## `tingle module remove`
+
+### Usage
+
+```
+tingle module remove [--check] [--force] <name>
+```
+
+`<name>` is the module name (as in its `module.json`). Options may come before
+or after it, and `--` ends option parsing. There are no short forms.
+
+| Option | Meaning |
+|---|---|
+| `--check` | Dry run: print what would be removed, delete nothing (see [Dry run](#dry-run---check)). |
+| `--force` | Remove even when the module's files were edited locally (see [Local changes and `--force`](#local-changes-and---force)). |
+| `--help` | Print the help and exit. |
+
+`tingle module remove --help` prints:
+
+```
+usage: tingle module remove [--check] [--force] <name>
+
+Options:
+    --check       Dry run: print what would be removed, delete nothing
+    --force       Remove even when the module's files were edited locally
+    --help        Print this help and exit
+```
+
+`--help` wins over everything else before `--`: it prints the help and exits
+0 even with an unknown option or no name.
+
+There is no confirmation prompt: running the command is your consent. So
+`remove` works in scripts and needs no terminal.
+
+```
+tingle module remove my-module
+```
+
+```
+Removed my-module (commands: hello)
+```
+
+The module's commands are gone from `tingle`, `tingle --help` and TAB
+completion from the next `tingle` call on.
+
+### What it removes
+
+A module has two **halves**: its command map `commands/vendor/<name>.json`
+and its folder `vendor/<name>/`. `remove` deletes them in this order:
+
+1. the command map, so the commands stop working first;
+2. the folder: it is first renamed to `vendor/.<name>.tingle-trash/`, then
+   deleted.
+
+If the run is cut off between the two, it leaves a folder with no command
+registered (an orphan folder), never a command without its code.
+[`tingle module list`](#tingle-module-list) reports it, and running the same
+`remove` again deletes it.
+
+`remove` also cleans up a half that is on its own:
+
+| What is there | What `remove <name>` does | Line printed |
+|---|---|---|
+| map and folder | removes both | `Removed <name> (commands: <cmds>)` |
+| the map only (orphan map) | removes the map | `Removed orphan map for <name>` |
+| the folder only (orphan folder) | removes the folder | `Removed orphan folder vendor/<name>/` |
+| neither, but leftovers of an interrupted install or removal | deletes the leftovers | `Removed leftovers of <name>` |
+| neither, and nothing to clean | refuses | `tingle module remove: <name> is not installed` |
+
+`<cmds>` lists the commands the module had, separated by `, `, in byte order.
+When the map is a symlink, or is not a valid command map, tingle does not
+read it: the list is empty and the line reads `Removed <name> (commands: )`. A map that tingle skips at start-up is removed
+like any other.
+
+**Leftovers.** Before it removes anything, `remove <name>` cleans what an
+interrupted `install`, replacement or `remove` of that name left behind:
+
+- a `vendor/.<name>.tingle-new/` or `vendor/.<name>.tingle-trash/` folder, and
+  a staged map `commands/vendor/.<name>.json.tingle-new`, are deleted;
+- a replacement cut off after the old folder was moved aside to
+  `vendor/.<name>.tingle-old/` is rolled back first: the old module is put
+  back, and `remove` then removes it as usual (with the
+  [local-changes check](#local-changes-and---force)). If only that old folder
+  was left, with no map, it is removed as an orphan folder.
+
+When the module itself is installed, the leftovers are deleted and the module
+is then removed as asked. When only leftovers were there, `remove` prints
+`Removed leftovers of <name>` and exits 0.
+
+**What it keeps.**
+
+- `~/.tingle/<name>/`, where a module keeps its run-time state, is left in
+  place. Delete it by hand if you no longer need it.
+- Docker images a module pulled or built stay in the local Docker cache:
+  another module, or tingle itself, may use the same image. Remove them with
+  `docker image rm` or `docker image prune` if you want the space back.
+- Nothing else under the tingle folder is touched.
+
+**Names.** `remove` only accepts a valid module name (lowercase letters,
+digits and `-`, starting with a letter). Any other name is refused, even when
+a file or folder with that name exists under `vendor/` or `commands/vendor/`:
+
+```
+tingle module remove: invalid module name 'My_Mod'
+```
+
+tingle never installs such an entry, so it was put there by hand;
+`tingle module list` reports it as an `unmanaged entry`. Remove it by hand.
+A built-in command name, such as `update`, is refused as not installed:
+`remove` never touches tingle's own commands.
+
+### Local changes and `--force`
+
+Before deleting anything, `remove` checks the module's files against what
+tingle installed (the same check `tingle module install --replace` runs). If
+you edited or deleted one of them, the removal is refused, the files are
+listed, and nothing is deleted:
+
+```
+tingle module remove: my-module has local changes:
+  changed: hello/main.sh
+  missing: README.md
+use --force to remove it anyway
+```
+
+- Add `--force` to remove the module anyway; the edits are lost. Copy the
+  folder somewhere else first if you want to keep them.
+- Files the module created while it ran are not counted as changes.
+- If tingle's record of what it installed (`vendor/<name>/.tingle-integrity.json`)
+  is missing or cannot be read, the module is removed **without** `--force`:
+  `remove` is the way to clean up a broken module.
+- An orphan folder that still has its record is checked like a full module.
+  An orphan map has no files to check.
+- `--force` when there are no local changes has no effect.
+
+### Symlinks
+
+tingle never installs a symlink as a module's folder or map, so one there was
+put by hand. `remove` deletes **the link itself, never what it points to**:
+the files the link points to are not touched, even when the link points to
+another module's folder or to nothing at all. No `--force` is needed, and
+tingle reads nothing through the link.
+
+### Dry run (`--check`)
+
+```
+tingle module remove --check my-module
+```
+
+```
+Would remove my-module (commands: hello)
+```
+
+`--check` runs the same checks as a real run and prints what would happen,
+but deletes nothing. Each success line starts with `Would remove` instead of
+`Removed`:
+
+- `Would remove <name> (commands: <cmds>)`
+- `Would remove orphan map for <name>`
+- `Would remove orphan folder vendor/<name>/`
+- `Would remove leftovers of <name>`
+
+When an interrupted replacement would be rolled back first, it also prints
+`Would recover <name> from an interrupted replacement`.
+
+It exits with the status the real run would have: 0, or 1 with the same
+refusal message (for example the local-changes refusal, or the
+[busy lock](#when-a-removal-is-refused)), or 2 for a usage error.
+`--check --force` reports what the forced run would do. `--check` takes no
+lock and creates nothing.
+
+`--check` here is a dry run, as in `tingle update --check`; it is not a check
+of the installed files.
+
+### Switching a module off
+
+There is no `enable` or `disable` command. To switch a module off, remove it:
+
+- **If you can install it again** (you still have its folder): run
+  `tingle module remove <name>`, and reinstall it later with
+  `tingle module install --path <dir>`.
+- **Otherwise**, keep a copy first:
+
+  ```bash
+  cp -R <tingle folder>/vendor/my-module ~/my-module-copy
+  rm ~/my-module-copy/.tingle-integrity.json
+  tingle module remove my-module
+  # later:
+  tingle module install --path ~/my-module-copy
+  ```
+
+  The `.tingle-integrity.json` file must go from the copy, because
+  `tingle module install` refuses a folder that holds it.
+
+Two cases need one more step:
+
+- If the module has [local changes](#local-changes-and---force), `remove`
+  needs `--force`; the copy keeps the edits.
+- A module put in place by hand, without a `module.json`, needs one added to
+  the copy, with a string `name` equal to the module name, before it can be
+  installed. The copy must also hold `commands.json` (see
+  [What the module folder holds](#what-the-module-folder-holds)), since
+  `remove` deletes the registered map.
+
+Reinstalling from the copy records it as installed from `path`; the earlier
+origin and version are not kept. `~/.tingle/<name>/` is kept in both cases.
+The reinstall runs every install check again, so it is refused if one of the
+module's command names was taken in the meantime.
+
+### When a removal is refused
+
+A refused removal deletes nothing and exits 1 (2 for a usage error). The
+message on stderr starts with `tingle module remove:`.
+
+| Refusal | What to do |
+|---|---|
+| `<name> is not installed` | Check the name with `tingle module list`. |
+| `invalid module name '<name>'` | Use a valid module name. An entry with such a name was put there by hand: remove it by hand. |
+| `<name> has local changes:` | See [Local changes and `--force`](#local-changes-and---force); add `--force` to remove it anyway. |
+| `another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed` | Another `tingle module install`, `tingle module remove` or `tingle update` is running. Wait for it and retry. If none is running, remove the lock folder it names by hand, as the next line of the message says. |
+| `<folder> is not writable; fix its permissions` | Fix the permissions of the tingle folder, its `vendor/` or its `commands/vendor/`. |
+| `<entry> is a symlink or not a folder; remove it by hand and retry` | A leftover of the name (such as `vendor/.<name>.tingle-new`) was put there by hand; delete it by hand, then run `remove` again. |
+
+A lock left by a run that is no longer running is cleared with a message, and
+the removal goes on.
+
+Usage errors exit 2 and print the message, then the usage line, on stderr:
+
+```
+tingle module remove: missing <name>
+usage: tingle module remove [--check] [--force] <name>
+```
+
+The other usage errors are a second name (`unexpected argument '<x>'`) and an
+unknown option (`unknown option '<x>'`). A name after `--` is never an option:
+`tingle module remove -- --x` is refused as an invalid module name (exit 1).
+
+If deleting the map, or renaming the folder, fails partway, `remove` stops
+with exit 1. Running it again finishes the job, without `--force`.
+
+If only the last step, deleting `vendor/.<name>.tingle-trash/`, fails, the
+module is already gone: `remove` prints its success line, then this warning,
+and exits 0:
+
+```
+tingle module remove: vendor/.<name>.tingle-trash/ was left behind; the next install or remove of <name> deletes it
+```
+
+### Exit status
+
+| Result | Status |
+|---|---|
+| Module, orphan half or leftovers removed | 0 |
+| Removed, but `vendor/.<name>.tingle-trash/` was left behind (warning on stderr) | 0 |
+| `--help` | 0, help on stdout |
+| Missing name, a second name, or an unknown option | 2, usage error, nothing deleted |
+| Name not installed, and no leftover | 1, nothing deleted |
+| Invalid module name (also `remove -- --x`) | 1, nothing deleted |
+| Local changes, without `--force` | 1, nothing deleted |
+| Another tingle operation holds the lock | 1, nothing deleted |
+| A folder is not writable | 1, nothing deleted |
+| Deleting the map, or renaming the folder, fails | 1 |
+| `--check` | the status the real run would have (0, 1, or 2), nothing deleted |
 
 ## Examples
 
@@ -388,6 +659,18 @@ tingle module install --replace --force --path ~/src/my-module
 
 # List the installed modules and check them for problems.
 tingle module list
+
+# See what removing a module would do, without deleting anything.
+tingle module remove --check my-module
+
+# Remove a module.
+tingle module remove my-module
+
+# Remove a module whose installed files were edited (the edits are lost).
+tingle module remove --force my-module
+
+# Clean up an orphan folder or the leftovers of an interrupted install.
+tingle module remove lone
 ```
 
 ## Notes
