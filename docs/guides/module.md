@@ -145,6 +145,63 @@ The folder is copied **as is** into `vendor/<name>/`, with no wrapper folder,
 and `commands.json` is registered unchanged. The folder may not contain
 symlinks, and it may not be the tingle folder or lie inside it.
 
+### Interpreter version
+
+This part is for module authors. tingle runs a module's Python and Node entry
+points with the `python3` and `node` found on `PATH`, as it does for its own
+commands. It never checks their versions: not at install, not in
+`tingle module list`, not when the command runs. The versions of the
+libraries a module bundles (in `lib/` or `node_modules/`) are entirely the
+module's business too.
+
+So a module that needs a minimum interpreter version checks it itself:
+
+- first thing in its entry point, before it imports or requires anything from
+  its bundled `lib/` or `node_modules/`;
+- on failure, it prints a message on stderr that names the module, the
+  interpreter, the version found and the version needed, then exits with a
+  non-zero status (any non-zero status will do);
+- a module that needs a specific binary (such as `python3.11`) names it in its
+  own entry point and checks for it with `command -v`; tingle never picks one
+  interpreter over another.
+
+Python: keep the entry file free of f-strings, the walrus operator (`:=`) and
+other recent syntax, so that an old `python3` can still read the file and run
+the check instead of failing with a `SyntaxError`.
+
+```python
+#!/usr/bin/env python3
+import sys
+
+if sys.version_info < (3, 10):
+    sys.stderr.write(
+        "my-module: needs Python 3.10 or newer, found %d.%d\n"
+        % sys.version_info[:2]
+    )
+    sys.exit(1)
+
+# Only now set up lib/ and import the module's code as usual.
+```
+
+Node: use plain CommonJS, and run the check before any `require` from
+`node_modules/`.
+
+```js
+#!/usr/bin/env node
+const [major] = process.versions.node.split('.').map(Number);
+if (major < 18) {
+  process.stderr.write(
+    `my-module: needs Node 18 or newer, found ${process.versions.node}\n`
+  );
+  process.exit(1);
+}
+
+// Only now require the module's code and its node_modules/ as usual.
+```
+
+`module.json` has no key to declare the interpreter version a module needs;
+mention it in the module's own documentation instead.
+
 ### Install a module
 
 ```
