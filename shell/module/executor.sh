@@ -49,12 +49,16 @@ dir="$5"
 . "$INSTALL_ROOT/install/module.sh"
 
 # The request globals, set only after sourcing, which declares them empty.
-MODULE_ORIGIN=path
-MODULE_DRY_RUN=""
-MODULE_REPLACE=""
-MODULE_FORCE=""
-[ "$check" = "1" ] && MODULE_DRY_RUN=1
-[ "$replace" = "1" ] && MODULE_REPLACE=1
-[ "$force" = "1" ] && MODULE_FORCE=1
+# They are read by module_install_main (hence the SC2034 directive).
+# shellcheck disable=SC2034
+{
+    MODULE_ORIGIN=path
+    MODULE_DRY_RUN=""
+    MODULE_REPLACE=""
+    MODULE_FORCE=""
+    [ "$check" = "1" ] && MODULE_DRY_RUN=1
+    [ "$replace" = "1" ] && MODULE_REPLACE=1
+    [ "$force" = "1" ] && MODULE_FORCE=1
+}
 
 module_install_main "$INSTALL_ROOT" "$dir"
