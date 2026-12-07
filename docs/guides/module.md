@@ -202,6 +202,36 @@ if (major < 18) {
 `module.json` has no key to declare the interpreter version a module needs;
 mention it in the module's own documentation instead.
 
+### Core helpers
+
+This part is for module authors. tingle's own files are internal to tingle and
+are not meant for modules: its shell scripts (such as `docker_run.sh`), its
+Python packages (such as `DockerRunner` or `common.arg_parser`), its
+`commands/*.json`, `shell/linux/VERSION` and the layout of the tingle folder.
+tingle may rename, change or remove any of them in any release. A module that
+sources, imports, reads or reaches them by path (for example through the path
+`tingle resolve` prints) is **unsupported**: tingle does not detect or refuse
+it, but the module may break after any `tingle update`, without notice. The
+modules shipped with tingle itself must not do it.
+
+To reuse a helper, copy it into your module and treat the copy as your own
+code:
+
+- keep it inside the module folder, which becomes `vendor/<name>/`; put Python
+  code under `lib/`, in a package with your module's own name, so that it never
+  shadows or depends on tingle's;
+- if the copy runs a Docker image, replace its image lookup with a pinned
+  reference (`darthjee/tingle:<tag>` or a digest); never read tingle's
+  `VERSION` file, and do not ship a copy of it;
+- keep a comment at the top of the copy naming the file it came from and the
+  tingle release, so that you can check for later fixes: fixes to tingle's own
+  copy never reach yours.
+
+What a module can rely on: the documented `tingle <cmd>` commands,
+`tingle resolve <cmd>` to check that a command exists, the `run`/`complete`
+arguments described above, the `module.json` and `commands.json` formats,
+`~/.tingle/<name>/` for its state, and pinned `darthjee/*:<tag>` images.
+
 ### Install a module
 
 ```

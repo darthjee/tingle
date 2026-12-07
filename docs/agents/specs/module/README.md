@@ -114,10 +114,11 @@ address, in its own specs:
   images only, and the hardening profile), and the epic checks this
   explicitly.
 - **Shared code**: `code_check` and `kube` must bundle what they use from
-  `python/common` ([#373](https://github.com/darthjee/tingle/issues/373)), or
-  the epic relies on the outcome of
-  [#408](https://github.com/darthjee/tingle/issues/408) (core helpers as
-  public API). The duplication on disk is minor.
+  `python/common` ([#373](https://github.com/darthjee/tingle/issues/373)),
+  today `common.arg_parser.ArgParser`, because core helpers are not module API
+  ([Core helpers](#core-helpers),
+  [#408](https://github.com/darthjee/tingle/issues/408)). `linux` takes
+  `docker_run.sh` with it. The duplication on disk is minor.
 - **Migration**: what `tingle update` does for existing users when the core
   command disappears.
 
@@ -134,8 +135,7 @@ loader cost, and the release zip gets smaller.
   the specs state it as normative text.
 - **Split now, as part of the groundwork**: rejected because it depends on
   unresolved work (the [#400](https://github.com/darthjee/tingle/issues/400)
-  catalog format, [#408](https://github.com/darthjee/tingle/issues/408) core
-  helpers, a migration path for existing users) and on the self-contained
+  catalog format, a migration path for existing users) and on the self-contained
   bundling rule ([#373](https://github.com/darthjee/tingle/issues/373)), which
   would force `code_check` and `kube` to bundle `python/common`.
 
@@ -276,7 +276,7 @@ format and message texts.
 sub-issue.
 
 Non-blocking, each additive over the first version (local-directory install
-only): #371 and #408. Enable and disable (#380) is deferred and adds no work or sub-issue.
+only): #371. Enable and disable (#380) is deferred and adds no work or sub-issue.
 Inter-module calls (#379) are resolved and add no work: calls are
 tolerated, not supported. Failure isolation (#377) is resolved and adds no work: the hub keeps
 `exec`ing. Compatibility (#376) is resolved and adds
@@ -291,7 +291,9 @@ resolved and add no work, since tingle ignores images. Dependency declaration
 (#374) is resolved and adds no work: tingle checks no dependency, and a
 declaration is deferred. Version enforcement (#403) is resolved and adds no
 work: the module's entry point checks its interpreter, and tingle checks
-nothing. Signing (#372) is deferred and adds no work.
+nothing. Core helpers (#408) are resolved and add no work: they are not
+module API, and a module vendors what it needs. Signing (#372) is deferred and
+adds no work.
 
 The Shell test harness (#421) can start as soon as #382 is resolved. Map
 reading edge cases (#388) is resolved: its answers are an input of the loader
@@ -756,9 +758,8 @@ point enforces them itself**, as part of the preflight it already owns
   optional key without breaking any module (see
   [Module metadata](#module-metadata)).
 - The module guide (`docs/guides/module.md`) gives module authors a copyable
-  preflight snippet for Python and Node. It is a snippet, not a core helper, so
-  that it does not depend on
-  [#408](https://github.com/darthjee/tingle/issues/408).
+  preflight snippet for Python and Node. It is a snippet, not a core helper,
+  because core helpers are not module API (see [Core helpers](#core-helpers)).
 
 See [Version enforcement alternatives](#version-enforcement-alternatives).
 
@@ -787,8 +788,8 @@ Calls from one module to another command are **tolerated, not supported**
 - Only the hub route, `tingle <cmd>`, is tolerated. Running another module's
   entry point directly (`vendor/<other>/…`, or the path that `tingle resolve`
   prints, with the `run`/`complete` verbs) is **unsupported**: another module's
-  folder layout is internal to it. Whether a module may call core helpers is
-  [#408](https://github.com/darthjee/tingle/issues/408)'s question.
+  folder layout is internal to it. Calling core's helpers is unsupported for
+  the same reason (see [Core helpers](#core-helpers)).
 - A module calls `tingle` from `PATH`, and the hub exports nothing for this.
   Under a custom install root or with several installs, that may be another
   install, where the preflight reports the callee as a missing command. An
@@ -806,6 +807,119 @@ Calls from one module to another command are **tolerated, not supported**
 - Each nested call runs the loader again, at the calling module's cost. The
   [trust model](#trust-model) is unchanged, since a module already runs with
   the user's full permissions.
+
+### Core helpers
+
+**Core helpers are not public API. Using one from a module is unsupported,
+with no stability promise. A module copies (vendors) what it needs into
+`vendor/<name>/`** ([#408](https://github.com/darthjee/tingle/issues/408)).
+A declared public subset is **deferred**, not ruled out.
+
+This follows from rules already in these specs:
+
+- [Runtime dependencies](#runtime-dependencies)
+  ([#373](https://github.com/darthjee/tingle/issues/373)): nothing a module
+  needs lives outside `vendor/<name>/`. A module that sources
+  `shell/linux/docker_run.sh` or imports `python/code_check/docker_check`
+  already breaks that rule.
+- [Inter-module calls](#inter-module-calls)
+  ([#379](https://github.com/darthjee/tingle/issues/379)): running another
+  module's entry point directly is unsupported because its layout is internal
+  to it. Core's layout is internal in the same way.
+- [Core images](#core-images)
+  ([#375](https://github.com/darthjee/tingle/issues/375)): tracking
+  `shell/linux/VERSION` was rejected because it turns every image's contents
+  into a public API. A public `docker_run` would bring that coupling back
+  through the helper.
+
+The rule:
+
+- Core helpers are internal to tingle, not public API, and carry no stability
+  promise. tingle may rename, change or remove any of them in any release.
+- **Every module:** using a core helper is **unsupported**. tingle cannot see
+  what an entry point sources or imports, so it neither detects nor refuses
+  it. A module that does it may break on any `tingle update`, with no notice,
+  deprecation or changelog entry owed by tingle.
+- **Default-source modules** **must not** use core helpers. They live in the
+  tingle repository and go through normal code review (see
+  [Curation](#curation)), so the reviewer enforces the rule. This adds no
+  module-specific checklist. Being in the same repository is no exception: an
+  installed module and core can come from different releases, since a module
+  is installed against one release and kept across `tingle update`.
+
+**Internal** (not for modules, no stability promise):
+
+- Every file under the install root that is not part of the module contract:
+  `shell/**` (for example `docker_run.sh`, `install/module.sh`), `python/**`
+  (for example `common`, `code_check/docker_check`), `node/**`,
+  `commands/*.json`, `shell/linux/VERSION` (already excluded by
+  [Core images](#core-images)) and the install root's folder layout.
+- Hidden hub verbs and options, such as `tingle commands --status`, which
+  exists for [`tingle module list`](module-list.md)
+  ([#390](https://github.com/darthjee/tingle/issues/390)).
+- Any environment the hub sets up for core commands. The hub exports nothing
+  for modules ([Inter-module calls](#inter-module-calls)), and tingle sets no
+  `PYTHONPATH` or `NODE_PATH` ([Runtime dependencies](#runtime-dependencies)).
+
+**Public for modules** (unchanged, listed so that the boundary is complete):
+
+- The documented `tingle <cmd>` CLI of core commands, as stable for a module
+  as for a user, and the `tingle resolve <cmd>` preflight
+  ([Inter-module calls](#inter-module-calls)).
+- The `run`/`complete` flow-verb contract between the hub and an entry point
+  ([Hub verbs](#hub-verbs)), frozen before the first external module (see
+  [Module commands across releases](#module-commands-across-releases)).
+- The `module.json` format ([Module metadata](#module-metadata)) and the
+  `commands.json` format ([Map reading contract](#map-reading-contract)).
+- `~/.tingle/<name>/` for run-time state
+  ([Runtime dependencies](#runtime-dependencies)).
+- Pinned `darthjee/*:<tag>` images ([Core images](#core-images)). That promise
+  covers the image, not the helper that runs it.
+
+**Vendoring.** A module that needs a core helper copies it into
+`vendor/<name>/`:
+
+- Python goes under the module's own `lib/`, with its own package name, so that
+  it never shadows or depends on core's package.
+- A copy that refers to an image pins its own reference
+  (`darthjee/tingle:<tag>` or a digest, see [Tags and pins](#tags-and-pins)).
+  A copied `docker_run.sh` resolves its image from `shell/linux/VERSION` next
+  to it: the copy must not ship or read a copy of core's `VERSION` as if it
+  tracked the installed tingle.
+- The copy keeps a note naming the origin file and the tingle release it was
+  copied from, so that the author can check for upstream fixes. tingle's own
+  licence covers the copy.
+- How the copy is produced (by hand, or by a build step in the module's own
+  repository) is the module's concern. Default-source modules may use a
+  build-time copy, or keep a byte-identical copy checked by a test, as the map
+  reader does ([#387](https://github.com/darthjee/tingle/issues/387)). No core
+  file is reorganised to make copying easier.
+
+Edge cases:
+
+- **Reaching core by path.** A module that finds core through `$TINGLE_ROOT`,
+  a path relative to `vendor/<name>/`, or the path that `tingle resolve` prints
+  is using an internal layout, so this is unsupported. The hub exports no
+  variable that points to core helpers.
+- **Python import leaks.** Because tingle sets no `PYTHONPATH`, `import common`
+  fails in a module unless the module bundles its own copy, under its own
+  package name.
+- **Security fixes.** A copied helper does not get core's fixes on
+  `tingle update`. This is accepted: it is the same trade-off
+  [#373](https://github.com/darthjee/tingle/issues/373) accepts for every
+  bundled library. For default-source modules, a fix to a helper that was
+  copied from core is applied to the module copies in the same change, during
+  review. Not sharing helpers also reduces attack surface: a module cannot
+  change core's behaviour through its internals, and core changes cannot
+  silently change a module's behaviour.
+
+**Deferred:** a declared, versioned public subset, or a separately shipped
+helper library. Either can be added later as an additive change, a new and
+explicitly listed API with its own promise, without breaking any module,
+because no module may depend on core helpers today.
+
+No test, lint or scan checks this. See
+[Core helper alternatives](#core-helper-alternatives).
 
 ### Docker images
 
@@ -894,11 +1008,9 @@ the installed tingle. The same rule covers using a core image as a base
   call. The contents of each tag stay documented in the `tingle-*-image.md`
   files under [`docs/agents/`](../../).
 - **`shell/linux/VERSION` is not part of the module contract.** Core uses it to
-  resolve its own image; modules must not read it. Whether any other core file or
-  helper is public API for modules is an open question
-  ([#408](https://github.com/darthjee/tingle/issues/408)).
-
-> **Open question:** May a module call core helpers (`docker_run.sh`, `DockerRunner`, …), and does that make them public API? (#408, see README.md#open-questions)
+  resolve its own image; modules must not read it. No other core file or
+  helper is public API for modules either, including `docker_run.sh` and
+  `DockerRunner`: see [Core helpers](#core-helpers).
 
 #### Hardening profile
 
@@ -1196,6 +1308,38 @@ The alternatives considered for whether a module may call another command
 - **Deriving `<root>/bin/tingle` from the module's own path.** **Rejected:** it
   would make the root layout a public contract.
 - **Chosen:** tolerated, not supported.
+
+#### Core helper alternatives
+
+The alternatives considered for whether a module may use core helpers
+([Core helpers](#core-helpers),
+[#408](https://github.com/darthjee/tingle/issues/408)).
+
+- **Forbidden, enforced by tingle.** **Rejected:** tingle never sees what an
+  entry point runs, the same reason [#375](https://github.com/darthjee/tingle/issues/375)
+  gives for not checking Docker images. A static scan at install would be easy
+  to bypass and would refuse legitimate copies.
+- **Allowed, with no stability promise.** **Rejected as wording:** "allowed"
+  invites a dependency that tingle then breaks with no notice. "Unsupported"
+  describes the same behaviour without inviting it.
+- **A named, versioned public subset** (for example `docker_run`,
+  `ArgParser`, a Docker preflight), with a stability promise and a deprecation
+  policy. **Deferred, not rejected:** no module needs it yet. The helpers are
+  small (`docker_run.sh` is 84 lines, `docker_check` about 620,
+  `python/common/arg_parser.py` 37), so copying them is cheap. A public subset
+  would freeze core's internal layout (paths, sourcing order, `PYTHONPATH`
+  setup) and need a compatibility promise like the one `min_tingle_version`
+  covers today ([Compatibility](#compatibility)). It can be added later
+  without breaking any module, because no module may depend on helpers today.
+  It is reopened only when a real module needs something it cannot reasonably
+  copy.
+- **A separately shipped helper library** (for example a pip-installable or
+  vendorable `tingle-sdk`). **Deferred**, for the same reason. It is the
+  natural form of a public subset if one is ever needed: modules would vendor
+  a pinned copy, and [#373](https://github.com/darthjee/tingle/issues/373)
+  would still hold.
+- **Chosen:** not public API; using a core helper is unsupported, default-source
+  modules must not, and a module vendors what it needs.
 
 #### Release guard alternatives
 
@@ -3255,7 +3399,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It describes how to [switch a module off today](module-remove.md#switching-a-module-off), since enabling and disabling are [deferred](#enable-and-disable). It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). For module authors, it also covers calling other commands ([Inter-module calls](#inter-module-calls), [#379](https://github.com/darthjee/tingle/issues/379)): the `tingle resolve <cmd>` preflight with a message on stderr that names the missing command and the module; calling `tingle` from `PATH`; never running another module's entry point directly; never removing or replacing a module (itself included) from a running module command; and the cost of a nested call, which runs the loader again. For module authors, it also covers the [interpreter version](#interpreter-version) preflight ([#403](https://github.com/darthjee/tingle/issues/403)): tingle never checks interpreter or bundled-library versions; the entry point checks its own interpreter first thing, before importing or requiring any bundled library (`sys.version_info` in a Python entry file that uses no f-strings or walrus operator, `process.versions.node` in plain CommonJS), prints a message on stderr that names the module, the interpreter, the version found and the version needed, and exits non-zero; a module that needs a specific binary names it and checks it with `command -v`; with a copyable snippet for Python and Node, written by #403. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It describes how to [switch a module off today](module-remove.md#switching-a-module-off), since enabling and disabling are [deferred](#enable-and-disable). It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). For module authors, it also covers calling other commands ([Inter-module calls](#inter-module-calls), [#379](https://github.com/darthjee/tingle/issues/379)): the `tingle resolve <cmd>` preflight with a message on stderr that names the missing command and the module; calling `tingle` from `PATH`; never running another module's entry point directly; never removing or replacing a module (itself included) from a running module command; and the cost of a nested call, which runs the loader again. For module authors, it also covers the [interpreter version](#interpreter-version) preflight ([#403](https://github.com/darthjee/tingle/issues/403)): tingle never checks interpreter or bundled-library versions; the entry point checks its own interpreter first thing, before importing or requiring any bundled library (`sys.version_info` in a Python entry file that uses no f-strings or walrus operator, `process.versions.node` in plain CommonJS), prints a message on stderr that names the module, the interpreter, the version found and the version needed, and exits non-zero; a module that needs a specific binary names it and checks it with `command -v`; with a copyable snippet for Python and Node, written by #403. For module authors, it also covers [core helpers](#core-helpers) ([#408](https://github.com/darthjee/tingle/issues/408)): core helpers are internal and unsupported, so a module copies what it needs into `vendor/<name>/`, pins any image reference in the copy and notes its origin, written by #408. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -3333,12 +3477,12 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 | Index versions | Does an index list one version of a module or several, and what does `<name>@<version>` then select? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, `install` |
 | Ambiguous names | Is `<source>/<name>` required or optional when two sources offer the same module name? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, trust model, `install` |
 | Private sources | How does tingle authenticate to a private source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
-| Core helpers | May a module call core helpers (`docker_run.sh`, `DockerRunner`, …), and does that make them public API? | [#408](https://github.com/darthjee/tingle/issues/408) | runtime dependencies, backward compatibility |
 
 ### Resolved
 
 | Topic | Outcome | Issue |
 |---|---|---|
+| Core helpers | Core helpers and core files are not public API: using one is unsupported (default-source modules must not), a module vendors what it needs into `vendor/<name>/`, and a declared public subset is deferred. See [Core helpers](#core-helpers). | [#408](https://github.com/darthjee/tingle/issues/408) |
 | Version enforcement | tingle checks no interpreter or bundled-library version, at install, `list`, load or run time; the module's entry point checks its own interpreter version first thing and exits non-zero with a message on stderr; no new `module.json` key. See [Interpreter version](#interpreter-version). | [#403](https://github.com/darthjee/tingle/issues/403) |
 | Release guard | `scripts/release_cli.sh build` refuses any packaged path under the root-anchored, case-sensitive `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`, checked against the git-tracked file list right after the sensitive-files guard: it prints the paths on stderr, exits 1 and produces no zip, `.sha256` or `MANIFEST`. Nested `vendor` directories are not refused. Additive; implemented by [#452](https://github.com/darthjee/tingle/issues/452). See [Release guard](#release-guard). | [#392](https://github.com/darthjee/tingle/issues/392) |
 | Metadata | `module.json` is a JSON object with four known keys (`name`, `version`, `min_tingle_version`, `description`) and every other key ignored; check 2b refuses a non-string `version` or `description`; `list` flags an invalid file (`Invalid module.json`) and displays no metadata; `show` displays the description. See [Module metadata](#module-metadata). | [#391](https://github.com/darthjee/tingle/issues/391) |
