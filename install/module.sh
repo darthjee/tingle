@@ -26,6 +26,17 @@
 #
 # Functions (the whole interface; every other function is internal):
 #
+#   module_install_main <install_root> <source_tree>
+#     Orchestrates `tingle module install`: check 0, the snapshot and the
+#     install root's writability (outside the lock), then the lock, checks 1
+#     and 2 (which read the target name from the snapshot), the recovery
+#     step, checks 2a to 11 and the write procedure (or, with MODULE_DRY_RUN,
+#     no lock, a simulated recovery and the "Would ..." line). Prints the
+#     --path trust notice on stderr when MODULE_ORIGIN is "path" (or empty).
+#     Owns the single trap (EXIT, and INT and TERM through exit): rollback,
+#     then tingle_lock_release, then removal of the snapshot and of
+#     MODULE_CLEANUP_PATHS. Exits 0 or 1, never 2.
+#
 #   module_snapshot <source_tree> <dest_dir>
 #     The snapshot step: walks <source_tree> once, refusing a special file
 #     (FIFO, socket, device) or an unreadable entry, then copies its contents
@@ -48,6 +59,18 @@
 #     "Would recover <name> from an interrupted replacement" on stdout and
 #     lets the checks see the recovered state. Returns non-zero (message on
 #     stderr) on a refusal.
+#
+#   module_rehash <module_dir>
+#     Compares <module_dir> with its .tingle-integrity.json. Prints
+#     NUL-terminated "<kind>\t<path>" records (kind changed, missing or
+#     extra), in record order with the extra entries last. Status 0: match;
+#     1: drift (a changed or missing record); 2: the record is missing,
+#     corrupt, of an unknown format or holds an unsafe path (empty,
+#     absolute, "..", or through a symlinked folder), or <module_dir> is not
+#     a folder: nothing on stdout, a reason on stderr, and no file opened
+#     outside <module_dir>. A recorded path that is a symlink, a folder or
+#     unreadable is "changed"; symlinks are never followed. One hashing
+#     process per batch of files.
 #
 #   read_command_map <file>
 #     The map reader (README "Map reading contract"): NUL-terminated fields,
@@ -111,6 +134,10 @@ MODULE_FAILED=""
 MODULE_MOVED_ASIDE=""
 MODULE_OLD_LEFT=""
 MODULE_CREATED_DIRS=()
+# The orchestrator's private temporary folder (the snapshot is its "tree"),
+# and the recorded version of the module being replaced.
+MODULE_TMP=""
+MODULE_OLD_VERSION=""
 
 # Name checks (docs/agents/specs/module/README.md, "Naming"). ASCII only,
 # whatever the caller's locale. bin/tingle holds a byte-identical copy.
@@ -295,6 +322,7 @@ module_check_source() {
             return 1
             ;;
     esac
+    # shellcheck disable=SC2034  # internal state, for later steps
     MODULE_ROOT_P="$root_p"
     MODULE_SOURCE_P="$source_p"
     return 0
@@ -888,11 +916,29 @@ module_recover() {
 }
 
 # module_sha256_batch <file>...
-# Prints one SHA-256 (64 lowercase hex) per <file>, in order, with one
-# hashing process for the whole batch (the tool tingle_sha256 uses). Falls
-# back to tingle_sha256 per file when the batch fails. Non-zero when a file
-# cannot be hashed.
+# Prints one SHA-256 (64 lowercase hex) per <file>, in order, with the
+# semantics of tingle_sha256 and one hashing process per batch of up to 500
+# files (not one per file). Non-zero when a file cannot be hashed.
 module_sha256_batch() {
+    local file
+    local -a chunk=()
+    for file in "$@"; do
+        chunk+=("$file")
+        if [ ${#chunk[@]} -ge 500 ]; then
+            module_sha256_chunk "${chunk[@]}" || return 1
+            chunk=()
+        fi
+    done
+    if [ ${#chunk[@]} -gt 0 ]; then
+        module_sha256_chunk "${chunk[@]}" || return 1
+    fi
+    return 0
+}
+
+# module_sha256_chunk <file>...
+# One batch of module_sha256_batch, with the tool tingle_sha256 uses. Falls
+# back to tingle_sha256 per file when the batch fails.
+module_sha256_chunk() {
     local out line count=0 file
     [ $# -gt 0 ] || return 0
     if command -v sha256sum >/dev/null 2>&1; then
@@ -1082,4 +1128,347 @@ module_rollback() {
     fi
     MODULE_PHASE=""
     return 0
+}
+
+# --- Re-hash, drift guard, dry run and the orchestrator ----------------------
+
+# Reads an integrity record: "ok", then the path and the sha256 of every
+# entry, NUL-terminated. Nothing at all when the record is not a single JSON
+# object of format 1 whose files are objects with string fields, or when a
+# path holds a NUL or a newline.
+MODULE_RECORD_PROGRAM='
+  if length == 1 and (.[0] | type) == "object"
+     and (.[0].format | type) == "number" and .[0].format == 1
+     and (.[0].files | type) == "array"
+     and all(.[0].files[];
+           type == "object"
+           and (.path | type) == "string" and (.sha256 | type) == "string"
+           and (.path | explode | any(.[]; . == 0 or . == 10) | not)
+           and (.sha256 | explode | any(.[]; . == 0) | not))
+  then "ok", (.[0].files[] | .path, .sha256)
+  else error("not an integrity record") end
+  | tostring + "\u0000"'
+
+# module_record_path_is_safe <module_dir> <path>
+# Succeeds when the recorded <path> is not empty, not absolute, holds no ".."
+# component and goes through no symlinked folder under <module_dir>.
+module_record_path_is_safe() {
+    local dir="$1" path="$2" prefix=""
+    case "$path" in
+        ''|/*) return 1 ;;
+    esac
+    case "/$path/" in
+        */../*) return 1 ;;
+    esac
+    while :; do
+        case "$path" in
+            */*) ;;
+            *) return 0 ;;
+        esac
+        prefix="$prefix${path%%/*}"
+        path="${path#*/}"
+        if [ -L "$dir/$prefix" ]; then
+            return 1
+        fi
+        prefix="$prefix/"
+    done
+}
+
+module_rehash() {
+    local dir="$1" record="$1/.tingle-integrity.json" header path sha i
+    local status=0 line _nul
+    local -a paths=() shas=() kinds=() files=() indexes=() hashes=()
+    if [ -L "$dir" ] || [ ! -d "$dir" ]; then
+        echo "module_rehash: $(module_sanitize "$dir") is not a folder" >&2
+        return 2
+    fi
+    if [ -L "$record" ] || ! module_present "$record"; then
+        if [ -L "$record" ]; then
+            echo "module_rehash: the integrity record is a symlink" >&2
+        else
+            echo "module_rehash: the integrity record is missing" >&2
+        fi
+        return 2
+    fi
+    if [ ! -f "$record" ] || [ ! -r "$record" ] \
+        || IFS= read -r -d '' _nul < "$record"; then
+        echo "module_rehash: the integrity record is corrupt" >&2
+        return 2
+    fi
+    {
+        if IFS= read -r -d '' header && [ "$header" = "ok" ]; then
+            while IFS= read -r -d '' path && IFS= read -r -d '' sha; do
+                paths+=("$path")
+                shas+=("$sha")
+            done
+        fi
+    } < <(jq -s -j "$MODULE_RECORD_PROGRAM" "$record" 2>/dev/null)
+    if [ "${header:-}" != "ok" ]; then
+        echo "module_rehash: the integrity record is corrupt or of an unknown format" >&2
+        return 2
+    fi
+    # Every path is validated before any file is opened.
+    for i in ${paths[@]+"${!paths[@]}"}; do
+        if ! module_record_path_is_safe "$dir" "${paths[$i]}"; then
+            echo "module_rehash: the integrity record holds an unsafe path" >&2
+            return 2
+        fi
+    done
+    for i in ${paths[@]+"${!paths[@]}"}; do
+        path="$dir/${paths[$i]}"
+        if [ -L "$path" ]; then
+            kinds[i]="changed"
+        elif ! module_present "$path"; then
+            kinds[i]="missing"
+        elif [ ! -f "$path" ] || [ ! -r "$path" ]; then
+            kinds[i]="changed"
+        else
+            kinds[i]=""
+            files+=("$path")
+            indexes+=("$i")
+        fi
+    done
+    if [ ${#files[@]} -gt 0 ]; then
+        while IFS= read -r line; do
+            hashes+=("$line")
+        done < <(module_sha256_batch "${files[@]}")
+    fi
+    for i in ${indexes[@]+"${!indexes[@]}"}; do
+        if [ "${hashes[$i]:-}" != "${shas[${indexes[$i]}]}" ]; then
+            kinds[${indexes[$i]}]="changed"
+        fi
+    done
+    for i in ${paths[@]+"${!paths[@]}"}; do
+        if [ -n "${kinds[$i]}" ]; then
+            printf '%s\t%s\0' "${kinds[$i]}" "${paths[$i]}"
+            status=1
+        fi
+    done
+    # Extra (unrecorded) entries, last, in LC_ALL=C order: run-time files,
+    # never drift. The record itself is never an extra.
+    while IFS= read -r line; do
+        [ -n "$line" ] && printf 'extra\t%s\0' "$line"
+    done < <(
+        LC_ALL=C comm -23 \
+            <(cd -- "$dir" && find . ! -type d -print 2>/dev/null \
+                | sed 's|^\./||' | grep -v -x -F '.tingle-integrity.json' \
+                | LC_ALL=C sort) \
+            <(printf '%s\n' ${paths[@]+"${paths[@]}"} | LC_ALL=C sort)
+    )
+    return "$status"
+}
+
+# module_folder_to_check <install_root>
+# Prints the folder the drift guard and the success line read: vendor/<name>,
+# or, under a simulated recovery, the .tingle-old it would be rolled back from.
+module_folder_to_check() {
+    if [ -n "$MODULE_SIM_RECOVER" ]; then
+        printf '%s\n' "$1/vendor/.$MODULE_NAME.tingle-old"
+    else
+        printf '%s\n' "$1/vendor/$MODULE_NAME"
+    fi
+}
+
+# module_check_drift <install_root>
+# Check 11. With MODULE_REPLACE and a folder of the name present, re-hashes
+# it: drift (a changed or missing recorded file) or a missing, corrupt or
+# unknown-format record refuses the replacement, listing the files on
+# stderr, unless MODULE_FORCE. Over an orphan map there is nothing to hash.
+module_check_drift() {
+    local root="$1" folder out record kind path status=0
+    [ -n "$MODULE_REPLACE" ] || return 0
+    [ -n "$MODULE_HAS_FOLDER" ] || return 0
+    folder="$(module_folder_to_check "$root")"
+    out="${MODULE_TMP:-${TMPDIR:-/tmp}}/rehash.$$"
+    module_rehash "$folder" > "$out" 2>/dev/null || status=$?
+    if [ "$status" -eq 0 ] || [ -n "$MODULE_FORCE" ]; then
+        rm -f -- "$out"
+        return 0
+    fi
+    module_refuse "$MODULE_NAME has local changes:"
+    if [ "$status" -eq 1 ]; then
+        while IFS= read -r -d '' record; do
+            kind="${record%%$'\t'*}"
+            path="${record#*$'\t'}"
+            case "$kind" in
+                changed|missing)
+                    module_sanitize "  $kind: $path" >&2
+                    ;;
+            esac
+        done < "$out"
+    elif [ -L "$folder/.tingle-integrity.json" ] \
+        || module_present "$folder/.tingle-integrity.json"; then
+        echo "  corrupt: .tingle-integrity.json" >&2
+    else
+        echo "  missing: .tingle-integrity.json" >&2
+    fi
+    echo "use --force to replace it anyway" >&2
+    rm -f -- "$out"
+    return 1
+}
+
+# module_old_version <install_root>
+# Prints the recorded version of the module being replaced, or "-".
+module_old_version() {
+    local record version=""
+    record="$(module_folder_to_check "$1")/.tingle-integrity.json"
+    if [ -f "$record" ] && [ ! -L "$record" ]; then
+        version="$(jq -j 'if type == "object" and (.version | type) == "string"
+            then .version else empty end' "$record" 2>/dev/null)" || version=""
+    fi
+    printf '%s\n' "${version:--}"
+}
+
+# module_success_line <installed|would>
+# Prints the success line of module-install.md ("Installed ...",
+# "Replaced ..."), or its "Would install ..."/"Would replace ..." form.
+module_success_line() {
+    local mode="$1" cmds="" name origin="${MODULE_ORIGIN:-path}" new
+    local install="Installed" replace="Replaced"
+    if [ "$mode" = "would" ]; then
+        install="Would install"
+        replace="Would replace"
+    fi
+    while IFS= read -r name; do
+        cmds="${cmds:+$cmds, }$name"
+    done < <(printf '%s\n' "${MODULE_CMDS[@]}" | LC_ALL=C sort)
+    new="${MODULE_ORIGIN_VERSION:--}"
+    [ "$origin" = "path" ] && new="-"
+    if [ -n "$MODULE_REPLACE" ] && { [ -n "$MODULE_HAS_MAP" ] || [ -n "$MODULE_HAS_FOLDER" ]; }; then
+        module_sanitize "$replace $MODULE_NAME $MODULE_OLD_VERSION → $new from $origin (commands: $cmds)"
+    elif [ "$origin" = "path" ]; then
+        module_sanitize "$install $MODULE_NAME from path (commands: $cmds)"
+    else
+        module_sanitize "$install $MODULE_NAME $new from $origin (commands: $cmds)"
+    fi
+}
+
+# module_lock_busy <install_root>
+# Under --check: succeeds (and sets TINGLE_LOCK_HOLDER) when a live process
+# holds the lock, without taking it or clearing a stale one.
+module_lock_busy() {
+    local lock="$1/.tingle-update.lock" pid
+    module_present "$lock" || return 1
+    pid="$(tingle_lock_pid "$lock")"
+    if [ -n "$pid" ] && tingle_lock_pid_alive "$pid"; then
+        TINGLE_LOCK_HOLDER="$pid"
+        return 0
+    fi
+    return 1
+}
+
+# module_take_lock <install_root>
+# Takes the write lock (a stale one is cleared with a message), or prints
+# the busy refusal. Under --check it takes nothing and only reports a live
+# lock.
+module_take_lock() {
+    local root="$1" lock="$1/.tingle-update.lock" status=0
+    if [ -n "$MODULE_DRY_RUN" ]; then
+        module_lock_busy "$root" || return 0
+        status=1
+    else
+        # shellcheck disable=SC2329  # the hook tingle_lock_take calls
+        tingle_lock_on_stale() {
+            module_warn "clearing stale lock $1 (process ${2:-unknown} is not running)"
+        }
+        tingle_lock_take "$root" || status=$?
+    fi
+    case "$status" in
+        0) return 0 ;;
+        1)
+            module_refuse "another tingle operation is in progress (pid $TINGLE_LOCK_HOLDER holds $lock); nothing was changed"
+            module_sanitize "if no tingle operation is running, remove $lock by hand" >&2
+            ;;
+        *)
+            module_refuse "could not take the lock $lock; nothing was changed"
+            ;;
+    esac
+    return 1
+}
+
+# module_on_exit
+# The orchestrator's single trap (EXIT, and INT and TERM through exit): any
+# rollback, then the lock, then the snapshot and MODULE_CLEANUP_PATHS. Exits
+# 0 or 1, never 2.
+module_on_exit() {
+    local status=$? path
+    trap '' INT TERM
+    if [ "$status" -gt 128 ] && [ -n "$MODULE_PHASE" ]; then
+        MODULE_FAILED="interrupted"
+    fi
+    module_rollback
+    tingle_lock_release
+    if [ -n "$MODULE_TMP" ]; then
+        module_rm_tree "$MODULE_TMP" || true
+    fi
+    for path in ${MODULE_CLEANUP_PATHS[@]+"${MODULE_CLEANUP_PATHS[@]}"}; do
+        [ -n "$path" ] && { module_rm_tree "$path" || true; }
+    done
+    trap - EXIT
+    if [ "$status" -ne 0 ]; then
+        exit 1
+    fi
+    exit 0
+}
+
+module_install_main() {
+    local root="$1" source="$2" tree dry=""
+    MODULE_VERB="install"
+    MODULE_TMP=""
+    MODULE_PHASE=""
+    MODULE_SIM_RECOVER=""
+    trap module_on_exit EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    # Fail closed against a caller bug: main.sh refuses this first.
+    if [ -n "$MODULE_FORCE" ] && [ -z "$MODULE_REPLACE" ]; then
+        module_refuse "--force requires --replace"
+        exit 1
+    fi
+    [ -n "$MODULE_DRY_RUN" ] && dry="--dry-run"
+
+    # Outside the lock: check 0, the snapshot, the root's writability.
+    module_check_source "$root" "$source" || exit 1
+    if [ "${MODULE_ORIGIN:-path}" = "path" ]; then
+        module_sanitize "$source is not maintained by tingle; installing from it means trusting it to run code as you." >&2
+    fi
+    if ! MODULE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX")" \
+        || [ -z "$MODULE_TMP" ]; then
+        MODULE_TMP=""
+        module_refuse "could not create a temporary folder; nothing was changed"
+        exit 1
+    fi
+    tree="$MODULE_TMP/tree"
+    module_snapshot "$MODULE_SOURCE_P" "$tree" || exit 1
+    module_check_root_writable "$root" || exit 1
+
+    # Under the lock (none under --check): checks 1 and 2 read the target
+    # name from the snapshot, then the recovery step, then the rest.
+    module_take_lock "$root" || exit 1
+    module_check_map "$tree" || exit 1
+    module_check_names "$root" "$tree" || exit 1
+    module_recover "$root" "$MODULE_NAME" ${dry:+"$dry"} || exit 1
+    module_check_compat || exit 1
+    module_check_metadata || exit 1
+    module_check_reserved "$root" || exit 1
+    module_check_installed "$root" || exit 1
+    module_check_collisions "$root" || exit 1
+    module_check_paths || exit 1
+    module_check_files "$tree" || exit 1
+    module_check_tree "$tree" || exit 1
+    module_check_vendor_writable "$root" || exit 1
+    module_check_drift "$root" || exit 1
+    MODULE_OLD_VERSION="$(module_old_version "$root")"
+
+    if [ -n "$MODULE_DRY_RUN" ]; then
+        module_success_line would
+        exit 0
+    fi
+    module_write "$root" "$tree" || exit 1
+    module_success_line installed
+    if [ -n "$MODULE_OLD_LEFT" ]; then
+        module_warn "vendor/.$MODULE_NAME.tingle-old/ was left behind; the next install or remove of $MODULE_NAME deletes it"
+    fi
+    exit 0
 }
