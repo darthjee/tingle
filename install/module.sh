@@ -29,11 +29,25 @@
 #   module_snapshot <source_tree> <dest_dir>
 #     The snapshot step: walks <source_tree> once, refusing a special file
 #     (FIFO, socket, device) or an unreadable entry, then copies its contents
-#     with cp -RP (symlinks kept, never followed) into <dest_dir>, an existing
-#     empty private folder (mktemp -d, outside the install root). Folders of
-#     the copy are made owner-writable so it can always be deleted. Returns
-#     non-zero (message on stderr) on a refusal or a failed copy; the caller
-#     removes <dest_dir>, which may then hold a partial copy.
+#     with cp -RP (symlinks kept, never followed, rwx bits kept) to
+#     <dest_dir>, which must not exist yet and whose parent is a private
+#     folder (mktemp -d, outside the install root): the snapshot tree is
+#     <dest_dir> itself. Folders of the copy are made owner-writable so it
+#     can always be deleted. Returns non-zero (message on stderr) on a
+#     refusal or a failed copy; the caller removes the private folder, which
+#     may then hold a partial copy.
+#
+#   module_recover <install_root> <name> [--dry-run]
+#     The recovery step, for <name> only, run under the lock before checks 1
+#     to 11: rolls a lone vendor/.<name>.tingle-old/ back to vendor/<name>/,
+#     or deletes it when vendor/<name>/ exists, then deletes any
+#     vendor/.<name>.tingle-new/, vendor/.<name>.tingle-trash/ and
+#     commands/vendor/.<name>.json.tingle-new. A staging entry that is a
+#     symlink or of the wrong type is refused and nothing is deleted. With
+#     --dry-run it writes nothing; when it would roll back, it prints
+#     "Would recover <name> from an interrupted replacement" on stdout and
+#     lets the checks see the recovered state. Returns non-zero (message on
+#     stderr) on a refusal.
 #
 #   read_command_map <file>
 #     The map reader (README "Map reading contract"): NUL-terminated fields,
@@ -81,6 +95,22 @@ MODULE_HAS_FOLDER=""
 # "1" under --check when the recovery step would roll a lone .tingle-old
 # back: the checks then see the folder as present.
 MODULE_SIM_RECOVER=""
+# The paths of the module being written (module_set_paths).
+MODULE_P_FOLDER=""
+MODULE_P_MAP=""
+MODULE_P_NEW=""
+MODULE_P_OLD=""
+MODULE_P_TRASH=""
+MODULE_P_SMAP=""
+# The write procedure's progress, read by module_rollback: the step reached
+# (stage, aside, swap, map, cleanup, done), what failed, whether the old
+# folder was moved aside, whether step 6 left .tingle-old behind, and the
+# folders the run created.
+MODULE_PHASE=""
+MODULE_FAILED=""
+MODULE_MOVED_ASIDE=""
+MODULE_OLD_LEFT=""
+MODULE_CREATED_DIRS=()
 
 # Name checks (docs/agents/specs/module/README.md, "Naming"). ASCII only,
 # whatever the caller's locale. bin/tingle holds a byte-identical copy.
@@ -292,13 +322,26 @@ module_rm_tree() {
     [ ! -e "$path" ] && [ ! -L "$path" ]
 }
 
+# module_copy_tree <from> <to>
+# cp -RP <from> <to> under umask 0, so the rwx bits are kept as shipped.
+# cp runs from this shell (no subshell), so a test's PATH shim of cp signals
+# the caller itself.
+module_copy_tree() {
+    local mask status=0
+    mask="$(umask)"
+    umask 0
+    cp -RP -- "$1" "$2" 2>/dev/null || status=$?
+    umask "$mask"
+    return "$status"
+}
+
 module_snapshot() {
     local source="$1" dest="$2" src entry
     if ! src="$(module_resolve "$source")" || [ -z "$src" ]; then
         module_refuse "$source is not readable; fix its permissions"
         return 1
     fi
-    if [ -z "$dest" ] || [ ! -d "$dest" ] || [ -L "$dest" ]; then
+    if [ -z "$dest" ] || module_present "$dest" || [ ! -d "${dest%/*}" ]; then
         module_refuse "could not use the temporary folder $dest; nothing was changed"
         return 1
     fi
@@ -323,7 +366,8 @@ module_snapshot() {
             return 1
         fi
     done < <(find "$src" -print0 2>/dev/null)
-    if ! cp -RP -- "$src/." "$dest/" 2>/dev/null; then
+    # umask 0: the copy keeps the rwx bits as shipped (the folder is private).
+    if ! module_copy_tree "$src" "$dest"; then
         module_refuse "could not copy $source into a temporary folder; nothing was changed"
         return 1
     fi
@@ -757,5 +801,285 @@ module_check_vendor_writable() {
             return 1
         fi
     done
+    return 0
+}
+
+# --- Recovery step and write procedure ---------------------------------------
+
+# module_set_paths <install_root> <name>
+# Sets the paths of the module <name>: its folder and map, and its four
+# staging entries (README "Layout").
+module_set_paths() {
+    local root="$1" name="$2"
+    MODULE_P_FOLDER="$root/vendor/$name"
+    MODULE_P_MAP="$root/commands/vendor/$name.json"
+    MODULE_P_NEW="$root/vendor/.$name.tingle-new"
+    MODULE_P_OLD="$root/vendor/.$name.tingle-old"
+    MODULE_P_TRASH="$root/vendor/.$name.tingle-trash"
+    MODULE_P_SMAP="$root/commands/vendor/.$name.json.tingle-new"
+}
+
+# module_present <path>
+# Succeeds when <path> exists, a dangling symlink included.
+module_present() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+module_recover() {
+    local root="$1" name="$2" dry="" entry rel
+    if [ "${3:-}" = "--dry-run" ]; then
+        dry=1
+    fi
+    if ! module_name_is_valid "$name"; then
+        module_refuse "invalid module name '$name'"
+        return 1
+    fi
+    module_set_paths "$root" "$name"
+    # Validate every staging entry first: a symlink, or an entry of the wrong
+    # type, refuses the run and nothing is deleted.
+    for entry in "$MODULE_P_OLD" "$MODULE_P_NEW" "$MODULE_P_TRASH" "$MODULE_P_SMAP"; do
+        module_present "$entry" || continue
+        rel="${entry#"$root"/}"
+        if [ -L "$entry" ]; then
+            module_refuse "$rel is a symlink or not a folder; remove it by hand and retry"
+            return 1
+        fi
+        if [ "$entry" = "$MODULE_P_SMAP" ]; then
+            if [ ! -f "$entry" ]; then
+                module_refuse "$rel is a symlink or not a folder; remove it by hand and retry"
+                return 1
+            fi
+        elif [ ! -d "$entry" ]; then
+            module_refuse "$rel is a symlink or not a folder; remove it by hand and retry"
+            return 1
+        fi
+    done
+    if [ -n "$dry" ]; then
+        # Simulate: report a roll-back, and let the checks see its result.
+        if [ -d "$MODULE_P_OLD" ] && ! module_present "$MODULE_P_FOLDER"; then
+            MODULE_SIM_RECOVER=1
+            printf 'Would recover %s from an interrupted replacement\n' "$name"
+        fi
+        return 0
+    fi
+    if [ -d "$MODULE_P_OLD" ]; then
+        if ! module_present "$MODULE_P_FOLDER"; then
+            # The swap never happened: roll the old folder back.
+            if ! mv -- "$MODULE_P_OLD" "$MODULE_P_FOLDER" 2>/dev/null; then
+                module_refuse "could not restore vendor/.$name.tingle-old to vendor/$name; fix the permissions of vendor/ and retry"
+                return 1
+            fi
+        elif [ ! -L "$MODULE_P_FOLDER" ]; then
+            # The swap happened: the old copy is no longer needed. (Beside a
+            # symlinked vendor/<name>, which check 4 refuses, it is kept.)
+            if ! module_rm_tree "$MODULE_P_OLD"; then
+                module_refuse "could not delete vendor/.$name.tingle-old; fix its permissions and retry"
+                return 1
+            fi
+        fi
+    fi
+    for entry in "$MODULE_P_NEW" "$MODULE_P_TRASH" "$MODULE_P_SMAP"; do
+        if ! module_rm_tree "$entry"; then
+            module_refuse "could not delete ${entry#"$root"/}; fix its permissions and retry"
+            return 1
+        fi
+    done
+    return 0
+}
+
+# module_sha256_batch <file>...
+# Prints one SHA-256 (64 lowercase hex) per <file>, in order, with one
+# hashing process for the whole batch (the tool tingle_sha256 uses). Falls
+# back to tingle_sha256 per file when the batch fails. Non-zero when a file
+# cannot be hashed.
+module_sha256_batch() {
+    local out line count=0 file
+    [ $# -gt 0 ] || return 0
+    if command -v sha256sum >/dev/null 2>&1; then
+        out="$(sha256sum -- "$@" 2>/dev/null)" || out=""
+    else
+        out="$(shasum -a 256 -- "$@" 2>/dev/null)" || out=""
+    fi
+    if [ -n "$out" ]; then
+        while IFS= read -r line; do
+            count=$((count + 1))
+        done <<< "$out"
+    fi
+    if [ "$count" -eq $# ]; then
+        while IFS= read -r line; do
+            line="${line#\\}"
+            printf '%s\n' "${line:0:64}"
+        done <<< "$out"
+        return 0
+    fi
+    for file in "$@"; do
+        tingle_sha256 "$file" || return 1
+    done
+}
+
+# module_write_record <dir>
+# Hashes every regular file under <dir> (the staged copy) and writes
+# <dir>/.tingle-integrity.json: format 1, the origin from MODULE_ORIGIN*
+# (source "path": version and zip_sha256 null), and one entry per file in
+# LC_ALL=C order, without the record itself. Names hold no newline (check 9).
+module_write_record() {
+    local dir="$1" record="$1/.tingle-integrity.json" list rel i source version zip
+    local -a rels=() files=() hashes=()
+    list="$(cd -- "$dir" && find . -type f -print | LC_ALL=C sort)" || return 1
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        rel="${rel#./}"
+        [ "$rel" = ".tingle-integrity.json" ] && continue
+        rels+=("$rel")
+        files+=("$dir/$rel")
+    done <<< "$list"
+    if [ ${#files[@]} -gt 0 ]; then
+        while IFS= read -r i; do
+            hashes+=("$i")
+        done < <(module_sha256_batch "${files[@]}")
+        [ ${#hashes[@]} -eq ${#files[@]} ] || return 1
+    fi
+    source="${MODULE_ORIGIN:-path}"
+    version="$MODULE_ORIGIN_VERSION"
+    zip="$MODULE_ORIGIN_SHA256"
+    if [ "$source" = "path" ]; then
+        version=""
+        zip=""
+    fi
+    for i in ${rels[@]+"${!rels[@]}"}; do
+        printf '%s  %s\n' "${hashes[$i]}" "${rels[$i]}"
+    done | jq -n -R \
+        --arg source "$source" --arg version "$version" --arg zip "$zip" '
+        def orNull: if . == "" then null else . end;
+        {
+          format: 1,
+          source: $source,
+          version: ($version | orNull),
+          zip_sha256: ($zip | orNull | if . == null then null else ascii_downcase end),
+          files: [inputs | {path: .[66:], sha256: .[0:64]}]
+        }' > "$record"
+}
+
+# module_stage <tree>
+# Step 2: copies <tree> into vendor/.<name>.tingle-new/ keeping only the rwx
+# bits (setuid, setgid and sticky stripped), adds u+w to every staged folder,
+# then writes the integrity record inside it.
+module_stage() {
+    local tree="$1"
+    module_present "$MODULE_P_NEW" && return 1
+    module_copy_tree "$tree" "$MODULE_P_NEW" || return 1
+    chmod -R a-st "$MODULE_P_NEW" 2>/dev/null || return 1
+    module_dirs_owner_writable "$MODULE_P_NEW" || return 1
+    module_write_record "$MODULE_P_NEW"
+}
+
+# module_make_dir <dir>
+# Creates <dir> when absent and records it in MODULE_CREATED_DIRS, so a
+# rollback can remove it again.
+module_make_dir() {
+    module_present "$1" && return 0
+    mkdir -- "$1" 2>/dev/null || return 1
+    MODULE_CREATED_DIRS+=("$1")
+}
+
+# module_write <install_root> <tree>
+# The write procedure (steps 2 to 6), for MODULE_NAME, after every check
+# passed and under the lock. Returns non-zero on a failed step, leaving
+# MODULE_PHASE and MODULE_FAILED for module_rollback, which the
+# orchestrator's EXIT trap runs. INT and TERM are ignored from step 3 on.
+# A failed step 6 is not a failure: MODULE_OLD_LEFT is set instead.
+module_write() {
+    local root="$1" tree="$2"
+    module_set_paths "$root" "$MODULE_NAME"
+    MODULE_PHASE="stage"
+    MODULE_FAILED="could not create vendor/ or commands/vendor/"
+    module_make_dir "$root/vendor" || return 1
+    module_make_dir "$root/commands/vendor" || return 1
+
+    MODULE_FAILED="could not stage $MODULE_NAME into vendor/.$MODULE_NAME.tingle-new/"
+    module_stage "$tree" || return 1
+
+    # Steps 3 to 5 are a few renames: they are not interrupted.
+    trap '' INT TERM
+    MODULE_PHASE="aside"
+    if module_present "$MODULE_P_FOLDER"; then
+        MODULE_FAILED="could not move vendor/$MODULE_NAME/ aside"
+        mv -- "$MODULE_P_FOLDER" "$MODULE_P_OLD" 2>/dev/null || return 1
+        MODULE_MOVED_ASIDE=1
+    fi
+
+    MODULE_PHASE="swap"
+    MODULE_FAILED="could not move the new vendor/$MODULE_NAME/ into place"
+    module_present "$MODULE_P_FOLDER" && return 1
+    mv -- "$MODULE_P_NEW" "$MODULE_P_FOLDER" 2>/dev/null || return 1
+
+    MODULE_PHASE="map"
+    MODULE_FAILED="could not write commands/vendor/$MODULE_NAME.json"
+    cp -- "$tree/commands.json" "$MODULE_P_SMAP" 2>/dev/null || return 1
+    mv -f -- "$MODULE_P_SMAP" "$MODULE_P_MAP" 2>/dev/null || return 1
+
+    MODULE_PHASE="cleanup"
+    MODULE_FAILED=""
+    if [ -n "$MODULE_MOVED_ASIDE" ] && ! module_rm_tree "$MODULE_P_OLD"; then
+        MODULE_OLD_LEFT=1
+    fi
+    MODULE_PHASE="done"
+    return 0
+}
+
+# module_rollback
+# Undoes a failed or interrupted module_write, by MODULE_PHASE (install-guard
+# "Failed write and rollback"), with INT and TERM ignored. Prints the
+# refusal: "<what failed>; nothing was changed", or, when the rollback itself
+# fails, what was left behind.
+module_rollback() {
+    local left="" rel
+    trap '' INT TERM
+    case "$MODULE_PHASE" in
+        stage|aside)
+            module_rm_tree "$MODULE_P_NEW" || left="$left $MODULE_P_NEW"
+            ;;
+        swap)
+            if [ -n "$MODULE_MOVED_ASIDE" ] && ! module_present "$MODULE_P_FOLDER"; then
+                mv -- "$MODULE_P_OLD" "$MODULE_P_FOLDER" 2>/dev/null \
+                    || left="$left $MODULE_P_OLD"
+            fi
+            module_rm_tree "$MODULE_P_NEW" || left="$left $MODULE_P_NEW"
+            ;;
+        map)
+            rm -f -- "$MODULE_P_SMAP" 2>/dev/null
+            module_present "$MODULE_P_SMAP" && left="$left $MODULE_P_SMAP"
+            if [ -n "$MODULE_MOVED_ASIDE" ]; then
+                # Rename first: deleting in place could fail halfway and leave
+                # half a folder where .tingle-old must go back.
+                if mv -- "$MODULE_P_FOLDER" "$MODULE_P_TRASH" 2>/dev/null; then
+                    mv -- "$MODULE_P_OLD" "$MODULE_P_FOLDER" 2>/dev/null \
+                        || left="$left $MODULE_P_OLD"
+                    module_rm_tree "$MODULE_P_TRASH" || left="$left $MODULE_P_TRASH"
+                else
+                    left="$left $MODULE_P_FOLDER $MODULE_P_OLD"
+                fi
+            else
+                module_rm_tree "$MODULE_P_FOLDER" || left="$left $MODULE_P_FOLDER"
+            fi
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+    # Folders this run created, deepest first, only while empty.
+    rel=${#MODULE_CREATED_DIRS[@]}
+    while [ "$rel" -gt 0 ]; do
+        rel=$((rel - 1))
+        rmdir -- "${MODULE_CREATED_DIRS[$rel]}" 2>/dev/null || true
+    done
+    MODULE_CREATED_DIRS=()
+    if [ -z "$left" ]; then
+        module_refuse "$MODULE_FAILED; nothing was changed"
+    else
+        left="${left# }"
+        module_refuse "$MODULE_FAILED; the rollback left${left:+ }$left behind; retry the install to clean it up"
+    fi
+    MODULE_PHASE=""
     return 0
 }
