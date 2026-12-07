@@ -14,9 +14,11 @@ import pytest
 
 from tests.shell.support.install import (
     INSTALL_HELP,
+    LIST_USAGE,
     LOCK,
     MODULE_USAGE,
     install_usage_error,
+    list_usage_error,
     module_usage_error,
     msg,
 )
@@ -73,10 +75,10 @@ def test_no_subcommand(usage_error):
 
 
 @pytest.mark.parametrize(
-    "word", ["help", "list", "remove", "check", "show", "refresh", "source", "-x", "--check"]
+    "word", ["help", "remove", "check", "show", "refresh", "source", "-x", "--check", "LIST"]
 )
 def test_unknown_subcommand(usage_error, word):
-    """Only ``install`` exists in this version; ``help`` is no alias of ``--help``."""
+    """Only ``install`` and ``list`` exist in this version; ``help`` is no alias of ``--help``."""
     usage_error([word], module_usage_error(f"unknown subcommand '{word}'"))
 
 
@@ -178,6 +180,39 @@ def test_install_by_name_is_not_supported_yet(usage_error, args):
     usage_error(["install", *args], install_usage_error("install by name is not supported yet"))
 
 
+# --- list: usage errors -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "word"),
+    [
+        pytest.param(["x"], "x", id="one"),
+        pytest.param(["x", "y"], "x", id="two"),
+        pytest.param(["--", "x"], "x", id="after-double-dash"),
+        pytest.param(["--", "--help"], "--help", id="help-after-double-dash"),
+        pytest.param(["--", "--bogus"], "--bogus", id="option-after-double-dash"),
+        pytest.param(["a\x1b[31m"], "a?[31m", id="control-characters"),
+        pytest.param(["a\x85b"], "a?b", id="c1"),
+    ],
+)
+def test_list_unexpected_argument(usage_error, args, word):
+    usage_error(["list", *args], list_usage_error(f"unexpected argument '{word}'"))
+
+
+@pytest.mark.parametrize(
+    ("args", "word"),
+    [
+        pytest.param(["--foo"], "--foo", id="long"),
+        pytest.param(["-x"], "-x", id="short"),
+        pytest.param(["--json"], "--json", id="json"),
+        pytest.param(["--foo", "x"], "--foo", id="before-a-positional"),
+        pytest.param(["--x\x1by"], "--x?y", id="control-characters"),
+    ],
+)
+def test_list_unknown_option(usage_error, args, word):
+    usage_error(["list", *args], list_usage_error(f"unknown option '{word}'"))
+
+
 # --- --help ---------------------------------------------------------------------------
 
 
@@ -223,6 +258,32 @@ def test_install_help_wins(tingle_env, run_tingle, marker, args):
     assert tree_state(tingle_env.root) == before
     assert not (tingle_env.root / LOCK).exists()
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["--help"], id="alone"),
+        pytest.param(["--bogus", "--help"], id="after-an-unknown-option"),
+        pytest.param(["--help", "--bogus"], id="before-an-unknown-option"),
+        pytest.param(["x", "--help"], id="after-a-positional"),
+    ],
+)
+def test_list_help_wins(tingle_env, run_tingle, marker, args):
+    before = tree_state(tingle_env.root)
+
+    _assert_help(run_tingle(["module", "list", *args]), LIST_USAGE)
+    assert tree_state(tingle_env.root) == before
+    assert not (tingle_env.root / LOCK).exists()
+    assert not marker.exists()
+
+
+def test_list_reaches_the_library(tingle_env, run_tingle, marker):
+    """A well-formed ``list`` runs list.sh, which sources install/module.sh."""
+    result = run_tingle(["module", "list"])
+
+    assert result.code == 1
+    assert marker.exists()
 
 
 def test_help_after_double_dash_is_a_positional(usage_error):

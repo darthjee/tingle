@@ -2,8 +2,9 @@
 
 Called as ``main.sh complete <words...> <cur>``: only the committed words
 (all but the last) are inspected, and the exit status is always 0. In this
-version only ``install`` is offered, with its flags and the file fallback
-after ``--path``. ``--help`` and module names are never offered.
+version ``install`` and ``list`` are offered: ``install`` with its flags and
+the file fallback after ``--path``, and nothing after ``list``. ``--help`` and
+module names are never offered.
 """
 
 import pytest
@@ -33,11 +34,11 @@ def module_complete(tingle_env):
 @pytest.mark.parametrize("cur", ["", "i", "x"])
 def test_no_committed_word_offers_the_subcommands(module_complete, cur):
     """The current word is never inspected: the subcommand list is offered as is."""
-    assert module_complete(cur) == ["install"]
+    assert module_complete(cur) == ["install", "list"]
 
 
 def test_no_word_at_all_offers_the_subcommands(module_complete):
-    assert module_complete() == ["install"]
+    assert module_complete() == ["install", "list"]
 
 
 @pytest.mark.parametrize(
@@ -79,7 +80,10 @@ def test_after_path_asks_for_files(module_complete, committed, cur):
         pytest.param(["install", "--", ""], id="after-double-dash"),
         pytest.param(["install", "--check", "--", "x", ""], id="after-double-dash-and-a-word"),
         pytest.param(["install", "--", "--path", ""], id="path-after-double-dash"),
-        pytest.param(["list", ""], id="unknown-subcommand"),
+        pytest.param(["list", ""], id="after-list"),
+        pytest.param(["list", "--"], id="after-list-dash"),
+        pytest.param(["list", "x", ""], id="after-list-and-a-word"),
+        pytest.param(["remove", ""], id="unknown-subcommand"),
         pytest.param(["--help", ""], id="help"),
         pytest.param(["bogus", "--path", ""], id="unknown-then-path"),
     ],
@@ -99,10 +103,22 @@ def test_help_and_module_names_are_never_offered(module_complete, make_module):
 
 
 def test_hub_completes_the_subcommands(complete):
-    """Through the hub's level-two completion, ``tingle module <TAB>`` offers ``install``."""
+    """Through the hub's level-two completion, ``tingle module <TAB>`` offers both subcommands."""
     result = complete("module", "")
 
-    assert (result.code, result.words, result.stderr) == (0, ("install",), "")
+    assert (result.code, result.words, result.stderr) == (0, ("install", "list"), "")
+
+
+def test_hub_completes_a_subcommand_prefix(complete):
+    result = complete("module", "l")
+
+    assert (result.code, result.words, result.stderr) == (0, ("list",), "")
+
+
+def test_hub_offers_nothing_after_list(complete):
+    result = complete("module", "list", "")
+
+    assert (result.code, result.words, result.stderr) == (0, (), "")
 
 
 def test_hub_completes_the_install_flags(complete):

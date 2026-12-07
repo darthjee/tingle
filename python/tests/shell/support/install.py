@@ -44,14 +44,23 @@ MODULE_USAGE = [
     "",
     "Subcommands:",
     "    install    Install a module (extra commands) from a local directory",
+    "    list       List installed modules and report inconsistencies",
     "",
     "Run tingle module <subcommand> --help for its options.",
 ]
 
 
+LIST_USAGE = ["usage: tingle module list"]
+
+
 def install_usage_error(text: str) -> list[str]:
     """Return the stderr lines of an ``install`` usage error: the message, then the usage."""
     return [msg(text), *INSTALL_USAGE]
+
+
+def list_usage_error(text: str) -> list[str]:
+    """Return the stderr lines of a ``list`` usage error: the message, then the usage."""
+    return [f"tingle module list: {text}", *LIST_USAGE]
 
 
 def module_usage_error(text: str) -> list[str]:

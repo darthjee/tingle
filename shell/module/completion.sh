@@ -12,7 +12,7 @@
 #   - after `install` otherwise: `--check`, `--replace`, `--path`, and
 #     `--force` only once `--replace` is committed; a flag already committed
 #     is not offered again, and nothing is offered after `--`;
-#   - nothing otherwise.
+#   - nothing otherwise (`list` takes no flag and no argument).
 # `--help` and module names are never offered. Always exits 0. Reads no
 # file: no jq, no hashing, no lock, no network, no module code.
 #
@@ -24,7 +24,7 @@
 set -euo pipefail
 
 # Must match the subcommands main.sh knows (its run_module case statement).
-SUBCOMMANDS="install"
+SUBCOMMANDS="install list"
 FILES_SENTINEL="__tingle_files__"
 
 committed=()

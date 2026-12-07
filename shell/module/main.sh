@@ -11,12 +11,16 @@
 #
 #   tingle module --help
 #   tingle module install [--check] [--replace [--force]] --path <dir>
+#   tingle module list
 #
-# Subcommands (only `install` in this version):
+# Subcommands:
 #   install   Install a module from a local directory. On a valid call,
 #             runs `executor.sh install <check> <replace> <force> <dir>`,
 #             where <check>, <replace> and <force> are 0 or 1 and <dir> is
 #             the raw --path value.
+#   list      List the installed modules and report inconsistencies. Takes
+#             no flag and no argument. On a valid call, runs
+#             `executor.sh list`.
 #
 # Exit status: 2 on a usage error (message and usage lines on stderr), 0 on
 # --help (help on stdout); otherwise the executor's status. A usage error is
@@ -48,6 +52,7 @@ module_usage() {
     echo ""
     echo "Subcommands:"
     echo "    install    Install a module (extra commands) from a local directory"
+    echo "    list       List installed modules and report inconsistencies"
     echo ""
     echo "Run tingle module <subcommand> --help for its options."
 }
@@ -67,6 +72,10 @@ install_help() {
     echo "    --help        Print this help and exit"
 }
 
+list_usage() {
+    echo "usage: tingle module list"
+}
+
 # module_error <message>
 # Prints "tingle module: <message>" and the full usage block on stderr, then
 # exits 2.
@@ -82,6 +91,15 @@ module_error() {
 install_error() {
     sanitize "tingle module install: $1" >&2
     install_usage >&2
+    exit 2
+}
+
+# list_error <message>
+# Prints "tingle module list: <message>" and the list usage line on stderr,
+# then exits 2.
+list_error() {
+    sanitize "tingle module list: $1" >&2
+    list_usage >&2
     exit 2
 }
 
@@ -157,6 +175,42 @@ run_install() {
     exec "$SCRIPT_DIR/executor.sh" install "$check" "$replace" "$force" "$dir"
 }
 
+# --- list ----------------------------------------------------------------------
+
+# run_list [args...]
+# `list` takes no flag and no argument. As for install, --help anywhere
+# before `--` wins; otherwise the first word that is not `--` is refused:
+# a word starting with "-" before `--` is an unknown option, anything else
+# an unexpected argument.
+run_list() {
+    local arg options=1
+
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && break
+        if [ "$arg" = "--help" ]; then
+            list_usage
+            exit 0
+        fi
+    done
+
+    for arg in "$@"; do
+        if [ "$options" -eq 1 ]; then
+            case "$arg" in
+                --)
+                    options=0
+                    continue
+                    ;;
+                -?*)
+                    list_error "unknown option '$arg'"
+                    ;;
+            esac
+        fi
+        list_error "unexpected argument '$arg'"
+    done
+
+    exec "$SCRIPT_DIR/executor.sh" list
+}
+
 # --- Subcommand level ----------------------------------------------------------
 
 run_module() {
@@ -170,6 +224,9 @@ run_module() {
             ;;
         install)
             run_install "$@"
+            ;;
+        list)
+            run_list "$@"
             ;;
         *)
             module_error "unknown subcommand '$sub'"

@@ -3,11 +3,12 @@
 # executor.sh - Runs a `tingle module` subcommand whose command line
 # main.sh has already parsed and validated. It is a thin layer over
 # install/module.sh, which holds the only implementation of the guard chain
-# and the write procedure: the executor adds no check, no write and no
-# message of its own.
+# and the write procedure, and over list.sh for the read-only listing: the
+# executor adds no check, no write and no message of its own.
 #
 # Usage (called only by main.sh, never by the user):
 #   executor.sh install <check> <replace> <force> <dir>
+#   executor.sh list
 #
 # Inputs:
 #   <check>    - "1" for --check (dry run), "0" otherwise.
@@ -22,10 +23,15 @@
 # success line or the refusal, owns the trap and the write lock, and exits 0
 # or 1.
 #
-# Exit status: module_install_main's (0 or 1); 2 on an unknown first
-# argument, which is a programming error that cannot come from the CLI.
+# `list` takes no further argument and runs list.sh (same directory), which
+# prints the report on stdout.
 #
-# Dependencies: <tingle root>/install/module.sh (and what it sources).
+# Exit status: module_install_main's (0 or 1) for install; list.sh's (0, or
+# 1 when the loader status cannot be read) for list; 2 on any other shape of
+# arguments, which is a programming error that cannot come from the CLI.
+#
+# Dependencies: <tingle root>/install/module.sh (and what it sources);
+# list.sh in the same directory.
 #
 # No `set -euo pipefail` here, on purpose: install/module.sh is written to
 # run with the caller's shell options unset (it checks every status itself,
@@ -34,6 +40,10 @@
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+
+if [ "$#" -eq 1 ] && [ "$1" = "list" ]; then
+    exec "$SCRIPT_DIR/list.sh"
+fi
 
 if [ "$#" -ne 5 ] || [ "$1" != "install" ]; then
     echo "tingle module: internal error" >&2
