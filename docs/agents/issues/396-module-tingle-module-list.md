@@ -30,11 +30,11 @@ In scope:
 - `shell/module/executor.sh`: a `list` branch.
 - The `list` implementation itself (see Implementation shape). It covers the output format, the empty-registry message, `Other findings:`, every finding of the spec's table, the skipped-map remedy table, and exit codes 0, 1 and 2.
 - **The compatibility findings** (`Requires newer tingle` and `Invalid min_tingle_version`). They are in `module-list.md`'s findings, edge cases and tests, and the specs win, so they ship here. #424's "`tingle module list`: new findings" bullet is therefore covered by this issue. #424 keeps the install guard, `show` and the guide parts.
-- **The "Index changed for an installed version" finding**, built against the cache format already specified in `catalog.md` (`sources/cache/<source>.json`). #401 (catalog) is still open, so no real producer of that cache exists yet. The finding is tested with hand-written cache fixtures, and it is silent when `sources/cache/` is absent.
 - `docs/guides/module.md`: a `list` section.
 
 Out of scope:
 - `tingle module remove` (#397), `check` (#414), `show` (#415) and the catalog (#401).
+- **The "Index changed for an installed version" finding.** It reads index entries from `sources/cache/<source>.json`, whose format is still undecided (#400), and nothing writes that cache until the catalog (#401) lands. The catalog issue #401 adds this finding to `list`. Until then, `list` never reads `sources/cache/`.
 - `--json` output (deferred in the specs).
 - Re-hashing files, which belongs to `check`. Taking the lock, and any recovery or cleanup: `list` is strictly read-only.
 - Any change to install behaviour. Helpers in `install/module.sh` may be reused, but not altered in a way that changes `install`.
@@ -73,7 +73,7 @@ The spec's Edge cases table is complete for behaviour. Implementation-level addi
 - `install/module.sh` is only read from, through sourcing. If a helper has to be split out for reuse, the install tests must stay green unchanged.
 
 ### Performance & security
-- Cost: one `commands --status` call, at most one `jq` per `module.json`, one per integrity record, and one per source cache file, each cache read once and not once per module. Nothing is re-hashed, and no network is used.
+- Cost: one `commands --status` call, at most one `jq` per `module.json`, and one per integrity record. Nothing is re-hashed, and no network is used.
 - `list` is read-only and lock-free. It never follows a symlink under `vendor/` or `commands/vendor/`, never echoes a raw `min_tingle_version` value (it uses `jq -c` and then sanitizes it), and never uses `module.json`'s self-declared `source`/`version` as the origin or version.
 
 Responsible agent: `shell` (`shell/module/`, `python/tests/shell/`), with `guide` (`docs/guides/`).
