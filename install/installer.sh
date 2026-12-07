@@ -39,10 +39,15 @@
 #        and must not be the source tree itself. Checked before the lock is
 #        taken, so a bad target changes nothing at all.
 #      - Lock: mkdir <target>/.tingle-update.lock/ (atomic) holding a "pid"
-#        file with the installer's PID. A lock whose PID is running refuses
-#        the run ("another update is in progress"). A lock whose process is
-#        gone, or with no pid file, is stale: it is cleared (with a message)
-#        and taken.
+#        file with the installer's PID, through the shared lock library
+#        install/lock.sh (the same lock `tingle module install` and `remove`
+#        take). A lock whose PID is running refuses the run ("another tingle
+#        operation on '<target>' is in progress", plus how to remove the lock
+#        by hand when no tingle operation is running). A lock whose process
+#        is gone, with no pid file or with a pid that is not all digits, is
+#        stale: it is cleared (with a message) by an atomic rename to
+#        <lock>.stale.<pid> and a delete, so only one of two racing clearers
+#        wins, and taken.
 #      - The old tingle.json must parse and have "version", "repo" and
 #        "manifest"; otherwise exit non-zero, nothing changed.
 #      - The incoming MANIFEST must exist, be well-formed and list at least
@@ -134,8 +139,9 @@
 # path-only "manifest": ["path", ...]; readers (install/manifest.sh) still
 # accept it, treating those entries as having no hash.
 #
-# Requires its siblings install/manifest.sh, install/update.sh and
-# install/verify.sh (sourced helper libraries). The first-install path never
+# Requires its siblings install/manifest.sh, install/update.sh,
+# install/lock.sh (sourced by update.sh) and install/verify.sh (sourced
+# helper libraries). The first-install path never
 # calls the tingle.json readers, so jq stays optional there.
 #
 # Env vars:
@@ -173,7 +179,7 @@ DEFAULT_TARGET="$HOME/.tingle"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-for helper in manifest.sh update.sh verify.sh; do
+for helper in manifest.sh lock.sh update.sh verify.sh; do
     if [ ! -f "$SCRIPT_DIR/$helper" ]; then
         echo "installer.sh: helper library '$SCRIPT_DIR/$helper' not found;" \
             "the release tree looks incomplete" >&2

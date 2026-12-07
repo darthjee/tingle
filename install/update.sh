@@ -8,7 +8,8 @@
 # options and runs nothing when sourced. It relies on the globals and helpers
 # installer.sh defines before calling update_main (REPO, VERSION,
 # SOURCE_ROOT, normalize_target, path_is_safe, write_tingle_json) and on
-# install/manifest.sh and install/verify.sh. Bash 3.2 compatible: no
+# install/manifest.sh and install/verify.sh. It sources the shared lock
+# library, install/lock.sh, from its own folder. Bash 3.2 compatible: no
 # associative arrays, no
 # mapfile; "is this path listed" lookups use temp files and grep -F -x.
 #
@@ -22,8 +23,10 @@
 #     TINGLE_UPDATE_CLEANUP=1.
 #
 
+# shellcheck source=SCRIPTDIR/lock.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lock.sh"
+
 UPDATE_TARGET=""
-UPDATE_LOCK=""
 UPDATE_WORK=""
 UPDATE_PHASE=""
 # The "release_key" pin written back to tingle.json (empty: no pin).
@@ -47,9 +50,7 @@ update_on_exit() {
     if [ "$UPDATE_PHASE" = "stage" ]; then
         update_unstage
     fi
-    if [ -n "$UPDATE_LOCK" ]; then
-        rm -rf "$UPDATE_LOCK"
-    fi
+    tingle_lock_release
     if [ -n "$UPDATE_WORK" ]; then
         rm -rf "$UPDATE_WORK"
     fi
@@ -112,37 +113,27 @@ update_check_target() {
 }
 
 # update_take_lock
-# Takes <target>/.tingle-update.lock/ (mkdir is atomic) and records $$ in its
-# pid file. A lock held by a running process is refused; a lock whose process
-# is gone (or with no pid file) is stale: it is cleared and taken.
+# Takes <target>/.tingle-update.lock/ through the shared helper
+# (install/lock.sh). A lock held by a running process (an update or a module
+# command) is refused; a stale lock is cleared, with a warning, and taken.
 update_take_lock() {
-    local lock="$UPDATE_TARGET/.tingle-update.lock" pid attempt
-    for attempt in 1 2; do
-        if mkdir "$lock" 2>/dev/null; then
-            UPDATE_LOCK="$lock"
-            if ! printf '%s\n' "$$" > "$lock/pid"; then
-                update_die "could not write the lock file '$lock/pid'"
-            fi
-            return 0
-        fi
-        pid=""
-        if [ -f "$lock/pid" ]; then
-            pid="$(cat "$lock/pid" 2>/dev/null || true)"
-        fi
-        case "$pid" in
-            ''|*[!0-9]*) pid="" ;;
-        esac
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-            update_die "another update of '$UPDATE_TARGET' is in progress" \
-                "(pid $pid holds '$lock'); nothing was changed"
-        fi
-        if [ "$attempt" -eq 2 ]; then
-            break
-        fi
-        update_warn "clearing stale lock '$lock' (process" \
-            "${pid:-unknown} is not running)"
-        rm -rf "$lock"
-    done
+    local lock="$UPDATE_TARGET/.tingle-update.lock" status=0
+    # shellcheck disable=SC2329  # the hook tingle_lock_take calls
+    tingle_lock_on_stale() {
+        update_warn "clearing stale lock '$1' (process ${2:-unknown} is not" \
+            "running)"
+    }
+    tingle_lock_take "$UPDATE_TARGET" || status=$?
+    case "$status" in
+        0) return 0 ;;
+        1)
+            echo "installer.sh: another tingle operation on '$UPDATE_TARGET'" \
+                "is in progress (pid $TINGLE_LOCK_HOLDER holds '$lock');" \
+                "nothing was changed" >&2
+            update_die "if no tingle operation is running, remove '$lock' by" \
+                "hand"
+            ;;
+    esac
     update_die "could not take the lock '$lock'; nothing was changed"
 }
 
@@ -383,8 +374,7 @@ update_wire() {
             "wiring ~/.bashrc failed; re-run '$UPDATE_TARGET/bin/tingle" \
             "install' by hand"
     fi
-    rm -rf "$UPDATE_LOCK"
-    UPDATE_LOCK=""
+    tingle_lock_release
     echo "tingle in '$UPDATE_TARGET' was updated to $VERSION."
     echo "Already-open shells need a restart (or 'source ~/.bashrc') to pick" \
         "up the new completion."
