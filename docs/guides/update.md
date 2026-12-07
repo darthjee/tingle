@@ -610,9 +610,22 @@ and does **not** rewire `~/.bashrc`. Finish it by hand:
 where `<folder>` is the tingle folder (for example `~/.tingle`).
 
 While it runs, the update holds a lock in the tingle folder
-(`.tingle-update.lock/`). If a previous run was killed and left the lock
-behind, the next run notices that its process is gone, clears it with a
-warning, and carries on.
+(`.tingle-update.lock/`, with the holder's process id in its `pid` file). The
+lock is shared by every tingle operation that writes to the tingle folder, not
+only by updates: an update refuses to start while another such operation holds
+it, and those operations refuse to start while an update runs. A lock is never
+waited for; see [Troubleshooting](#troubleshooting) for the refusal.
+
+If a previous run was killed and left the lock behind, the next run notices
+that its process is gone, clears it with a warning, and carries on:
+
+```
+installer.sh: warning: clearing stale lock '<folder>/.tingle-update.lock' (process <pid> is not running)
+```
+
+A lock whose process is still running counts as held, even when that process
+belongs to another user (for example pid 1), so it is never cleared
+automatically.
 
 ## After updating
 
@@ -751,10 +764,25 @@ after you confirm, start with `installer.sh: `.
 - **Folder not writable:** `tingle update: the install folder <folder> is not
   writable`. Fix the folder's permissions, or run the update as the user who
   owns it.
-- **Another update in progress:** `installer.sh: another update of
-  '<folder>' is in progress (pid <pid> holds '<folder>/.tingle-update.lock');
-  nothing was changed`. Wait for the other update to finish. A lock left
-  behind by a process that is no longer running is cleared automatically.
+- **Another operation in progress:** two lines on stderr:
+
+  ```
+  installer.sh: another tingle operation on '<folder>' is in progress (pid <pid> holds '<folder>/.tingle-update.lock'); nothing was changed
+  installer.sh: if no tingle operation is running, remove '<folder>/.tingle-update.lock' by hand
+  ```
+
+  Another tingle operation (another update, for example) is writing to the
+  same tingle folder. Wait for it to finish, then re-run `tingle update`. A
+  lock left behind by a process that is no longer running is cleared
+  automatically; a lock held by a running process, even one of another user
+  (for example pid 1), is not. If you are sure no tingle operation is
+  running, remove the lock folder by hand and re-run.
+- **Lock not taken:** `installer.sh: could not take the lock
+  '<folder>/.tingle-update.lock'; nothing was changed`. The lock could not be
+  taken for a reason other than a running holder: for example the tingle
+  folder is not writable, the lock's `pid` file could not be written, or the
+  lock kept coming back while being cleared. Check the folder's permissions
+  and free disk space, then re-run.
 - **No terminal:** `tingle update: no /dev/tty available to confirm; re-run
   with TINGLE_ASSUME_YES=1 to skip the prompt`. This is caught before
   anything is downloaded. Set `TINGLE_ASSUME_YES` when running without a
