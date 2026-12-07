@@ -195,7 +195,7 @@ read_record() {
     REC_SOURCE=""
     REC_VERSION=""
     if [ -L "$dir" ]; then
-        REC_STATE=link
+        REC_STATE="link"
         return 0
     fi
     if ! present "$record"; then
@@ -379,12 +379,13 @@ print_other_findings() {
 # Missing file: a path of the registered map vendor/<name>.json (read with
 # the loader's map reader) that is not an executable regular file.
 check_files() {
-    local name="$1" origin="$2" header cmd path short long
+    local name="$1" origin="$2" header path _
     local -a paths=()
     {
         if IFS= read -r -d '' header && [ "$header" = "ok" ]; then
-            while IFS= read -r -d '' cmd && IFS= read -r -d '' path \
-                && IFS= read -r -d '' short && IFS= read -r -d '' long; do
+            # Fields: name, path, short_help, long_help; only the path is used.
+            while IFS= read -r -d '' _ && IFS= read -r -d '' path \
+                && IFS= read -r -d '' _ && IFS= read -r -d '' _; do
                 paths+=("$path")
             done
         fi
