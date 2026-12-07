@@ -286,11 +286,6 @@ def shim_dir(layout, name, tool, *rules):
     return f"{folder}:{layout.fakebin}:{SYSTEM_PATH}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="lock.sh tingle_lock_take: a clearer that judged a lock stale renames "
-    "whatever is at <lock> later on, so it can clear another clearer's fresh lock",
-)
 def test_slow_clearer_never_clears_a_fresh_lock(root, tingle_env, probe):
     """A clearer slow to rename never takes away the lock another clearer just took.
 

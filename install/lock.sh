@@ -17,8 +17,11 @@
 # kill -0 cannot signal, still holds it). A stale lock is cleared by an atomic
 # rename to <lock>.stale.<$$>, which is then deleted, so that when two
 # processes judge the same lock stale only one clearer wins the rename; each
-# clearer then retries the mkdir. Leftover <lock>.stale.* folders are removed
-# once the lock is taken.
+# clearer then retries the mkdir. A clearer that finds, after its rename, a pid
+# other than the one it judged stale has renamed a fresh lock another clearer
+# just took: it puts that lock back and retries, so it never deletes another
+# process's fresh lock. Leftover <lock>.stale.* folders are removed once the
+# lock is taken.
 #
 # mv and rm are called through PATH (never as absolute paths).
 #
@@ -119,6 +122,15 @@ tingle_lock_take() {
         rm -rf -- "$stale" 2>/dev/null || true
         # Only one clearer wins the rename; a loser just retries the mkdir.
         if mv -- "$lock" "$stale" 2>/dev/null; then
+            if [ "$(tingle_lock_pid "$stale")" != "$pid" ]; then
+                # What was renamed is not the lock judged stale: a faster
+                # clearer already took a fresh one. Put it back and retry, so
+                # the loop sees its live holder and refuses.
+                if [ ! -e "$lock" ] && [ ! -L "$lock" ] \
+                    && mv -- "$stale" "$lock" 2>/dev/null; then
+                    continue
+                fi
+            fi
             rm -rf -- "$stale" 2>/dev/null || true
         fi
     done
