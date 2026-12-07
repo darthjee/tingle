@@ -315,13 +315,59 @@ Refusals (stderr):
 | staging entry is a symlink or not a folder | `tingle module install: <entry> is a symlink or not a folder; remove it by hand and retry` |
 | a write step failed (rolled back) | `tingle module install: <what failed>; nothing was changed`; when the rollback itself fails, the line instead lists what was left behind and says to retry |
 
-Other refusals (guard chain steps, the fetch step, the catalog) use the same
-prefix and the `<what>; <what to do>` shape; their wording is set in the spec
-that owns the step.
+The guard chain's other texts were left open by the specs and are fixed by
+`install/module.sh` ([#394](https://github.com/darthjee/tingle/issues/394),
+[implementation note 6](install-guard.md#implementation-notes-394)). They are
+asserted exactly too. `<file>` and `<entry>` in checks 7 to 9 are relative to
+the module tree; in the snapshot refusals above, `<entry>` is the full resolved
+source path.
+
+| Case | Text |
+|---|---|
+| `--force` without `--replace`, passed straight to `module_install_main` (status 1) | `tingle module install: --force requires --replace` |
+| the source cannot be entered (check 0) | `tingle module install: <dir> is not readable; fix its permissions` |
+| the install root is not a folder (check 0) | `tingle module install: the install root <root> is not a directory; nothing was changed` |
+| the temporary folder cannot be created or used | `tingle module install: could not create a temporary folder; nothing was changed`, or `tingle module install: could not use the temporary folder <dest>; nothing was changed` |
+| the copy into the snapshot fails | `tingle module install: could not copy <dir> into a temporary folder; nothing was changed` |
+| no `commands.json` (check 1) | `tingle module install: commands.json not found at the root of the module; add the command map` |
+| `commands.json` not a valid command map (check 1) | `tingle module install: commands.json: not a valid command map; fix commands.json in the module` |
+| `commands.json` declares no command (check 1) | `tingle module install: commands.json: declares no commands; fix commands.json in the module` |
+| a command with an empty `path` or `short_help` (check 1) | `tingle module install: commands.json: command '<cmd>' has no path; fix commands.json in the module`, or the same with `short_help` |
+| `commands.json` or `module.json` is a symlink (checks 1 and 2) | `tingle module install: commands.json is a symlink; a module may not ship symlinks`, or the same with `module.json` |
+| no `module.json` (check 2) | `tingle module install: module.json not found at the root of the module; add one with a string name` |
+| `module.json` does not parse or its root is not an object (check 2) | `tingle module install: module.json: not a JSON object; fix module.json in the module` |
+| `module.json` has no string `name` (check 2) | `tingle module install: module.json: name is missing or not a string; fix module.json in the module` |
+| a command name is invalid or a hub verb (check 2) | `tingle module install: commands.json: invalid or reserved command name '<cmd>'; fix commands.json in the module` |
+| a core map cannot be read (check 3, whose core names check 5 reuses) | `tingle module install: cannot read the core command map commands/<file>; run tingle update to repair it`, or, with no core map at all, `tingle module install: no core command map found in commands/; run tingle update to repair it` |
+| unsafe `path` (check 6) | `tingle module install: commands.json: unsafe path for '<cmd>'; every path must start with vendor/<name>/` |
+| referenced file missing or not a regular file (check 7) | `tingle module install: <file> (command '<cmd>') is missing or not a regular file; fix the module` |
+| referenced file not executable (check 7) | `tingle module install: <file> (command '<cmd>') is not executable; set its execute bit in the module` |
+| a symlink in the tree (check 8) | `tingle module install: <entry> is a symlink; a module may not ship symlinks` |
+| a reserved top-level entry (check 9) | `tingle module install: <entry> is a reserved name (.tingle-*); remove it from the module` |
+| a newline in a name (check 9) | `tingle module install: <entry> holds a newline in its name; rename it` |
+| drift guard, missing or corrupt record | the drift guard text, with the indented line `missing: .tingle-integrity.json` or `corrupt: .tingle-integrity.json` |
+| the lock cannot be taken for another reason | `tingle module install: could not take the lock <lock>; nothing was changed` |
+| a stale lock is cleared (warning, the run goes on) | `tingle module install: clearing stale lock <lock> (process <pid> is not running)`, with `unknown` for a missing or non-numeric pid |
+| the recovery step cannot repair a leftover | `tingle module install: could not restore vendor/.<name>.tingle-old to vendor/<name>; fix the permissions of vendor/ and retry`, `tingle module install: could not delete vendor/.<name>.tingle-old; fix its permissions and retry`, or `tingle module install: could not delete <entry>; fix its permissions and retry` (`<entry>` relative to the install root) |
+
+`<what failed>` in the write-step refusal is one of `could not create vendor/ or commands/vendor/`,
+`could not stage <name> into vendor/.<name>.tingle-new/` (step 2),
+`could not move vendor/<name>/ aside` (step 3),
+`could not move the new vendor/<name>/ into place` (step 4),
+`could not write commands/vendor/<name>.json` (step 5), or `interrupted` (INT
+or TERM during step 2). When the rollback itself fails, the line is
+`tingle module install: <what failed>; the rollback left <paths> behind; retry the install to clean it up`.
+
+Other refusals (the fetch step, the catalog) use the same prefix and the
+`<what>; <what to do>` shape; their wording is set in the spec that owns the
+step.
 
 - `install --path` prints the trust notice on stderr on every run, including
   under `--check`. Its exact text is in the
-  [trust notices](README.md#trust-notices) table.
+  [trust notices](README.md#trust-notices) table, with no
+  `tingle module install:` prefix. `module_install_main` prints it, right after
+  check 0 passes; `main.sh` does not
+  ([implementation note 4](install-guard.md#implementation-notes-394)).
 - Untrusted text (file names, metadata, catalog text) is printed with every
   control character replaced with `?` (see
   [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).

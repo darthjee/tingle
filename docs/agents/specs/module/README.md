@@ -1996,11 +1996,15 @@ protocol, the stale-lock rule and the rejected alternatives are in
 - **The lock** is `<root>/.tingle-update.lock/`, the lock `install/update.sh`
   already takes: an atomic `mkdir`, with the owner's pid in `pid`. Keeping the
   name means a `tingle update` from an already-released version also
-  serializes against module writes. The helper moves out of `update.sh` into a
-  shared library, so there is one copy of the protocol.
+  serializes against module writes. The helper lives in the shared library
+  `install/lock.sh` (`tingle_lock_take`, `tingle_lock_release`), which
+  [#394](https://github.com/darthjee/tingle/issues/394) moved out of
+  `update.sh`, so there is one copy of the protocol. `install/update.sh` and
+  `install/module.sh` each source it from their own folder.
 - **Who takes it:** `install` and `remove`, after the fetch step, check 0 and
-  the snapshot, and right before the
-  [recovery step](install-guard.md#recovery-step). They hold it through the
+  the snapshot. `install` takes it right before checks 1 and 2, which read the
+  target name that the [recovery step](install-guard.md#recovery-step) needs;
+  `remove` takes it right before the recovery step. They hold it through the
   rest of the guard chain and every write, and an EXIT trap releases it after
   any rollback. The fetch runs outside it, so a slow download never blocks
   anyone.
@@ -2012,14 +2016,32 @@ protocol, the stale-lock rule and the rejected alternatives are in
   for:
   `tingle module <install|remove>: another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed`,
   then `if no tingle operation is running, remove <lock> by hand`. The exit
-  status is 1 (see [Exit codes](#exit-codes)).
+  status is 1 (see [Exit codes](#exit-codes)). A live process of another user,
+  which `kill -0` cannot signal (`EPERM`, for example pid 1), counts as a
+  holder.
 - **`tingle update`'s busy message is generalized**, since the holder may now be
-  a module command:
-  `another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
-  plus the same hand-removal hint. Its stale-lock clearing moves to the atomic
-  rename of the shared helper. Both changes are made in `install/update.sh`, the
-  header of `install/installer.sh` and `docs/guides/update.md`, as part of the
-  code work of [#394](https://github.com/darthjee/tingle/issues/394).
+  a module command. It keeps the installer's own prefix and quoting:
+  `installer.sh: another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
+  then `installer.sh: if no tingle operation is running, remove '<lock>' by hand`.
+  When the lock cannot be taken for another reason, the text is
+  `installer.sh: could not take the lock '<lock>'; nothing was changed`; the
+  former separate "could not write the lock file" text is gone. Its stale-lock
+  clearing moves to the shared helper. Both changes are made in
+  `install/update.sh`, the header of `install/installer.sh` and
+  `docs/guides/update.md`, as part of
+  [#394](https://github.com/darthjee/tingle/issues/394).
+- **Stale-lock race.** The atomic rename to `<lock>.stale.<pid>` lets only one
+  clearer win the rename of a given folder, but on its own it cannot keep a
+  slow clearer from renaming, and deleting, a fresh lock that a faster clearer
+  took at the same path in between. So after its rename a clearer compares the
+  pid in the renamed folder with the pid it judged stale; on a mismatch it
+  puts the lock back and retries, then sees the live holder and refuses (see
+  [install-guard.md](install-guard.md#lock),
+  [M1](technical-checks.md#m1-install-guard-chain-tests-on-each-jq)).
+- **Installer helper list.** `install/installer.sh` checks for `lock.sh`
+  besides `manifest.sh`, `update.sh` and `verify.sh`, because `update.sh` now
+  sources it. `module.sh` stays out of the list (see
+  [Installer helper list](install-guard.md#installer-helper-list)).
 - **Mixed versions.** `tingle update` runs the *downloaded* release's
   `installer.sh`, so whenever module commands exist, the update code that runs
   already has the shared helper. A downgrade to a release from before modules
@@ -2427,13 +2449,18 @@ Re-hashing and path safety (`check` and the drift guard):
 
 - They always re-hash from disk. There is no cache and no size limit, so the
   cost is linear in the module's size. Files are hashed in batches: one hashing
-  process per module, not one per file. The semantics of `tingle_sha256` (full
-  SHA-256 in lowercase hex) are kept.
+  process per batch of up to 500 files (to stay under the argument-length
+  limit), not one per file, with a fallback to `tingle_sha256` per file when a
+  batch fails. The semantics of `tingle_sha256` (full SHA-256 in lowercase hex)
+  are kept.
 - The `files[].path` entries decide what is read, so they are validated before
   any file is opened. A path is **unsafe** when it is empty, is absolute, holds
-  a `..` component, or resolves through a symlinked directory outside
-  `vendor/<name>/`. One unsafe path makes the **whole record corrupt**, and
-  nothing outside `vendor/<name>/` is ever read.
+  a `..` component, holds a NUL or a newline, or goes through any symlinked
+  directory under `vendor/<name>/` (wherever it points: telling where it leads
+  would mean following it; see
+  [implementation note 8](install-guard.md#implementation-notes-394)). One
+  unsafe path makes the **whole record corrupt**, and nothing outside
+  `vendor/<name>/` is ever read.
 - Symlinks are never followed. A recorded path that is a symlink, a folder or
   unreadable is reported as changed (fail closed).
 - `--force` is a safety catch against lost edits, not a security boundary:
@@ -2441,9 +2468,10 @@ Re-hashing and path safety (`check` and the drift guard):
 - #381 does not change the record format: the drift guard, `check` and `show`
   only read it. The shared re-hash routine is
   [`module_rehash`](install-guard.md#the-re-hash-routine)
-  ([#387](https://github.com/darthjee/tingle/issues/387)); it is introduced by
-  [#395](https://github.com/darthjee/tingle/issues/395), which already hashes
-  files to write the record, and reused by #397 and #414.
+  ([#387](https://github.com/darthjee/tingle/issues/387)); it ships with
+  [#394](https://github.com/darthjee/tingle/issues/394), which writes the
+  record and whose drift guard (check 11) needs it, and is reused by #397 and
+  #414.
 
 #### Threats
 
@@ -3172,6 +3200,7 @@ In the table, "macOS" is macOS 26.3.1 arm64 (`/bin/bash` 3.2.57), "Debian" is
 | [D5: the stricter reader](technical-checks.md#d5-the-stricter-reader-against-todays-hub) | Debian: `jq` 1.5, 1.6, 1.7.1, 1.8.1, 1.8.2. macOS: `jq` 1.7.1-apple, 1.8.1. | PASS: row 5 was incomplete and is widened. |
 | [D20: glob characters in a file name](technical-checks.md#d20-glob-characters-in-a-vendor-file-name) | macOS (`jq` 1.8.1), Alpine and Debian (`jq` 1.6). Newline probe: macOS and Debian. | DEVIATION: row 20 is confirmed; a newline in a file name still splits in the sort (row 23). |
 | [L: the loader run](technical-checks.md#l-the-loader-run-393) ([#393](https://github.com/darthjee/tingle/issues/393)) | Debian 13 trixie (bash 5.2.37) and Alpine (bash 3.2.57), `linux/arm64`, `jq` 1.6, 1.7.1, 1.8.1, 1.8.2. macOS (`/bin/bash` 3.2.57): `jq` 1.7.1-apple, 1.8.1. | PASS: the implemented loader and the #388 reader rows pass everywhere; D3 reproduces on macOS and the hub fixes it; C1 replacement in an invalid file name depends on the locale. |
+| [M: the install guard chain run](technical-checks.md#m-the-install-guard-chain-run-394) ([#394](https://github.com/darthjee/tingle/issues/394)) | Debian (bash 5.2.37) and Alpine (bash 3.2.57), `linux/arm64`, `jq` 1.6, 1.7.1, 1.8.1, 1.8.2. macOS (`/bin/bash` 3.2.57): `jq` 1.7.1-apple. | PASS: 474 tests pass in every cell, with one expected failure that pinned a stale-lock race in the shared lock, fixed afterwards. |
 
 ## Deviations from #364
 
