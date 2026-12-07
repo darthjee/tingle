@@ -311,3 +311,39 @@ def module_driver(folder: Path, library: Path, cleanup=(), **request) -> Path:
     driver = Path(folder) / f"module_driver_{next(_DRIVER_COUNT)}.sh"
     driver.write_text("\n".join(lines) + "\n")
     return driver
+
+
+RECORD_NAME = ".tingle-integrity.json"
+
+
+def integrity_record(folder: Path, source="path", version=None, zip_sha256=None) -> dict:
+    """Return the integrity record (README "Integrity record") that matches ``folder``.
+
+    ``format: 1``, the origin fields, then one entry per regular file (the
+    record itself excluded, symlinks never followed) in ``LC_ALL=C`` order.
+    """
+    folder = Path(folder)
+    files = []
+    for current, _folders, names in os.walk(folder):
+        for name in names:
+            full = Path(current) / name
+            relative = str(full.relative_to(folder))
+            if relative == RECORD_NAME or full.is_symlink() or not full.is_file():
+                continue
+            digest = hashlib.sha256(full.read_bytes()).hexdigest()
+            files.append({"path": relative, "sha256": digest})
+    files.sort(key=lambda entry: entry["path"].encode())
+    return {
+        "format": 1,
+        "source": source,
+        "version": version,
+        "zip_sha256": zip_sha256,
+        "files": files,
+    }
+
+
+def write_record(folder: Path, **origin) -> Path:
+    """Write the matching integrity record into ``folder`` and return its path."""
+    path = Path(folder) / RECORD_NAME
+    path.write_text(json.dumps(integrity_record(folder, **origin)) + "\n")
+    return path
