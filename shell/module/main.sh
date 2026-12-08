@@ -115,15 +115,15 @@ install_help() {
     install_usage
     echo ""
     echo "Arguments:"
-    echo "    <name>         Install the module <name> from the catalog"
+    echo "    <name>           Install the module <name> from the catalog"
     echo "    <source>/<name>  Install <name> from the catalog of <source> only"
     echo ""
     echo "Options:"
-    echo "    --path <dir>  Install the module from the local directory <dir>"
-    echo "    --check       Dry run: print what would happen, write nothing"
-    echo "    --replace     Replace an installed module of the same name"
-    echo "    --force       With --replace: go ahead over local edits to the module"
-    echo "    --help        Print this help and exit"
+    echo "    --path <dir>     Install the module from the local directory <dir>"
+    echo "    --check          Dry run: print what would happen, write nothing"
+    echo "    --replace        Replace an installed module of the same name"
+    echo "    --force          With --replace: go ahead over local edits to the module"
+    echo "    --help           Print this help and exit"
 }
 
 list_usage() {

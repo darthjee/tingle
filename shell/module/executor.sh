@@ -42,12 +42,12 @@
 # refusal, owns the trap and the write lock, and exits 0 or 1.
 #
 # Install by name sources install/module.sh and install/sources.sh and calls
-# sources_install_by_name, which looks the name up in the catalog (refreshing
+# catalog_install, which looks the name up in the catalog (refreshing
 # once when there is none), runs the fetch step outside the lock and hands
 # the chosen tree to module_install_main with MODULE_ORIGIN set to the
 # entry's source. It exits 0 or 1.
 #
-# `refresh` sources install/sources.sh and calls sources_refresh_main, which
+# `refresh` sources install/sources.sh and calls catalog_refresh, which
 # fetches every source's index (or <source>'s) into sources/cache/ and
 # returns 0, or 1 when any source failed. It takes no lock.
 #
@@ -59,7 +59,7 @@
 # their own output and messages, take no lock and return 0 or 1.
 #
 # Exit status: module_install_main's (0 or 1) for install;
-# sources_refresh_main's (0 or 1) for refresh;
+# catalog_refresh's (0 or 1) for refresh;
 # module_remove_main's (0 or 1) for remove; the sources_*_main function's
 # (0 or 1) for source; list.sh's (0, or
 # 1 when the loader status cannot be read) for list; 2 on any other shape of
@@ -109,7 +109,7 @@ if [ "$1" = "refresh" ]; then
     esac
     # shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
     . "$INSTALL_ROOT/install/sources.sh"
-    sources_refresh_main "$INSTALL_ROOT" "${2:-}"
+    catalog_refresh "$INSTALL_ROOT" "${2:-}"
     exit $?
 fi
 
@@ -153,7 +153,7 @@ fi
 
 # The request globals, set only after sourcing, which declares them empty.
 # They are read by module_install_main (hence the SC2034 directive).
-# MODULE_ORIGIN is "path" here; in name mode sources_install_by_name sets it
+# MODULE_ORIGIN is "path" here; in name mode catalog_install sets it
 # (with the version and sha256) from the catalog entry.
 # shellcheck disable=SC2034
 {
@@ -168,7 +168,7 @@ fi
 
 if [ "$mode" = "name" ]; then
     MODULE_ORIGIN=""
-    sources_install_by_name "$INSTALL_ROOT" "$6" "$7"
+    catalog_install "$INSTALL_ROOT" "$6" "$7"
     exit $?
 fi
 
