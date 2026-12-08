@@ -512,7 +512,7 @@ sources_remove_main() {
 # The fixed curl options of an index fetch (catalog.md "Timeouts"). -q must
 # come first: it keeps the user's ~/.curlrc out. HTTPS only, redirects
 # included.
-CATALOG_INDEX_CURL_OPTS=(-q -fsSL --proto =https --proto-redir =https
+CATALOG_INDEX_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
     --connect-timeout 10 --max-time 30 --max-filesize 1048576)
 
 # catalog_read's results: "<source>=<cache file>" per readable cache file of
@@ -778,7 +778,7 @@ EOF_CATALOG_CANDIDATES
 
 # The fixed curl options of a zip download (catalog.md "Timeouts"): no total
 # limit, aborted only when it stalls.
-CATALOG_ZIP_CURL_OPTS=(-q -fsSL --proto =https --proto-redir =https
+CATALOG_ZIP_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
     --connect-timeout 10 --speed-limit 1024 --speed-time 30)
 
 # The fetch step's work folder, removed by catalog_fetch_cleanup until
@@ -878,11 +878,16 @@ EOF_CATALOG_ENTRY
         sources_sanitize "$prefix: $name: invalid catalog entry; run tingle module refresh" >&2
         return 1
     fi
-    MODULE_NAME="$name"
-    module_check_installed "$root" || return 1
-    MODULE_NAME=""
-    MODULE_HAS_MAP=""
-    MODULE_HAS_FOLDER=""
+    # MODULE_NAME is read by module_check_installed, which sets the
+    # MODULE_HAS_* globals; all three are reset for the guard chain.
+    # shellcheck disable=SC2034
+    {
+        MODULE_NAME="$name"
+        module_check_installed "$root" || return 1
+        MODULE_NAME=""
+        MODULE_HAS_MAP=""
+        MODULE_HAS_FOLDER=""
+    }
 
     # 3. The work folder, outside the install root, removed by this trap
     # until module_install_main's replaces it.
