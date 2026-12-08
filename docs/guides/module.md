@@ -1,6 +1,7 @@
 # `tingle module`
 
-Install, list and remove modules (extra commands) of tingle.
+Install, list and remove modules (extra commands) of tingle, and manage the
+sources modules are published from.
 
 ## What it does
 
@@ -16,14 +17,18 @@ ones: you run them as `tingle <command>`, they are listed in `tingle --help`
 under `Modules:`, and they complete with TAB (if you enabled bash completion
 with `tingle install`). No other step is needed.
 
-In this version, `tingle module` has three subcommands:
+In this version, `tingle module` has four subcommands:
 
 - [`tingle module install`](#tingle-module-install) installs a module; a
   module can only be installed from a local directory with `--path <dir>`;
 - [`tingle module list`](#tingle-module-list) shows the installed modules
   and reports anything that looks wrong with them. It changes nothing;
 - [`tingle module remove`](#tingle-module-remove) removes an installed
-  module, or cleans up what an interrupted install or removal left behind.
+  module, or cleans up what an interrupted install or removal left behind;
+- [`tingle module source`](#tingle-module-source) lists, adds and removes
+  the sources modules are published from. Sources are only recorded in this
+  version: installing a module by name from a source comes in a later
+  release.
 
 `tingle module --help` lists them:
 
@@ -31,6 +36,7 @@ In this version, `tingle module` has three subcommands:
     install    Install a module (extra commands) from a local directory
     list       List installed modules and report inconsistencies
     remove     Remove an installed module, or the leftovers of one
+    source     Manage the sources modules are installed from
 ```
 
 ## Trust: a module runs as you
@@ -726,6 +732,176 @@ tingle module remove: vendor/.<name>.tingle-trash/ was left behind; the next ins
 | Deleting the map, or renaming the folder, fails | 1 |
 | `--check` | the status the real run would have (0, 1, or 2), nothing deleted |
 
+## `tingle module source`
+
+A **source** is a place modules are published from: an address that serves an
+index of modules. `tingle module source` lists, adds and removes the sources
+your tingle knows about.
+
+In this version, sources are only recorded: nothing reads them yet. Fetching a
+source's index (`tingle module refresh`) and installing a module by name from
+it come in a later tingle release. Until then, modules are installed with
+[`tingle module install --path <dir>`](#tingle-module-install).
+
+### Usage
+
+```
+tingle module source list
+tingle module source add <name> <url>
+tingle module source remove <name>
+```
+
+`tingle module source --help` prints the three usage lines, and
+`tingle module source <verb> --help` prints the usage of that verb. As in the
+other subcommands, `--help` wins over everything else before `--`.
+
+None of these commands uses the network, and none of them reads or changes
+your installed modules (`vendor/` and `commands/vendor/`).
+
+### What a source is
+
+- **The default source**, named `default`, is maintained by tingle. It comes
+  with your tingle release and is pinned to it: its address points at the
+  module index of that exact release, so the modules it offers match the
+  tingle you run. `tingle update` moves it to the index of the new release.
+- **Sources you add** with `tingle module source add`. tingle does not
+  maintain, review or vouch for them (see
+  [Trust: a module runs as you](#trust-a-module-runs-as-you)).
+
+A source has a **name** and a **URL**:
+
+- the name follows the module name rules: lowercase letters, digits and `-`,
+  starting with a letter. `default` and `path` are reserved. A source may
+  have the same name as a module or a command;
+- the URL must start with `https://`, and must not hold a user name or
+  password (`https://user:token@…`), spaces or control characters. A query
+  string (`?…`) is allowed. Private sources that need a password or a token
+  are not supported.
+
+### `source list`
+
+```
+tingle module source list
+```
+
+Prints one line per source on stdout: its name, its URL, and when its index
+was last fetched (`never` until the source has been refreshed). The three
+columns are separated by a tab. `default` comes first, then the sources you
+added, in alphabetical (byte) order:
+
+```
+default	https://raw.githubusercontent.com/darthjee/tingle/1.0.0/sources/index/default.json	never
+team	https://example.com/tingle/index.json	never
+```
+
+Since `tingle module refresh` is not available yet, every source shows
+`never` in this version. Once it is, the last column shows the time of the
+last fetch in UTC, such as `2026-12-08T10:15:00Z`.
+
+With no source added, only `default` is listed. `list` changes nothing and
+exits 0, even when it skips a broken source file (see
+[Editing source files by hand](#editing-source-files-by-hand)).
+
+### `source add`
+
+```
+tingle module source add team https://example.com/tingle/index.json
+```
+
+Records the source `team`. On success, it prints the trust notice, then a
+hint, on stderr:
+
+```
+team is not maintained by tingle; installing from it means trusting it to run code as you.
+Run 'tingle module refresh team' to fetch its index.
+```
+
+The notice is printed once, when the source is added. Like the `--path`
+notice, it is not a question: there is no confirmation prompt.
+
+- `add` does not check the URL: it never connects to it, so it works offline
+  and cannot tell whether the address serves an index. A wrong address shows
+  up only when the source is refreshed.
+- The hint names `tingle module refresh`, which comes in a later tingle
+  release. Until then, an added source is recorded but not used.
+- There is no `--replace`: to change a source's URL, remove the source, then
+  add it again.
+
+`add` is refused, with exit 1, and writes nothing when:
+
+| Refusal | What to do |
+|---|---|
+| `tingle module source add: invalid source name '<name>'` | Use lowercase letters, digits and `-`, starting with a letter. |
+| `tingle module source add: '<name>' is a reserved source name` | `default` and `path` are taken; pick another name. |
+| `tingle module source add: invalid URL '<url>': it must start with https:// and hold no credentials, spaces or control characters` | Use an `https://` address with no `user:password@` part. |
+| `tingle module source add: source '<name>' already exists; remove it first` | Run `tingle module source remove <name>`, then add it again. |
+
+If tingle cannot create or write its `sources/vendor/` folder, `add` also
+exits 1 and leaves nothing behind; fix the permissions of the tingle folder.
+
+### `source remove`
+
+```
+tingle module source remove team
+```
+
+```
+Removed source 'team'.
+```
+
+Removes the source and its fetched index, if any. **Modules you installed
+from it are kept**: they stay installed and keep working. Remove them with
+[`tingle module remove`](#tingle-module-remove) if you no longer want them.
+
+`remove` is refused, with exit 1, when:
+
+| Refusal | What to do |
+|---|---|
+| `tingle module source remove: the default source cannot be removed` | The default source cannot be removed or switched off. |
+| `tingle module source remove: unknown source '<name>'` | Check the name with `tingle module source list`. |
+
+`remove` also removes a source whose file is broken, so you can clean it up
+without editing files by hand.
+
+### Editing source files by hand
+
+tingle keeps the default source in `sources/default.json` and each source you
+added in `sources/vendor/<name>.json`, in the tingle folder. Prefer
+`source add` and `source remove` to editing them:
+
+- **`sources/default.json` belongs to the release.** `tingle update` replaces
+  it, so a hand edit is lost at the next update. If it is missing or broken,
+  `tingle module source list` warns about it on stderr, and the other sources
+  still work:
+
+  ```
+  tingle module: warning: the default source is missing or invalid; run 'tingle update' to restore it
+  ```
+
+  A git checkout of tingle has no `sources/default.json` (the release build
+  writes it), so this warning is expected there.
+- **A broken file in `sources/vendor/` is skipped with a warning** on stderr
+  by `tingle module source list`, and the other sources still work:
+
+  ```
+  tingle module: warning: ignoring source '<name>': <reason>
+  ```
+
+  `<reason>` is one of `invalid name`, `reserved name`, `not a JSON object`,
+  `unknown format` or `invalid url`. Fix the file, or remove the source with
+  `tingle module source remove <name>`.
+- `tingle update` never touches `sources/vendor/`: the sources you added are
+  kept.
+
+### Exit status
+
+| Result | Status |
+|---|---|
+| `list`, `add` or `remove` succeeded (`list` also when it skipped a broken source) | 0 |
+| `--help` | 0, help on stdout |
+| A refusal of `add` or `remove` (see the tables above) | 1, nothing written |
+| Usage error: no verb, an unknown verb, a missing or extra argument, or an unknown option | 2, message and usage on stderr |
+
 ## Examples
 
 ```bash
@@ -758,6 +934,15 @@ tingle module remove --force my-module
 
 # Clean up an orphan folder or the leftovers of an interrupted install.
 tingle module remove lone
+
+# List the sources modules are published from.
+tingle module source list
+
+# Add a source (it is recorded; nothing is fetched).
+tingle module source add team https://example.com/tingle/index.json
+
+# Remove a source; the modules installed from it are kept.
+tingle module source remove team
 ```
 
 ## Notes
@@ -765,5 +950,8 @@ tingle module remove lone
 - Module files are never part of the tingle release: `tingle update` leaves
   them in place. In a git checkout of tingle, `vendor/` and `commands/vendor/`
   are git-ignored.
+- The sources you added (`sources/vendor/`) are not part of the release
+  either: `tingle update` keeps them, and replaces only the default source.
+  In a git checkout of tingle, `sources/vendor/` is git-ignored.
 - A module cannot take over a built-in command: tingle's own commands always
   win.
