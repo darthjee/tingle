@@ -9,6 +9,7 @@ Every test runs on both lanes.
 """
 
 import json
+import shutil
 
 import pytest
 
@@ -181,7 +182,9 @@ def test_url_rules(lib, url, valid):
 
 
 @pytest.mark.parametrize("url, valid", URLS.values(), ids=URLS.keys())
-def test_source_file_url_follows_the_same_rules(read_sources, vendor_source, default_source, url, valid):
+def test_source_file_url_follows_the_same_rules(
+    read_sources, vendor_source, default_source, url, valid
+):
     """The jq check of a source file's ``url`` mirrors ``sources_url_is_valid``."""
     default_source(source(DEFAULT_URL))
     vendor_source("extra", source(url))
@@ -300,7 +303,9 @@ def test_without_vendor_folder_only_default_is_listed(tingle_env, read_sources, 
 
 
 def test_without_any_sources_folder(tingle_env, read_sources):
-    """A dev checkout: no ``sources/`` at all gives the missing-default warning only."""
+    """No ``sources/`` at all (an older install) gives the missing-default warning only."""
+    shutil.rmtree(tingle_env.root / "sources", ignore_errors=True)
+
     result = read_sources()
 
     assert result.stdout == ""
@@ -326,6 +331,15 @@ def test_missing_or_invalid_default_warns_and_others_still_work(
     result = read_sources()
 
     assert result.stdout == "extra\thttps://example.com/index.json\n"
+    assert result.stderr == DEFAULT_WARNING + "\n"
+
+
+def test_without_default_source_file(tingle_env, read_sources):
+    """A dev checkout: ``sources/index/`` but no generated ``sources/default.json``."""
+    result = read_sources()
+
+    assert (tingle_env.root / "sources" / "index" / "default.json").is_file()
+    assert result.stdout == ""
     assert result.stderr == DEFAULT_WARNING + "\n"
 
 

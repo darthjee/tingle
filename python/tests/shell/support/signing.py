@@ -96,13 +96,19 @@ def sign(path: Path, key: Key, namespace: str = NAMESPACE) -> Path:
     return sig
 
 
+def default_source(version: str) -> bytes:
+    """Return ``sources/default.json`` as ``release_cli.sh build`` generates it for ``version``."""
+    url = f"https://raw.githubusercontent.com/darthjee/tingle/{version}/sources/index/default.json"
+    return f'{{ "format": 1, "url": "{url}" }}\n'.encode()
+
+
 def build_zip(tree: Path, dest: Path, version: str | None, key_line: str | None) -> None:
     """Build a release zip of ``tree`` at ``dest``.
 
-    ``version`` is written to ``VERSION`` (None: no ``VERSION``, like a
-    pre-signing release); ``key_line`` replaces ``install/release_key.pub``
-    (None: the zip ships no key). File modes are kept, so scripts stay
-    executable.
+    ``version`` is written to ``VERSION`` and pins the generated
+    ``sources/default.json`` (None: neither file, like a pre-signing
+    release); ``key_line`` replaces ``install/release_key.pub`` (None: the
+    zip ships no key). File modes are kept, so scripts stay executable.
     """
     files: dict[str, tuple[bytes, zipfile.ZipInfo | None]] = {}
     for path in sorted(tree.rglob("*")):
@@ -114,6 +120,7 @@ def build_zip(tree: Path, dest: Path, version: str | None, key_line: str | None)
         files["install/release_key.pub"] = (f"{key_line}\n".encode(), None)
     if version is not None:
         files["VERSION"] = (f"{version}\n".encode(), None)
+        files["sources/default.json"] = (default_source(version), None)
     manifest = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, (data, _) in sorted(files.items())
     )

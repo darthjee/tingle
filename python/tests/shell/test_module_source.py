@@ -7,6 +7,7 @@ catalog (#401) writes them. Every test runs on both lanes.
 """
 
 import json
+import shutil
 
 import pytest
 
@@ -26,8 +27,10 @@ REMOVE = "tingle module source remove: "
 def added(name: str) -> list[str]:
     """Return the stderr lines of a successful ``source add``: the notice, then the hint."""
     return [
-        f"{name} is not maintained by tingle; installing from it means trusting it "
-        "to run code as you.",
+        (
+            f"{name} is not maintained by tingle; installing from it means trusting it "
+            "to run code as you."
+        ),
         f"Run 'tingle module refresh {name}' to fetch its index.",
     ]
 
@@ -145,7 +148,9 @@ def test_list_without_vendor_folder_shows_only_default(source, default_source, v
 
 def test_list_prints_fetched_at_from_the_cache(source, default_source, vendor_source, cache_file):
     vendor_source("team")
-    cache_file("team", {"format": 1, "url": URL, "fetched_at": "2026-12-08T10:15:00Z", "modules": []})
+    cache_file(
+        "team", {"format": 1, "url": URL, "fetched_at": "2026-12-08T10:15:00Z", "modules": []}
+    )
     cache_file("default", {"fetched_at": "2026-12-01T00:00:00Z"})
 
     result = source("list")
@@ -153,8 +158,7 @@ def test_list_prints_fetched_at_from_the_cache(source, default_source, vendor_so
     assert result.code == 0
     assert result.stderr == ""
     assert result.stdout == (
-        f"default\t{DEFAULT_URL}\t2026-12-01T00:00:00Z\n"
-        f"team\t{URL}\t2026-12-08T10:15:00Z\n"
+        f"default\t{DEFAULT_URL}\t2026-12-01T00:00:00Z\nteam\t{URL}\t2026-12-08T10:15:00Z\n"
     )
 
 
@@ -297,8 +301,19 @@ def test_add_accepts_any_name_of_the_pattern(source, vendor_dir, name):
     assert (vendor_dir / f"{name}.json").is_file()
 
 
+def test_add_creates_the_vendor_folder_when_missing(source, vendor_dir):
+    assert vendor_dir.parent.is_dir()
+    assert not vendor_dir.exists()
+
+    result = source("add", "team", URL)
+
+    assert result.code == 0, result.stderr
+    assert (vendor_dir / "team.json").is_file()
+
+
 def test_add_creates_the_sources_folder_when_missing(source, sources_dir):
-    assert not sources_dir.exists()
+    """An install without ``sources/`` at all (an older release) gets both folders."""
+    shutil.rmtree(sources_dir)
 
     result = source("add", "team", URL)
 
@@ -388,7 +403,9 @@ def test_add_refuses_an_existing_name(tingle_env, source, vendor_source, existin
 
     result = source("add", "team", URL)
 
-    assert_refused(result, f"{ADD}source 'team' already exists; remove it first", tingle_env.root, before)
+    assert_refused(
+        result, f"{ADD}source 'team' already exists; remove it first", tingle_env.root, before
+    )
 
 
 def test_add_refuses_an_existing_folder_or_symlink(tingle_env, source, vendor_dir):
@@ -408,7 +425,9 @@ def test_add_refuses_an_existing_folder_or_symlink(tingle_env, source, vendor_di
     "name, url, message",
     [
         pytest.param("Bad", "http://x", "invalid source name 'Bad'", id="name-before-url"),
-        pytest.param("path", "http://x", "'path' is a reserved source name", id="reserved-before-url"),
+        pytest.param(
+            "path", "http://x", "'path' is a reserved source name", id="reserved-before-url"
+        ),
         pytest.param(
             "team",
             "http://x",
@@ -442,8 +461,9 @@ def test_add_with_unwritable_vendor_folder_leaves_nothing(tingle_env, source, ve
     assert_refused(result, WRITE_FAILURE, tingle_env.root, before)
 
 
-def test_add_with_unwritable_sources_folder_leaves_nothing(tingle_env, source, sources_dir, non_root):
-    sources_dir.mkdir()
+def test_add_with_unwritable_sources_folder_leaves_nothing(
+    tingle_env, source, sources_dir, non_root
+):
     sources_dir.chmod(0o555)
     before = tree_state(tingle_env.root)
 
@@ -577,7 +597,8 @@ def test_remove_refuses_an_unknown_name(
     assert_refused(result, f"{REMOVE}unknown source '{shown}'", tingle_env.root, before)
 
 
-def test_remove_without_sources_folder_is_unknown(tingle_env, source):
+def test_remove_without_sources_folder_is_unknown(tingle_env, source, sources_dir):
+    shutil.rmtree(sources_dir)
     before = tree_state(tingle_env.root)
 
     result = source("remove", "team")
