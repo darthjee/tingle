@@ -42,8 +42,9 @@ is not part of these specs (see [Core split](#core-split)).
 
 Distribution is answered by [catalog.md](catalog.md)
 ([#369](https://github.com/darthjee/tingle/issues/369)): apt-like sources and a
-local catalog. The format of the sources and of their index belongs to
-[#400](https://github.com/darthjee/tingle/issues/400).
+local catalog. The format of the sources and of their index is specified in
+[sources.md](sources.md)
+([#400](https://github.com/darthjee/tingle/issues/400)).
 
 Out of scope: signing (deferred, #372) and runtime dependency management.
 Enabling and disabling a module without removing it is explicitly deferred by
@@ -134,8 +135,8 @@ loader cost, and the release zip gets smaller.
   fires. Rejected: the boundary is already clear, and recording it now lets
   the specs state it as normative text.
 - **Split now, as part of the groundwork**: rejected because it depends on
-  unresolved work (the [#400](https://github.com/darthjee/tingle/issues/400)
-  catalog format, a migration path for existing users) and on the self-contained
+  work not yet done (the catalog, [#401](https://github.com/darthjee/tingle/issues/401),
+  and a migration path for existing users) and on the self-contained
   bundling rule ([#373](https://github.com/darthjee/tingle/issues/373)), which
   would force `code_check` and `kube` to bundle `python/common`.
 
@@ -148,6 +149,7 @@ loader cost, and the release zip gets smaller.
 | [module-list.md](module-list.md) | `tingle module list` | [#396](https://github.com/darthjee/tingle/issues/396) | The installed modules and their commands (with no `module.json` metadata), and the inconsistencies it flags. |
 | [module-install.md](module-install.md) | `tingle module install` | [#395](https://github.com/darthjee/tingle/issues/395) | Installing a module from a local directory (`--path`), and the `tingle module` command registration. |
 | [module-remove.md](module-remove.md) | `tingle module remove` | [#397](https://github.com/darthjee/tingle/issues/397) | Removing a module, map first, including orphan halves. |
+| [sources.md](sources.md) | Sources | to be spawned under #364 | The source files, the index format (one version per module), the default source pinned to the release tag, the ambiguous-name rule, and `tingle module source list\|add\|remove`. |
 | [catalog.md](catalog.md) | Local catalog and install by name | [#401](https://github.com/darthjee/tingle/issues/401) | `tingle module refresh`, the cached catalog, install by name and the fetch step. |
 
 `tingle module check` and `tingle module show` have no spec file of their own:
@@ -176,11 +178,15 @@ The implementation sub-issues then merge in this order, one per feature:
 5. [`tingle module remove`](module-remove.md)
    ([#397](https://github.com/darthjee/tingle/issues/397)).
 
-The [catalog](catalog.md) implementation
-([#401](https://github.com/darthjee/tingle/issues/401)) merges after
+The [sources](sources.md) implementation (the implementation sub-issue to be
+spawned under #364) merges after
 [`tingle module install`](module-install.md)
-([#395](https://github.com/darthjee/tingle/issues/395)). It stands outside the
-numbered chain: it needs neither `list` nor `remove`, and they do not need it.
+([#395](https://github.com/darthjee/tingle/issues/395)). The
+[catalog](catalog.md) implementation
+([#401](https://github.com/darthjee/tingle/issues/401)) merges after it, since
+the catalog reads the sources and shares their index validation. Both stand
+outside the numbered chain: they need neither `list` nor `remove`, and they do
+not need them.
 
 [`tingle module check`](#tingle-module-check)
 ([#414](https://github.com/darthjee/tingle/issues/414)) merges after
@@ -188,7 +194,8 @@ numbered chain: it needs neither `list` nor `remove`, and they do not need it.
 ([#395](https://github.com/darthjee/tingle/issues/395)), which introduces the
 shared re-hash routine. [`tingle module show`](#tingle-module-show)
 ([#415](https://github.com/darthjee/tingle/issues/415)) merges after #395 and
-after the catalog implementation (#401). Both stand outside the numbered chain.
+after the sources and catalog implementations (#401). Both stand outside the
+numbered chain.
 
 The compatibility sub-issue
 ([#424](https://github.com/darthjee/tingle/issues/424), see
@@ -203,7 +210,8 @@ module-capable release has the check.
 
 The cleanup sub-issue
 ([#398](https://github.com/darthjee/tingle/issues/398)) comes after the fifth,
-after the catalog implementation, and after #414, #415, #424 and #452.
+after the sources and catalog implementations, and after #414, #415, #424 and
+#452.
 
 ### Shared work
 
@@ -256,12 +264,13 @@ test list runs in it; the harness sub-issue depends only on
 | 3. `tingle module install` (#395) | #394; #421; #381; Integrity (#370); Install source and the meaning of "installed" (#385); CLI surface details (#389) |
 | 4. `tingle module list` (#396) | #395; #421; #381; #378; Integrity (#370); Metadata (#391); `list`/`remove` consistency (#390); CLI surface details (#389) |
 | 5. `tingle module remove` (#397) | #396; #421; #381; `list`/`remove` consistency (#390); CLI surface details (#389) |
-| Catalog (#401) | #395; #421; sources list and index format (#400, spec and implementation) |
+| Sources (to be spawned under #364) | #395; #421 |
+| Catalog (#401) | #395; #421; the sources implementation (to be spawned under #364) |
 | `tingle module check` (#414) | #395; #421; #381; CLI surface details (#389) |
-| `tingle module show` (#415) | #395; #401; #421; #381; #378; Metadata (#391); sources list and index format (#400); CLI surface details (#389) |
+| `tingle module show` (#415) | #395; #401; #421; #381; #378; Metadata (#391); the sources implementation (to be spawned under #364); CLI surface details (#389) |
 | Compatibility (#424) | #394; #396; #421; Metadata (#391, the schema must accept the key); #415 for its `show` part |
 | Release guard (#452) | #421 |
-| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the catalog implementation (#401); #414; #415; #424; #452 |
+| Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the sources implementation (to be spawned under #364); the catalog implementation (#401); #414; #415; #424; #452 |
 
 [Integrity](#integrity) (#370) is resolved and is an input of sub-issues 2 to 4:
 the integrity record must ship with the first `install` (#395), so that
@@ -314,7 +323,11 @@ tingle/                        install root
 │       └── <name>.json
 ├── shell/  python/  node/     core code (release)
 ├── sources/
-│   ├── default.json           default sources (release)
+│   ├── default.json           the default source (release), pointing at the
+│   │                          tag-pinned URL of index/default.json
+│   ├── index/
+│   │   └── default.json       the default index (in the repository; fetched,
+│   │                          never read from disk)
 │   ├── vendor/                added sources (user)
 │   │   └── <name>.json
 │   └── cache/                 cached indexes (user)
@@ -357,7 +370,8 @@ chooses inside a module zip
 | Core registry | `commands/*.json` | the release |
 | Vendor registry | `commands/vendor/<name>.json` | the user |
 | Vendor code | `vendor/<name>/` | the user |
-| Default sources | `sources/default.json` | the release |
+| Default source | `sources/default.json` | the release |
+| Default index | `sources/index/default.json` | the repository, fetched through the tag-pinned URL in `sources/default.json` |
 | Added sources | `sources/vendor/<name>.json` | the user |
 | Catalog cache | `sources/cache/<source>.json` | the user |
 
@@ -402,7 +416,10 @@ chooses inside a module zip
   through a short-lived `<root>/.tingle-update.lock.stale.<pid>/`.
 - `sources/` is owned by the `shell` agent. In its paths, `<name>` and
   `<source>` are source names, not module names. See
-  [catalog.md](catalog.md#layout).
+  [catalog.md](catalog.md#layout) and [sources.md](sources.md#source-files).
+- `sources/default.json` points at `sources/index/default.json` through a raw
+  URL pinned to the release tag (see
+  [Default source](sources.md#default-source)).
 
 Bundled libraries live inside `vendor/<name>/`; nothing a module needs lives
 outside it (see [Runtime dependencies](#runtime-dependencies)).
@@ -508,9 +525,12 @@ A **mismatch** between the two is **not a finding**: authors may forget to bump
   the catalog) is **explicitly deferred** by
   [#378](https://github.com/darthjee/tingle/issues/378). `show` prints the
   installed version next to the catalog entry for the name, so a user can
-  compare the two by hand. A `list` update flag depends on whether an index
-  lists one version of a module or several
-  ([#400](https://github.com/darthjee/tingle/issues/400)).
+  compare the two by hand. A `list` update flag is now unblocked: an index
+  lists one version per module
+  ([Index versions](sources.md#index-versions),
+  [#400](https://github.com/darthjee/tingle/issues/400)), so "an update
+  exists" means the index `version` differs from the recorded `version`. It
+  stays deferred.
 - **tingle's own version** is not part of this: a core `tingle --version` is
   tracked by [#428](https://github.com/darthjee/tingle/issues/428).
 
@@ -571,10 +591,12 @@ A module may declare the minimum tingle version it needs
   schema; #376 fixes only the name, format and semantics of
   `min_tingle_version`. [#391](https://github.com/darthjee/tingle/issues/391)
   adopted this constraint (see [Module metadata](#module-metadata)).
-- Whether a catalog index entry repeats `min_tingle_version`, so that
-  `install <name>` can choose the newest compatible version without fetching,
-  is an input to [#400](https://github.com/darthjee/tingle/issues/400). The
-  authoritative check is always on the fetched `module.json`.
+- A catalog index entry does not repeat `min_tingle_version`: in `format: 1`
+  an index lists one version per module
+  ([Index versions](sources.md#index-versions)), so `install <name>` has no
+  version to choose between. A later format that allows several versions per
+  name may add it as an optional field. The authoritative check is always on
+  the fetched `module.json`.
 
 Implementation: [#424](https://github.com/darthjee/tingle/issues/424).
 
@@ -641,8 +663,8 @@ paths, instead of relying only on the allowlist and on `.gitignore`.
   `git add -f`, so a force-tracked map under `commands/vendor/` would
   otherwise ship to every user and be loaded as a module. The guard also keeps
   user-installed modules and source caches, which may later hold
-  authenticated content (see
-  [#400](https://github.com/darthjee/tingle/issues/400)), out of a public
+  authenticated content (private sources are deferred, see
+  [sources.md → Private sources](sources.md#private-sources)), out of a public
   release.
 - The guard enforces mechanically the rule that a core command is never moved
   to `vendor/` (see [Core split](#core-split)).
@@ -1230,10 +1252,9 @@ The alternatives considered for a module's minimum tingle version
 - **Chosen:** an optional, minimum-only `min_tingle_version` in `module.json`,
   checked by the install guard chain (check 2a) and reported by `list`.
 
-Whether an index entry also repeats `min_tingle_version`, so that
-`install <name>` can choose the newest compatible version without fetching, is
-left to the "Index versions" question of
-[#400](https://github.com/darthjee/tingle/issues/400).
+An index entry does not repeat `min_tingle_version`: an index lists one version
+per module ([Index versions](sources.md#index-versions)), so there is no
+compatible version to choose between.
 
 #### Version visibility alternatives
 
@@ -1899,7 +1920,7 @@ tingle module remove  [--check] [--force] <name>
 tingle module check [<name>...]
 tingle module show <name> | <source>/<name>
 tingle module refresh [<source>]          # catalog.md, #401
-tingle module source list|add|remove      # #400
+tingle module source list|add|remove      # sources.md
 ```
 
 | Subcommand | Spec | Implementation |
@@ -1910,7 +1931,7 @@ tingle module source list|add|remove      # #400
 | `check` | [below](#tingle-module-check) | [#414](https://github.com/darthjee/tingle/issues/414) |
 | `show` | [below](#tingle-module-show) | [#415](https://github.com/darthjee/tingle/issues/415) |
 | `refresh` | [catalog.md](catalog.md) | [#401](https://github.com/darthjee/tingle/issues/401) |
-| `source …` | [#400](https://github.com/darthjee/tingle/issues/400) | [#400](https://github.com/darthjee/tingle/issues/400) |
+| `source …` | [sources.md](sources.md) | the implementation sub-issue (to be spawned under #364) |
 
 ### Flag syntax
 
@@ -2000,12 +2021,14 @@ words are inspected, there is no strict parsing, and the exit status is always
   which excludes `.tingle-*` staging entries and any control character, and the
   list is sorted with `LC_ALL=C`. No file is read or parsed.
 - An absent `commands/vendor/` or `vendor/` offers no names and prints no error.
+- **`source`:** the `source` verb and its `list|add|remove` subverbs are
+  offered ([sources.md → Completion](sources.md#completion)). Nothing is
+  offered after a `source` subverb.
 - **Deferred:** catalog names for `install` and `show`, and source names for
-  `refresh`, are explicitly deferred. The catalog and source formats belong to
-  [#400](https://github.com/darthjee/tingle/issues/400) and
-  [#401](https://github.com/darthjee/tingle/issues/401), and the existing rule
-  that completion never reads `sources/` or the cache stands. #400 and #401 may
-  extend `completion.sh` when they land.
+  `refresh` and `source remove`, are explicitly deferred, because the existing
+  rule that completion never reads `sources/` or the cache stands (see
+  [sources.md → Deferred](sources.md#deferred) and
+  [#401](https://github.com/darthjee/tingle/issues/401)).
 - `--help` is not offered, as in `linux`'s completion.
 - Completion only globs two folders: no `jq`, no hashing, no lock, no network,
   no catalog or `sources/` read, and no module code run. It stays within the
@@ -2298,7 +2321,7 @@ feature spec file of its own: this section is its spec. It replaces `show` in
   name when one exists.
   - Origin is a source: it shows that source's catalog entry.
   - Origin is `path`: it shows the catalog entries for the name under the
-    ambiguity rule of [#400](https://github.com/darthjee/tingle/issues/400),
+    [ambiguity rule](sources.md#ambiguous-names),
     labelled as not the installed origin.
 - **Not installed but in the local catalog:** the catalog entry only.
 - **Neither:** refused, status 1. `<source>/<name>` narrows the catalog lookup.
@@ -2472,7 +2495,8 @@ a larger command surface in the first version. The steps are in
 
 Chosen: `list`, `install [--check] [--replace [--force]]`,
 `remove [--check] [--force]`, `check [<name>...]` and `show <name>`, alongside
-`refresh` and `source …` from #400 and #401.
+`refresh` and `source …` from [catalog.md](catalog.md) (#401) and
+[sources.md](sources.md).
 
 Rejected as a whole:
 
@@ -2556,9 +2580,10 @@ Sources, which [install by name](catalog.md) relies on, are trusted as well:
   [Runtime dependencies](#runtime-dependencies)), so the zip `sha256`
   ([#369](https://github.com/darthjee/tingle/issues/369)) covers every byte a
   module runs, and no PyPI or npm is in the trust chain.
-- An ambiguity rule that refuses a bare name unless it is written
-  `<source>/<name>` (#400) also stops an added source from silently taking the
-  place of a module in the default source.
+- The [ambiguity rule](sources.md#ambiguous-names), which refuses a bare name
+  offered by several sources unless it is written `<source>/<name>`, also stops
+  an added source from silently taking the place of a module in the default
+  source.
 - Accepted limitations while signing is deferred
   ([#372](https://github.com/darthjee/tingle/issues/372); prerequisite
   [#412](https://github.com/darthjee/tingle/issues/412); see
@@ -2590,7 +2615,8 @@ module trustworthy.
 #### No mutable versions
 
 - An index `version` must be an exact version. The pattern that excludes
-  non-versions is [required of #400](catalog.md#requirements-on-400).
+  non-versions is the SemVer 2.0.0
+  [version grammar](sources.md#version-grammar).
 - `latest`, in any casing, is never valid, neither as a version nor as a version
   pin, and `@latest` is not a reserved syntax. "Newest" means whatever the
   current index lists.
@@ -2634,8 +2660,8 @@ came from and which files were installed.
 | `zip_sha256` | The index `sha256` of the installed zip, in lowercase. `null` when `source` is `path`. |
 | `files` | One entry for every regular file of the accepted tree. |
 
-The field names are internal to tingle and are not part of the index format of
-#400. The rules for `files`:
+The field names are internal to tingle and are not part of the
+[index format](sources.md#index-format). The rules for `files`:
 
 - `path` is relative to `vendor/<name>/`, which is the same as relative to the
   tree the guard chain accepted (the snapshot of a `--path` source, or the tree
@@ -2659,8 +2685,8 @@ Versioning:
   record after a downgrade: failing closed, its `install --replace` needs
   `--force`.
 - `format: 1` fixes SHA-256, and there is no algorithm negotiation. Changing the
-  algorithm bumps the record `format` and the major `format` of the index
-  (#400).
+  algorithm bumps the record `format` and the `format` of the
+  [index](sources.md#index-format).
 
 Who reads it:
 
@@ -2774,14 +2800,14 @@ field) are not adopted. Key management and a signed serial belong to #412.
 2. A signature file hosted next to a module zip or an index is never fetched and
    is ignored, like the `.sha256` sidecar.
 3. A `signature` field in an index, top-level or per entry, has no meaning to
-   tingle. Whether it is accepted follows the rule of
-   [#400](https://github.com/darthjee/tingle/issues/400) for unknown fields.
+   tingle. It is accepted and ignored, like any unknown field (see
+   [Index format](sources.md#index-format)).
 4. The guide (`docs/guides/module.md`) states that tingle verifies no
    signatures, including for the default source.
 
 **Forward compatibility.** A future signature is expected to be detached from
 the index (for example `<index>.sig`), so deferring signing constrains neither
-the index format (#400) nor older tingle versions.
+the [index format](sources.md#index-format) nor older tingle versions.
 
 **Note (non-normative):** top-level `.tingle-*` names in `vendor/<name>/` are
 already reserved for tingle, so a future tingle-written signature record needs
@@ -2821,11 +2847,12 @@ maintained by the tingle author, living in that repository. Changes to them
 review, not a separate curation step: they get exactly the review that core
 tingle code gets, with no module-specific checklist (one may be added later if
 needed). Third-party modules go through their own sources, apt-style: anyone
-can publish a source, and a user adds it with `tingle module source add`
-([#400](https://github.com/darthjee/tingle/issues/400)). Each source operator
-sets their own curation policy, and trusting it is the user's choice. The
-source and index formats, the exact path or URL and how the index is served
-belong to #400.
+can publish a source, and a user adds it with
+[`tingle module source add`](sources.md#source-add-name-url). Each source
+operator sets their own curation policy, and trusting it is the user's choice.
+The default index lives at `sources/index/default.json` in the repository and
+is fetched through a raw URL pinned to the release tag (see
+[Default source](sources.md#default-source)).
 
 Opening the default source to outside modules is **explicitly deferred**
 ([#371](https://github.com/darthjee/tingle/issues/371)), not ruled out. The
@@ -2874,9 +2901,9 @@ These are review rules, not install checks: tingle's code checks none of them.
 
 **Released with tingle.** Default-source modules follow tingle's release
 process: when the author publishes, their zips are built and pinned by `sha256`
-in the default index. The mechanism belongs to
-[#400](https://github.com/darthjee/tingle/issues/400) (index format); what the
-pinned hash guarantees is set under [Integrity](#integrity).
+in the default index. The mechanism is the
+[release mechanism](sources.md#release-mechanism) of the default source; what
+the pinned hash guarantees is set under [Integrity](#integrity).
 
 Curation does not depend on signing. While signing is deferred
 ([#372](https://github.com/darthjee/tingle/issues/372),
@@ -2928,8 +2955,7 @@ missing from the cache still produces no finding.
   today: the default source holds no modules yet.
 
 A user-added source offering a name that the default source also offers is not
-a curation matter: the ambiguity rule of
-[#400](https://github.com/darthjee/tingle/issues/400) owns it.
+a curation matter: the [ambiguity rule](sources.md#ambiguous-names) owns it.
 
 **Origin record.** Tingle records each module's origin at install: `default`,
 `<source name>` or `path`. The origin is stored as the `source` field of the
@@ -2951,7 +2977,7 @@ being added, or the `--path` directory.
 
 | When | How often | stderr line |
 |---|---|---|
-| `tingle module source add` ([#400](https://github.com/darthjee/tingle/issues/400)) | once, when the source is added | `<source or path> is not maintained by tingle; installing from it means trusting it to run code as you.` |
+| [`tingle module source add`](sources.md#source-add-name-url) | once, when the source is added | `<source or path> is not maintained by tingle; installing from it means trusting it to run code as you.` |
 | [`tingle module install --path`](module-install.md) | every run | `<source or path> is not maintained by tingle; installing from it means trusting it to run code as you.` |
 
 Installing from the default source, or from a source the user already added,
@@ -2974,8 +3000,6 @@ images a module may use.
   together with the declaration itself, which
   [#374](https://github.com/darthjee/tingle/issues/374) deferred (it would be
   added as an optional key, see [Module metadata](#module-metadata)).
-
-> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
 
 ## Backward compatibility
 
@@ -3471,17 +3495,16 @@ after the link. Answered questions are listed under [Resolved](#resolved).
 
 ### With an issue
 
-| Topic | Question | Issue | Affects |
-|---|---|---|---|
-| Source and index format | What is the format of a source file and of the index a source serves, and what is tingle's default source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
-| Index versions | Does an index list one version of a module or several, and what does `<name>@<version>` then select? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, `install` |
-| Ambiguous names | Is `<source>/<name>` required or optional when two sources offer the same module name? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog, trust model, `install` |
-| Private sources | How does tingle authenticate to a private source? | [#400](https://github.com/darthjee/tingle/issues/400) (Sources list and index format) | catalog |
+There are no open questions at the moment.
 
 ### Resolved
 
 | Topic | Outcome | Issue |
 |---|---|---|
+| Source and index format | A source is `sources/default.json` or `sources/vendor/<name>.json`, a `{ "format": 1, "url": … }` object named by its file; an index is `{ "format": 1, "modules": [ … ] }` with `name`, `version` (SemVer 2.0.0), `url` and `sha256` per entry, unknown fields ignored, all or nothing, capped at 1 MiB; the default index is `sources/index/default.json` in the tingle repository, fetched through a raw URL pinned to the release tag. See [sources.md](sources.md). | [#400](https://github.com/darthjee/tingle/issues/400) |
+| Index versions | `format: 1` lists at most one version per module, and a duplicate name rejects the whole index; `<name>@<version>` stays refused, and pinning is deferred. See [Index versions](sources.md#index-versions). | [#400](https://github.com/darthjee/tingle/issues/400) |
+| Ambiguous names | A bare name offered by two or more sources is refused (status 1, listing every `<source>/<name>` candidate) and must be written `<source>/<name>`; no source wins, the default included, and `install --replace` follows the same rule. See [Ambiguous names](sources.md#ambiguous-names). | [#400](https://github.com/darthjee/tingle/issues/400) |
+| Private sources | Not supported; deferred. Only public HTTPS sources, with no credentials in the URL and `curl -q`; a future design adds an optional field within `format: 1`. See [Private sources](sources.md#private-sources). | [#400](https://github.com/darthjee/tingle/issues/400) |
 | Core helpers | Core helpers and core files are not public API: using one is unsupported (default-source modules must not), a module vendors what it needs into `vendor/<name>/`, and a declared public subset is deferred. See [Core helpers](#core-helpers). | [#408](https://github.com/darthjee/tingle/issues/408) |
 | Version enforcement | tingle checks no interpreter or bundled-library version, at install, `list`, load or run time; the module's entry point checks its own interpreter version first thing and exits non-zero with a message on stderr; no new `module.json` key. See [Interpreter version](#interpreter-version). | [#403](https://github.com/darthjee/tingle/issues/403) |
 | Release guard | `scripts/release_cli.sh build` refuses any packaged path under the root-anchored, case-sensitive `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`, checked against the git-tracked file list right after the sensitive-files guard: it prints the paths on stderr, exits 1 and produces no zip, `.sha256` or `MANIFEST`. Nested `vendor` directories are not refused. Additive; implemented by [#452](https://github.com/darthjee/tingle/issues/452). See [Release guard](#release-guard). | [#392](https://github.com/darthjee/tingle/issues/392) |
