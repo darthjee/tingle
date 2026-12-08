@@ -8,8 +8,10 @@
 # check, no write and no message of its own.
 #
 # Usage (called only by main.sh, never by the user):
-#   executor.sh install <check> <replace> <force> <dir>
+#   executor.sh install <check> <replace> <force> path <dir>
+#   executor.sh install <check> <replace> <force> name <source> <name>
 #   executor.sh list
+#   executor.sh refresh [<source>]
 #   executor.sh remove <check> <force> <name>
 #   executor.sh source list
 #   executor.sh source add <name> <url>
@@ -22,6 +24,9 @@
 #                passes "1" together with <replace> "1").
 #   <dir>      - The raw --path value. It may be empty or start with "-":
 #                module_resolve and check 0 handle both.
+#   <source>   - For install by name: the source part of <source>/<name>,
+#                or empty for a bare <name>. For refresh: the one source to
+#                refresh. main.sh has checked it against the name pattern.
 #   <name>     - The raw <name> of `remove` or `source add|remove`. It may
 #                be empty or start with "-": module_remove_main and
 #                install/sources.sh refuse an invalid name (exit 1).
@@ -36,6 +41,16 @@
 # module_remove_main, which prints the success line, the warning or the
 # refusal, owns the trap and the write lock, and exits 0 or 1.
 #
+# Install by name sources install/module.sh and install/sources.sh and calls
+# sources_install_by_name, which looks the name up in the catalog (refreshing
+# once when there is none), runs the fetch step outside the lock and hands
+# the chosen tree to module_install_main with MODULE_ORIGIN set to the
+# entry's source. It exits 0 or 1.
+#
+# `refresh` sources install/sources.sh and calls sources_refresh_main, which
+# fetches every source's index (or <source>'s) into sources/cache/ and
+# returns 0, or 1 when any source failed. It takes no lock.
+#
 # `list` takes no further argument and runs list.sh (same directory), which
 # prints the report on stdout.
 #
@@ -44,6 +59,7 @@
 # their own output and messages, take no lock and return 0 or 1.
 #
 # Exit status: module_install_main's (0 or 1) for install;
+# sources_refresh_main's (0 or 1) for refresh;
 # module_remove_main's (0 or 1) for remove; the sources_*_main function's
 # (0 or 1) for source; list.sh's (0, or
 # 1 when the loader status cannot be read) for list; 2 on any other shape of
@@ -83,6 +99,20 @@ if [ "$1" = "source" ]; then
     exit $?
 fi
 
+if [ "$1" = "refresh" ]; then
+    case "$#" in
+        1|2) ;;
+        *)
+            echo "tingle module: internal error" >&2
+            exit 2
+            ;;
+    esac
+    # shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
+    . "$INSTALL_ROOT/install/sources.sh"
+    sources_refresh_main "$INSTALL_ROOT" "${2:-}"
+    exit $?
+fi
+
 if [ "$#" -eq 4 ] && [ "$1" = "remove" ]; then
     # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
     . "$INSTALL_ROOT/install/module.sh"
@@ -101,21 +131,30 @@ if [ "$#" -eq 4 ] && [ "$1" = "remove" ]; then
     module_remove_main "$INSTALL_ROOT" "$4"
 fi
 
-if [ "$#" -ne 5 ] || [ "$1" != "install" ]; then
-    echo "tingle module: internal error" >&2
-    exit 2
-fi
+case "${1:-}:${5:-}:$#" in
+    install:path:6|install:name:7) ;;
+    *)
+        echo "tingle module: internal error" >&2
+        exit 2
+        ;;
+esac
 
 check="$2"
 replace="$3"
 force="$4"
-dir="$5"
+mode="$5"
 
 # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
 . "$INSTALL_ROOT/install/module.sh"
+if [ "$mode" = "name" ]; then
+    # shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
+    . "$INSTALL_ROOT/install/sources.sh"
+fi
 
 # The request globals, set only after sourcing, which declares them empty.
 # They are read by module_install_main (hence the SC2034 directive).
+# MODULE_ORIGIN is "path" here; in name mode sources_install_by_name sets it
+# (with the version and sha256) from the catalog entry.
 # shellcheck disable=SC2034
 {
     MODULE_ORIGIN=path
@@ -127,4 +166,10 @@ dir="$5"
     [ "$force" = "1" ] && MODULE_FORCE=1
 }
 
-module_install_main "$INSTALL_ROOT" "$dir"
+if [ "$mode" = "name" ]; then
+    MODULE_ORIGIN=""
+    sources_install_by_name "$INSTALL_ROOT" "$6" "$7"
+    exit $?
+fi
+
+module_install_main "$INSTALL_ROOT" "$6"
