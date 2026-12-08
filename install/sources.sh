@@ -2,8 +2,9 @@
 #
 # sources.sh - Sourced helper library of the module sources
 # (docs/agents/specs/module/sources.md): the source files, the index format
-# and the ambiguous-name rule, shared by `tingle module source` and, later,
-# by the catalog (`refresh`, install by name, `show`).
+# and the ambiguous-name rule, shared by `tingle module source` and the
+# catalog (docs/agents/specs/module/catalog.md: `refresh`, install by name;
+# later `show`), whose code lives at the end of this file.
 #
 # This file only defines functions and constants: it sets no shell options,
 # runs nothing when sourced and sources nothing. Sourcing it twice, or next
@@ -18,9 +19,10 @@
 # Layout under <root> (the tingle install root):
 #   sources/default.json        the default source (written by the release)
 #   sources/vendor/<name>.json  the sources the user added
-#   sources/cache/<name>.json   the fetched index of a source, with
-#                               "fetched_at" (YYYY-MM-DDTHH:MM:SSZ), written
-#                               by the catalog (#401) and only read here
+#   sources/cache/<name>.json   the fetched index of a source (normalised by
+#                               sources_validate_index), with "fetched_at"
+#                               (YYYY-MM-DDTHH:MM:SSZ) and "url", written by
+#                               catalog_refresh
 #
 # Functions (the whole interface; every other function is internal):
 #
@@ -89,7 +91,41 @@
 #   sources/cache/, which `tingle update` never touches, never touch
 #   vendor/ or commands/vendor/, and never use the network.
 #
-# Dependencies: jq, wc, sort, mkdir, mktemp, chmod, mv, rm.
+# The catalog (catalog.md):
+#
+#   catalog_refresh <root> [<source>]
+#     `tingle module refresh`: fetches every valid source's index (or only
+#     <source>'s), one after another, with curl -q, HTTPS only (redirects
+#     included), --connect-timeout 10, --max-time 30 and --max-filesize
+#     1048576; validates it with sources_validate_index (all or nothing) and
+#     writes sources/cache/<source>.json atomically (a ".tingle-*" temporary
+#     file in sources/cache/, then a rename). Prints "Refreshed <source>
+#     (<n> modules)" per refreshed source on stdout and one line per failed
+#     source on stderr; a failed source keeps its previous copy. First
+#     removes leftover ".tingle-*" files and, on a full refresh, cache files
+#     with no source file. Returns 0, or 1 when any source failed, <source>
+#     is unknown or there is no valid source. Takes no lock.
+#
+#   catalog_read <root>
+#     Sets CATALOG_SPECS ("<source>=<cache file>" per valid cache of a valid
+#     source) and CATALOG_EXISTS ("1" when any such source has a cache
+#     file, even a corrupt one, which is ignored with a warning). Always 0.
+#
+#   catalog_lookup <root> <source> <name> <check>
+#     Resolves <name> (or <source>/<name>) through the catalog. With no
+#     catalog it refreshes once, unless <check> is "1" (refused with the
+#     refresh suggestion). Status 0 and "<source>\t<name>\t<version>\t<url>\t<sha256>"
+#     on stdout, or 1 and a refusal on stderr.
+#
+#   catalog_install <root> <source> <name>
+#     Install by name: catalog_lookup, the already-installed pre-check, the
+#     fetch step (catalog.md "Fetch step contract"), then module_install_main
+#     on the chosen tree with MODULE_ORIGIN* set from the entry. Needs
+#     install/module.sh sourced first. Exits 0 or 1 (module_install_main
+#     exits), or returns 1 on a refusal before it.
+#
+# Dependencies: jq, wc, sort, mkdir, mktemp, chmod, mv, rm, date; curl for
+# the catalog; unzip and sha256sum or shasum for install by name.
 #
 
 # Name check (docs/agents/specs/module/README.md, "Naming"). ASCII only,
@@ -469,4 +505,458 @@ sources_remove_main() {
     fi
     echo "Removed source '$name'."
     return 0
+}
+
+# --- The catalog (docs/agents/specs/module/catalog.md, #401) ------------------
+
+# The fixed curl options of an index fetch (catalog.md "Timeouts"). -q must
+# come first: it keeps the user's ~/.curlrc out. HTTPS only, redirects
+# included.
+CATALOG_INDEX_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
+    --connect-timeout 10 --max-time 30 --max-filesize 1048576)
+
+# catalog_read's results: "<source>=<cache file>" per readable cache file of
+# a source that still exists, in display order, and "1" when at least one
+# cache file (readable or corrupt) of an existing source is present.
+CATALOG_SPECS=()
+CATALOG_EXISTS=""
+
+# catalog_now
+# The current UTC time as YYYY-MM-DDTHH:MM:SSZ.
+catalog_now() {
+    date -u '+%Y-%m-%dT%H:%M:%SZ'
+}
+
+# catalog_require <prefix> <tool...>
+# 0 when every tool is on PATH; otherwise prints
+# "<prefix>: <tool> is required; install it and retry" and returns 1.
+catalog_require() {
+    local prefix="$1" tool
+    shift
+    for tool in "$@"; do
+        if ! command -v "$tool" > /dev/null 2>&1; then
+            echo "$prefix: $tool is required; install it and retry" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+# catalog_source_file_exists <root> <name>
+# 0 when a source file of that name is present (valid or not): the default
+# source's sources/default.json, or sources/vendor/<name>.json.
+catalog_source_file_exists() {
+    local root="$1" name="$2" file
+    if [ "$name" = "default" ]; then
+        file="$root/sources/default.json"
+    else
+        module_name_is_valid "$name" || return 1
+        file="$root/sources/vendor/$name.json"
+    fi
+    [ -e "$file" ] || [ -L "$file" ]
+}
+
+# catalog_prune <root> <listing> <full>
+# Removes the leftover ".tingle-*" temporary files of an interrupted refresh
+# from sources/cache/ and, when <full> is 1, the cache files that have no
+# matching source file (a source removed by hand).
+catalog_prune() {
+    local root="$1" listing="$2" full="$3" cache="$1/sources/cache" file name
+    for file in "$cache"/.tingle-*; do
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            rm -f -- "$file" 2> /dev/null
+        fi
+    done
+    [ "$full" = "1" ] || return 0
+    for file in "$cache"/*.json; do
+        [ -e "$file" ] || [ -L "$file" ] || continue
+        name="${file##*/}"
+        name="${name%.json}"
+        case "
+$listing" in
+            *"
+$name	"*) continue ;;
+        esac
+        catalog_source_file_exists "$root" "$name" && continue
+        rm -f -- "$file" 2> /dev/null
+    done
+    return 0
+}
+
+# catalog_fetch_one <root> <name> <url>
+# Fetches one source's index into a temporary file of sources/cache/,
+# validates it with sources_validate_index (all or nothing), adds fetched_at
+# and url, then renames it over sources/cache/<name>.json. Prints
+# "Refreshed <name> (<n> modules)" on stdout, or a failure line on stderr
+# and returns 1, keeping the previous cache file.
+catalog_fetch_one() {
+    local root="$1" name="$2" url="$3" cache="$1/sources/cache" tmp norm reason
+    local status=0 count prefix="tingle module refresh"
+    if ! tmp="$(mktemp "$cache/.tingle-$name.XXXXXX" 2> /dev/null)" \
+        || ! norm="$(mktemp "$cache/.tingle-$name.XXXXXX" 2> /dev/null)"; then
+        [ -n "${tmp:-}" ] && rm -f -- "$tmp" 2> /dev/null
+        sources_sanitize "$prefix: $name: cannot write sources/cache/$name.json; check the permissions of the tingle folder" >&2
+        return 1
+    fi
+    curl "${CATALOG_INDEX_CURL_OPTS[@]}" -o "$tmp" "$url" || status=$?
+    if [ "$status" -ne 0 ]; then
+        rm -f -- "$tmp" "$norm" 2> /dev/null
+        case "$status" in
+            63) reason="the index is too large" ;;
+            28) reason="the connection timed out" ;;
+            22) reason="the server returned an HTTP error" ;;
+            *) reason="curl exit $status" ;;
+        esac
+        sources_sanitize "$prefix: $name: could not fetch $url ($reason); keeping the previous copy" >&2
+        return 1
+    fi
+    if ! reason="$(sources_validate_index "$tmp" 2>&1 > "$norm")"; then
+        rm -f -- "$tmp" "$norm" 2> /dev/null
+        if [ "$reason" = "unknown format" ]; then
+            sources_sanitize "$prefix: $name: index rejected ($reason); keeping the previous copy; run 'tingle update' if the source needs a newer tingle" >&2
+        else
+            sources_sanitize "$prefix: $name: index rejected ($reason); keeping the previous copy" >&2
+        fi
+        return 1
+    fi
+    if ! jq -c --arg at "$(catalog_now)" --arg url "$url" \
+            '. + {fetched_at: $at, url: $url}' "$norm" > "$tmp" 2> /dev/null \
+        || ! count="$(jq -r '.modules | length' "$tmp" 2> /dev/null)" \
+        || ! chmod 644 "$tmp" 2> /dev/null \
+        || ! mv -f -- "$tmp" "$cache/$name.json" 2> /dev/null; then
+        rm -f -- "$tmp" "$norm" 2> /dev/null
+        sources_sanitize "$prefix: $name: cannot write sources/cache/$name.json; check the permissions of the tingle folder" >&2
+        return 1
+    fi
+    rm -f -- "$norm" 2> /dev/null
+    if [ "$count" = "1" ]; then
+        echo "Refreshed $name (1 module)"
+    else
+        echo "Refreshed $name ($count modules)"
+    fi
+    return 0
+}
+
+# catalog_refresh <root> [<source>]
+# `tingle module refresh [<source>]`: fetches every valid source's index (in
+# sources_read's order), or only <source>'s, one after another. A failed
+# source keeps its previous cache file and is reported on stderr; the
+# others still refresh. Before fetching, removes leftover temporary files
+# and, on a full refresh, cache files with no source file. Returns 0 when
+# every source refreshed, 1 when any failed, or when <source> is unknown
+# or there is no valid source at all. Takes no lock: sources/cache/ is
+# never touched by `tingle update`, and every write is an atomic rename.
+catalog_refresh() {
+    local root="$1" only="${2:-}" listing name url failed=0 found=""
+    local cache="$1/sources/cache" prefix="tingle module refresh"
+    catalog_require "$prefix" curl jq || return 1
+    listing="$(sources_read "$root")"
+    if [ -n "$only" ]; then
+        if ! module_name_is_valid "$only"; then
+            sources_sanitize "$prefix: unknown source '$only'" >&2
+            return 1
+        fi
+        case "
+$listing" in
+            *"
+$only	"*) ;;
+            *)
+                sources_sanitize "$prefix: unknown source '$only'" >&2
+                return 1
+                ;;
+        esac
+    fi
+    if [ -z "$listing" ]; then
+        echo "$prefix: no valid source to refresh" >&2
+        return 1
+    fi
+    if ! mkdir -p "$cache" 2> /dev/null || [ ! -d "$cache" ] || [ -L "$cache" ]; then
+        echo "$prefix: cannot write sources/cache/; check the permissions of the tingle folder" >&2
+        return 1
+    fi
+    if [ -n "$only" ]; then
+        catalog_prune "$root" "$listing" 0
+    else
+        catalog_prune "$root" "$listing" 1
+    fi
+    while IFS='	' read -r name url; do
+        [ -n "$name" ] || continue
+        if [ -n "$only" ] && [ "$name" != "$only" ]; then
+            continue
+        fi
+        found=1
+        catalog_fetch_one "$root" "$name" "$url" || failed=1
+    done <<EOF_CATALOG_LISTING
+$listing
+EOF_CATALOG_LISTING
+    [ -n "$found" ] || return 1
+    return "$failed"
+}
+
+# catalog_read <root>
+# Reads the catalog: sets CATALOG_SPECS to "<source>=<cache file>" for every
+# valid source (sources_read's order, warnings included) whose cache file
+# passes sources_validate_index, and CATALOG_EXISTS to "1" when any of
+# them has a cache file at all. A corrupt or unreadable cache file is
+# ignored with a warning suggesting refresh, and still counts as a catalog;
+# a cache file with no source is ignored silently. Always 0.
+catalog_read() {
+    local root="$1" listing name url file reason
+    CATALOG_SPECS=()
+    CATALOG_EXISTS=""
+    listing="$(sources_read "$root")"
+    while IFS='	' read -r name url; do
+        [ -n "$name" ] || continue
+        file="$root/sources/cache/$name.json"
+        [ -e "$file" ] || [ -L "$file" ] || continue
+        CATALOG_EXISTS=1
+        if [ ! -f "$file" ] || [ -L "$file" ]; then
+            reason="not a regular file"
+        elif reason="$(sources_validate_index "$file" 2>&1 > /dev/null)"; then
+            CATALOG_SPECS+=("$name=$file")
+            continue
+        fi
+        sources_sanitize "tingle module: warning: ignoring the cached index of source '$name' ($reason); run 'tingle module refresh $name'" >&2
+    done <<EOF_CATALOG_LISTING
+$listing
+EOF_CATALOG_LISTING
+    return 0
+}
+
+# catalog_lookup <root> <source> <name> <check>
+# Looks <name> (narrowed to <source> when it is not empty) up in the
+# catalog for `install`. With no catalog: under <check> "1" it refuses
+# with the refresh suggestion and never reaches the network; otherwise it
+# refreshes once (its report on stderr) and goes on when that yields a
+# catalog, even partly. Status 0: prints
+# "<source>\t<name>\t<version>\t<url>\t<sha256>". Status 1: a refusal
+# (not found, ambiguous, invalid name, no catalog), message on stderr.
+catalog_lookup() {
+    local root="$1" src="$2" name="$3" check="$4" arg status=0 out line
+    local prefix="tingle module install"
+    arg="$name"
+    [ -n "$src" ] && arg="$src/$name"
+    catalog_read "$root"
+    if [ -z "$CATALOG_EXISTS" ]; then
+        if [ "$check" = "1" ]; then
+            sources_sanitize "$prefix: $arg: there is no local catalog yet; run tingle module refresh to fetch it" >&2
+            return 1
+        fi
+        catalog_refresh "$root" >&2
+        catalog_read "$root"
+        if [ -z "$CATALOG_EXISTS" ]; then
+            sources_sanitize "$prefix: $arg: could not fetch the catalog; nothing was installed" >&2
+            return 1
+        fi
+    fi
+    out="$(sources_resolve "$arg" ${CATALOG_SPECS[@]+"${CATALOG_SPECS[@]}"})" || status=$?
+    case "$status" in
+        0)
+            printf '%s\n' "$out"
+            return 0
+            ;;
+        1)
+            sources_sanitize "$prefix: $arg is not in the catalog; run tingle module refresh to update the catalog" >&2
+            ;;
+        2)
+            sources_sanitize "$prefix: invalid module name '$arg'" >&2
+            ;;
+        3)
+            sources_sanitize "$prefix: $name is offered by several sources; use <source>/<name>:" >&2
+            while IFS='	' read -r arg line; do
+                [ -n "$arg" ] || continue
+                sources_sanitize "  $arg $line" >&2
+            done <<EOF_CATALOG_CANDIDATES
+$out
+EOF_CATALOG_CANDIDATES
+            ;;
+    esac
+    return 1
+}
+
+# --- Install by name: the fetch step (catalog.md "Fetch step contract") -------
+
+# The fixed curl options of a zip download (catalog.md "Timeouts"): no total
+# limit, aborted only when it stalls.
+CATALOG_ZIP_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
+    --connect-timeout 10 --speed-limit 1024 --speed-time 30)
+
+# The fetch step's work folder, removed by catalog_fetch_cleanup until
+# module_install_main's trap takes over (it is then in MODULE_CLEANUP_PATHS).
+CATALOG_WORK=""
+
+# catalog_fetch_cleanup
+# The fetch step's EXIT trap: removes the work folder, then exits 1 on a
+# failure or a signal, 0 otherwise.
+catalog_fetch_cleanup() {
+    local status=$?
+    trap '' INT TERM
+    if [ -n "$CATALOG_WORK" ]; then
+        chmod -R u+rwx "$CATALOG_WORK" 2> /dev/null
+        rm -rf -- "$CATALOG_WORK" 2> /dev/null
+    fi
+    trap - EXIT
+    if [ "$status" -ne 0 ]; then
+        exit 1
+    fi
+    exit 0
+}
+
+# catalog_zip_entries_are_safe <zip>
+# Step 6: lists the zip's entries (unzip -Z) without unpacking anything and
+# refuses (status 1) an absolute path, a ".." component, a backslash or a
+# symlink. Status 2 when the file cannot be listed (not a zip).
+catalog_zip_entries_are_safe() {
+    local zip="$1" names long line
+    names="$(unzip -Z1 "$zip" 2> /dev/null)" || return 2
+    long="$(unzip -Z -s "$zip" 2> /dev/null)" || return 2
+    while IFS= read -r line; do
+        case "$line" in
+            /*|..|../*|*/..|*/../*|*\\*) return 1 ;;
+        esac
+    done <<EOF_CATALOG_NAMES
+$names
+EOF_CATALOG_NAMES
+    while IFS= read -r line; do
+        case "$line" in
+            l[-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT]' '*)
+                return 1
+                ;;
+        esac
+    done <<EOF_CATALOG_LONG
+$long
+EOF_CATALOG_LONG
+    return 0
+}
+
+# catalog_zip_root <tree>
+# Step 8, the zip root rule: prints the module source tree inside <tree>
+# (the unpacked zip): <tree> itself when it holds commands.json, otherwise
+# its single top-level entry when that is a folder holding commands.json.
+# Status 1 otherwise. Applied once, at the top level.
+catalog_zip_root() {
+    local tree="$1" entry only="" count=0
+    if [ -e "$tree/commands.json" ] || [ -L "$tree/commands.json" ]; then
+        printf '%s\n' "$tree"
+        return 0
+    fi
+    for entry in "$tree"/* "$tree"/.[!.]* "$tree"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        count=$((count + 1))
+        only="$entry"
+    done
+    if [ "$count" -eq 1 ] && [ -d "$only" ] && [ ! -L "$only" ] \
+        && { [ -e "$only/commands.json" ] || [ -L "$only/commands.json" ]; }; then
+        printf '%s\n' "$only"
+        return 0
+    fi
+    return 1
+}
+
+catalog_install() {
+    local root="$1" src="$2" name="$3" entry origin version url sha got chosen
+    local status=0 saved_verb="$MODULE_VERB" check=""
+    local prefix="tingle module install"
+    MODULE_VERB="install"
+    [ -n "$MODULE_DRY_RUN" ] && check=1
+
+    # 1. The tools.
+    catalog_require "$prefix" curl unzip jq || return 1
+    if ! command -v sha256sum > /dev/null 2>&1 && ! command -v shasum > /dev/null 2>&1; then
+        echo "$prefix: sha256sum or shasum is required; install one and retry" >&2
+        return 1
+    fi
+
+    # 2. The lookup (refreshing once when there is no catalog), then the
+    # already-installed refusal before any download. The guard chain checks
+    # again as the final authority.
+    entry="$(catalog_lookup "$root" "$src" "$name" "$check")" || return 1
+    IFS='	' read -r origin name version url sha <<EOF_CATALOG_ENTRY
+$entry
+EOF_CATALOG_ENTRY
+    if ! module_name_is_valid "$name" || ! sources_url_is_valid "$url"; then
+        sources_sanitize "$prefix: $name: invalid catalog entry; run tingle module refresh" >&2
+        return 1
+    fi
+    # MODULE_NAME is read by module_check_installed, which sets the
+    # MODULE_HAS_* globals; all three are reset for the guard chain.
+    # shellcheck disable=SC2034
+    {
+        MODULE_NAME="$name"
+        module_check_installed "$root" || return 1
+        MODULE_NAME=""
+        MODULE_HAS_MAP=""
+        MODULE_HAS_FOLDER=""
+    }
+
+    # 3. The work folder, outside the install root, removed by this trap
+    # until module_install_main's replaces it.
+    trap catalog_fetch_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if ! CATALOG_WORK="$(mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX" 2> /dev/null)" \
+        || [ -z "$CATALOG_WORK" ]; then
+        CATALOG_WORK=""
+        echo "$prefix: could not create a temporary folder; nothing was changed" >&2
+        exit 1
+    fi
+
+    # 4. The download.
+    curl "${CATALOG_ZIP_CURL_OPTS[@]}" -o "$CATALOG_WORK/module.zip" "$url" || status=$?
+    if [ "$status" -ne 0 ]; then
+        sources_sanitize "$prefix: $name: could not download $url (curl exit $status); run tingle module refresh if the catalog is stale" >&2
+        exit 1
+    fi
+
+    # 5. The hash, before anything in the zip is parsed.
+    got="$(tingle_sha256 "$CATALOG_WORK/module.zip" 2> /dev/null)" || got=""
+    got="$(printf '%s' "$got" | tr 'A-F' 'a-f')"
+    sha="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
+    case "$got" in
+        *[!0-9a-f]*|'') got="" ;;
+    esac
+    if [ "${#got}" -ne 64 ] || [ "${#sha}" -ne 64 ] || [ "$got" != "$sha" ]; then
+        sources_sanitize "$prefix: $name: the downloaded zip does not match the catalog's sha256; the catalog may be stale, run tingle module refresh" >&2
+        exit 1
+    fi
+
+    # 6. The entries, then 7. the unpacking.
+    status=0
+    catalog_zip_entries_are_safe "$CATALOG_WORK/module.zip" || status=$?
+    case "$status" in
+        0) ;;
+        1)
+            sources_sanitize "$prefix: $name: the zip holds an absolute path, a '..' component or a symlink; the source's zip is unsafe" >&2
+            exit 1
+            ;;
+        *)
+            sources_sanitize "$prefix: $name: the download is not a valid zip; the source's zip is malformed" >&2
+            exit 1
+            ;;
+    esac
+    if ! mkdir "$CATALOG_WORK/tree" 2> /dev/null \
+        || ! unzip -qq -o "$CATALOG_WORK/module.zip" -d "$CATALOG_WORK/tree" < /dev/null > /dev/null 2>&1; then
+        sources_sanitize "$prefix: $name: could not unpack the zip; nothing was installed" >&2
+        exit 1
+    fi
+
+    # 8. The zip root rule.
+    if ! chosen="$(catalog_zip_root "$CATALOG_WORK/tree")"; then
+        sources_sanitize "$prefix: $name: no commands.json at the zip root or in its single top-level folder; the source's zip is malformed" >&2
+        exit 1
+    fi
+
+    # 9. The hand-off: from here on the install is `--path <chosen>`, with
+    # the entry's origin, version and hash recorded and no trust notice.
+    # module_install_main's trap replaces ours and removes the work folder.
+    # shellcheck disable=SC2034  # read by module_install_main
+    {
+        MODULE_ORIGIN="$origin"
+        MODULE_ORIGIN_VERSION="$version"
+        MODULE_ORIGIN_SHA256="$sha"
+        MODULE_EXPECTED_NAME="$name"
+        MODULE_VERB="$saved_verb"
+    }
+    MODULE_CLEANUP_PATHS+=("$CATALOG_WORK")
+    module_install_main "$root" "$chosen"
 }

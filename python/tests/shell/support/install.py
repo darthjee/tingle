@@ -30,23 +30,32 @@ def installed_line(name: str = "hello", commands=None) -> str:
 
 # Usage texts of ``tingle module`` (README "Usage errors and help"), as main.sh prints them.
 MODULE_PREFIX = "tingle module: "
-INSTALL_USAGE = ["usage: tingle module install [--check] [--replace [--force]] --path <dir>"]
+INSTALL_USAGE = [
+    "usage: tingle module install [--check] [--replace [--force]] <name>",
+    "       tingle module install [--check] [--replace [--force]] <source>/<name>",
+    "       tingle module install [--check] [--replace [--force]] --path <dir>",
+]
 INSTALL_HELP = [
     *INSTALL_USAGE,
     "",
+    "Arguments:",
+    "    <name>           Install the module <name> from the catalog",
+    "    <source>/<name>  Install <name> from the catalog of <source> only",
+    "",
     "Options:",
-    "    --path <dir>  Install the module from the local directory <dir>",
-    "    --check       Dry run: print what would happen, write nothing",
-    "    --replace     Replace an installed module of the same name",
-    "    --force       With --replace: go ahead over local edits to the module",
-    "    --help        Print this help and exit",
+    "    --path <dir>     Install the module from the local directory <dir>",
+    "    --check          Dry run: print what would happen, write nothing",
+    "    --replace        Replace an installed module of the same name",
+    "    --force          With --replace: go ahead over local edits to the module",
+    "    --help           Print this help and exit",
 ]
 MODULE_USAGE = [
     "usage: tingle module <subcommand> [<args>]",
     "",
     "Subcommands:",
-    "    install    Install a module (extra commands) from a local directory",
+    "    install    Install a module (extra commands) by name or from a local directory",
     "    list       List installed modules and report inconsistencies",
+    "    refresh    Fetch the module index of every source, or of one",
     "    remove     Remove an installed module, or the leftovers of one",
     "    source     Manage the sources modules are installed from",
     "",
@@ -55,6 +64,7 @@ MODULE_USAGE = [
 
 
 LIST_USAGE = ["usage: tingle module list"]
+REFRESH_USAGE = ["usage: tingle module refresh [<source>]"]
 
 REMOVE_PREFIX = "tingle module remove: "
 REMOVE_USAGE = ["usage: tingle module remove [--check] [--force] <name>"]
@@ -81,6 +91,11 @@ def install_usage_error(text: str) -> list[str]:
 def list_usage_error(text: str) -> list[str]:
     """Return the stderr lines of a ``list`` usage error: the message, then the usage."""
     return [f"tingle module list: {text}", *LIST_USAGE]
+
+
+def refresh_usage_error(text: str) -> list[str]:
+    """Return the stderr lines of a ``refresh`` usage error: the message, then the usage."""
+    return [f"tingle module refresh: {text}", *REFRESH_USAGE]
 
 
 def remove_usage_error(text: str) -> list[str]:

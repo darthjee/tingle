@@ -11,7 +11,8 @@ python/**/__pycache__/
 /vendor/
 /commands/vendor/
 
-# Module sources: the generated default source and user-added sources (never
-# committed). sources/cache/ is added by the catalog (#401).
+# Module sources: the generated default source, user-added sources and the
+# catalog cache written by `tingle module refresh` (never committed).
 /sources/default.json
 /sources/vendor/
+/sources/cache/

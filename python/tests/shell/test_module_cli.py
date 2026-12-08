@@ -6,7 +6,11 @@
 - ``--help`` wins over every other check before ``--``, and prints on stdout.
 - Echoed words have their control characters replaced with ``?``.
 - A well-formed call reaches ``install/module.sh`` (``install/sources.sh``
-  for ``source``, whose usage errors never source either library).
+  for ``source`` and ``refresh``, whose usage errors never source either
+  library).
+- ``install`` takes ``<name>`` or ``<source>/<name>`` (catalog.md "Install
+  argument"): a URL and a pinned ``<name>@<version>`` are usage errors, and a
+  malformed name is refused (1) before any library is sourced.
 """
 
 import json
@@ -18,6 +22,7 @@ from tests.shell.support.install import (
     LIST_USAGE,
     LOCK,
     MODULE_USAGE,
+    REFRESH_USAGE,
     REMOVE_HELP,
     SOURCE_USAGE,
     SOURCE_VERB_USAGE,
@@ -25,6 +30,7 @@ from tests.shell.support.install import (
     list_usage_error,
     module_usage_error,
     msg,
+    refresh_usage_error,
     remove_msg,
     remove_usage_error,
     source_usage_error,
@@ -82,10 +88,10 @@ def test_no_subcommand(usage_error):
 
 
 @pytest.mark.parametrize(
-    "word", ["help", "check", "show", "refresh", "sources", "-x", "--check", "LIST", "SOURCE"]
+    "word", ["help", "check", "show", "refreshes", "sources", "-x", "--check", "LIST", "SOURCE"]
 )
 def test_unknown_subcommand(usage_error, word):
-    """Only ``install``, ``list``, ``remove`` and ``source`` exist; ``help`` is no alias of ``--help``."""
+    """Only ``install``, ``list``, ``refresh``, ``remove`` and ``source`` exist; ``help`` is no alias."""
     usage_error([word], module_usage_error(f"unknown subcommand '{word}'"))
 
 
@@ -108,14 +114,25 @@ def test_control_characters_in_an_unknown_subcommand_are_replaced(usage_error, w
 @pytest.mark.parametrize(
     "args",
     [
-        pytest.param([], id="no-argument"),
         pytest.param(["--path"], id="path-without-value"),
         pytest.param(["--check", "--path"], id="path-last"),
-        pytest.param(["--check", "--replace"], id="flags-only"),
     ],
 )
 def test_missing_dir(usage_error, args):
     usage_error(["install", *args], install_usage_error("missing <dir>"))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param([], id="no-argument"),
+        pytest.param(["--check", "--replace"], id="flags-only"),
+        pytest.param(["--"], id="double-dash-only"),
+    ],
+)
+def test_missing_name(usage_error, args):
+    """Neither ``--path`` nor a name: the name is what is missing."""
+    usage_error(["install", *args], install_usage_error("missing <name>"))
 
 
 @pytest.mark.parametrize(
@@ -140,6 +157,8 @@ def test_unexpected_argument(usage_error, args, word):
         pytest.param(["--force", "--path", "d"], id="force"),
         pytest.param(["--check", "--force", "--path", "d"], id="check-force"),
         pytest.param(["--path", "d", "--force", "--force"], id="force-twice"),
+        pytest.param(["--force", "hello"], id="by-name"),
+        pytest.param(["--force", "team/hello"], id="by-source-and-name"),
     ],
 )
 def test_force_requires_replace(usage_error, args):
@@ -170,21 +189,138 @@ def test_control_characters_in_an_unexpected_argument_are_replaced(usage_error):
     )
 
 
+URL_REFUSAL = (
+    "direct URLs are not supported; add a source with "
+    "'tingle module source add <name> <url>', then install by name"
+)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://example.com/hello.zip",
+        "http://example.com/hello.zip",
+        "git@github.com:me/hello.git",
+        "ftp://example.com/hello.zip",
+        "file:///tmp/hello",
+        "ssh://git@example.com/hello@1.0.0",
+    ],
+)
+@pytest.mark.parametrize("flags", [[], ["--check"], ["--replace", "--force"]], ids=repr)
+def test_urls_are_refused(usage_error, target, flags):
+    """A URL (``<scheme>://`` or ``git@``) points to sources; checked before the pin."""
+    usage_error(["install", *flags, target], install_usage_error(URL_REFUSAL))
+
+
+@pytest.mark.parametrize(
+    "target", ["hello@1.0.0", "team/hello@1.0.0", "hello@", "@1.0.0", "hello@latest"]
+)
+def test_pinning_is_not_supported_yet(usage_error, target):
+    usage_error(["install", target], install_usage_error("pinning is not supported yet"))
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        pytest.param(["Hello"], "Hello", id="uppercase"),
+        pytest.param(["-x"], "-x", id="short-flag"),
+        pytest.param(["--", "--help"], "--help", id="help-after-double-dash"),
+        pytest.param(["--", "--x"], "--x", id="dash-after-double-dash"),
+        pytest.param([""], "", id="empty"),
+        pytest.param(["a/b/c"], "a/b/c", id="two-slashes"),
+        pytest.param(["/hello"], "/hello", id="empty-source"),
+        pytest.param(["team/"], "team/", id="empty-name"),
+        pytest.param(["../hello"], "../hello", id="dot-dot-source"),
+        pytest.param(["Team/hello"], "Team/hello", id="bad-source"),
+        pytest.param(["./hello"], "./hello", id="relative-path"),
+        pytest.param(["hel\x1blo"], "hel?lo", id="control-character"),
+    ],
+)
+def test_malformed_names_are_refused(tingle_env, run_tingle, marker, args, shown):
+    """Neither ``<name>`` nor ``<source>/<name>``: refused (1) before any library is sourced."""
+    before = tree_state(tingle_env.root)
+
+    result = run_tingle(["module", "install", *args])
+
+    assert result.code == 1, result.stderr
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [msg(f"invalid module name '{shown}'")]
+    assert tree_state(tingle_env.root) == before
+    assert not marker.exists()
+
+
 @pytest.mark.parametrize(
     "args",
     [
         pytest.param(["hello"], id="name"),
-        pytest.param(["main/hello"], id="source-name"),
-        pytest.param(["hello@1.0.0"], id="name-version"),
-        pytest.param(["https://example.com/hello.zip"], id="url"),
-        pytest.param(["-x"], id="short-flag"),
-        pytest.param(["--replace", "hello"], id="with-a-flag"),
-        pytest.param(["--", "--help"], id="help-after-double-dash"),
-        pytest.param(["--force", "hello"], id="name-wins-over-force"),
+        pytest.param(["team/hello"], id="source-name"),
+        pytest.param(["default/hello"], id="default-source"),
+        pytest.param(["--replace", "--force", "hello"], id="with-flags"),
+        pytest.param(["--", "hello"], id="after-double-dash"),
     ],
 )
-def test_install_by_name_is_not_supported_yet(usage_error, args):
-    usage_error(["install", *args], install_usage_error("install by name is not supported yet"))
+def test_names_reach_the_library(tingle_env, run_tingle, marker, args):
+    """``<name>`` and ``<source>/<name>`` parse cleanly and reach install/module.sh."""
+    result = run_tingle(["module", "install", *args])
+
+    assert result.code == 1
+    assert marker.exists()
+
+
+# --- refresh: usage errors ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "lines"),
+    [
+        pytest.param(["--bogus"], refresh_usage_error("unknown option '--bogus'"), id="option"),
+        pytest.param(["-x"], refresh_usage_error("unknown option '-x'"), id="short-option"),
+        pytest.param(["a", "b"], refresh_usage_error("unexpected argument 'b'"), id="two-sources"),
+        pytest.param(
+            ["--", "a", "b"], refresh_usage_error("unexpected argument 'b'"), id="after-dash"
+        ),
+        pytest.param(["--x\x1by"], refresh_usage_error("unknown option '--x?y'"), id="control"),
+    ],
+)
+def test_refresh_usage_errors(usage_error, args, lines):
+    usage_error(["refresh", *args], lines)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["--help"], id="alone"),
+        pytest.param(["--bogus", "--help"], id="after-an-unknown-option"),
+        pytest.param(["a", "b", "--help"], id="extra-arguments"),
+    ],
+)
+def test_refresh_help_wins(tingle_env, run_tingle, marker, args):
+    before = tree_state(tingle_env.root)
+
+    _assert_help(run_tingle(["module", "refresh", *args]), REFRESH_USAGE)
+    assert tree_state(tingle_env.root) == before
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        pytest.param(["Team"], "Team", id="uppercase"),
+        pytest.param(["../x"], "../x", id="dot-dot"),
+        pytest.param(["--", "--help"], "--help", id="help-after-double-dash"),
+        pytest.param([""], "", id="empty"),
+    ],
+)
+def test_refresh_invalid_source_is_unknown(tingle_env, run_tingle, args, shown):
+    """A ``<source>`` failing the name pattern is refused (1) as unknown, before any path."""
+    before = tree_state(tingle_env.root)
+
+    result = run_tingle(["module", "refresh", *args])
+
+    assert result.code == 1, result.stderr
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [f"tingle module refresh: unknown source '{shown}'"]
+    assert tree_state(tingle_env.root) == before
 
 
 # --- list: usage errors -----------------------------------------------------------------
@@ -534,9 +670,13 @@ def test_source_unknown_option_before_the_verb(source_usage, args, word):
         pytest.param("add", ["--"], "missing <name>", id="add-double-dash"),
         pytest.param("add", ["team"], "missing <url>", id="add-no-url"),
         pytest.param("add", ["a", "b", "c"], "unexpected argument 'c'", id="add-extra"),
-        pytest.param("add", ["a", "b", "--", "c"], "unexpected argument 'c'", id="add-extra-after-dd"),
+        pytest.param(
+            "add", ["a", "b", "--", "c"], "unexpected argument 'c'", id="add-extra-after-dd"
+        ),
         pytest.param("add", ["--force", "a", "b"], "unknown option '--force'", id="add-force"),
-        pytest.param("add", ["--replace", "a", "b"], "unknown option '--replace'", id="add-replace"),
+        pytest.param(
+            "add", ["--replace", "a", "b"], "unknown option '--replace'", id="add-replace"
+        ),
         pytest.param("add", ["a", "-x"], "unknown option '-x'", id="add-dash-url"),
         pytest.param("add", ["--zz", "a"], "unknown option '--zz'", id="option-wins"),
         pytest.param("add", ["a", "b", "c\x1b"], "unexpected argument 'c?'", id="add-control"),
@@ -563,7 +703,9 @@ def test_source_verb_usage_errors(source_usage, verb, args, error):
         pytest.param(["add", "a", "b", "c", "--help"], SOURCE_VERB_USAGE["add"], id="add-extra"),
         pytest.param(["add", "--bogus", "--help"], SOURCE_VERB_USAGE["add"], id="add-option"),
         pytest.param(["remove", "--help"], SOURCE_VERB_USAGE["remove"], id="remove"),
-        pytest.param(["remove", "a", "--help", "--", "x"], SOURCE_VERB_USAGE["remove"], id="before-dd"),
+        pytest.param(
+            ["remove", "a", "--help", "--", "x"], SOURCE_VERB_USAGE["remove"], id="before-dd"
+        ),
     ],
 )
 def test_source_help_wins(tingle_env, run_tingle, marker, sources_marker, args, lines):

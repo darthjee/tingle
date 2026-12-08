@@ -11,7 +11,10 @@
 #     completion hub falls back to native file/folder completion;
 #   - after `install` otherwise: `--check`, `--replace`, `--path`, and
 #     `--force` only once `--replace` is committed; a flag already committed
-#     is not offered again, and nothing is offered after `--`;
+#     is not offered again, and nothing is offered after `--`. The
+#     <name> or <source>/<name> positional is never completed: catalog
+#     names are deferred, since completion never reads sources/ or the
+#     cache;
 #   - after `remove`: `--check` and `--force`, each not repeated, then the
 #     module names: the file names of <root>/commands/vendor/*.json (without
 #     `.json`) and the folder names of <root>/vendor/*/, orphan halves
@@ -22,7 +25,8 @@
 #   - after `source`: its verbs `list add remove`, then nothing once a verb
 #     is committed. Source names are never offered: sources/ and the cache
 #     are never read;
-#   - nothing otherwise (`list` takes no flag and no argument).
+#   - nothing otherwise: `list` takes no flag and no argument, and the
+#     <source> of `refresh` is not completed (source names are deferred).
 # `--help` is never offered. Always exits 0. Listing the names of
 # commands/vendor/ and vendor/ is its only file access: no jq, no hashing,
 # no lock, no network, no module code.
@@ -35,7 +39,7 @@
 set -euo pipefail
 
 # Must match the subcommands main.sh knows (its run_module case statement).
-SUBCOMMANDS="install list remove source"
+SUBCOMMANDS="install list refresh remove source"
 # Must match the verbs main.sh knows (its run_source case statement).
 SOURCE_VERBS="list add remove"
 FILES_SENTINEL="__tingle_files__"

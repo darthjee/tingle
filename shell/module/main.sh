@@ -11,7 +11,10 @@
 #
 #   tingle module --help
 #   tingle module install [--check] [--replace [--force]] --path <dir>
+#   tingle module install [--check] [--replace [--force]] <name>
+#   tingle module install [--check] [--replace [--force]] <source>/<name>
 #   tingle module list
+#   tingle module refresh [<source>]
 #   tingle module remove [--check] [--force] <name>
 #   tingle module source list
 #   tingle module source add <name> <url>
@@ -19,13 +22,26 @@
 #   tingle module source [<verb>] --help
 #
 # Subcommands:
-#   install   Install a module from a local directory. On a valid call,
-#             runs `executor.sh install <check> <replace> <force> <dir>`,
-#             where <check>, <replace> and <force> are 0 or 1 and <dir> is
-#             the raw --path value.
+#   install   Install a module from a local directory (--path) or by name
+#             from the catalog (docs/agents/specs/module/catalog.md). On a
+#             valid call, runs
+#               `executor.sh install <check> <replace> <force> path <dir>` or
+#               `executor.sh install <check> <replace> <force> name <source> <name>`,
+#             where <check>, <replace> and <force> are 0 or 1, <dir> is the
+#             raw --path value, <source> is the source part of
+#             <source>/<name> (empty for a bare <name>) and <name> the module
+#             name. A URL argument and a pinned <name>@<version> are usage
+#             errors (2); a target that is neither <name> nor
+#             <source>/<name> under the name pattern is refused (1) with
+#             "invalid module name".
 #   list      List the installed modules and report inconsistencies. Takes
 #             no flag and no argument. On a valid call, runs
 #             `executor.sh list`.
+#   refresh   Fetch the index of every source, or of <source> only, into
+#             the catalog cache. Takes an optional <source>; `--` ends the
+#             options. A <source> failing the name pattern is refused (1)
+#             as an unknown source. On a valid call, runs
+#             `executor.sh refresh [<source>]`.
 #   remove    Remove an installed module, an orphan half, or the leftovers
 #             of one. On a valid call, runs
 #             `executor.sh remove <check> <force> <name>`, where <check> and
@@ -50,6 +66,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+# Name check (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# whatever the caller's locale. A byte-identical copy of bin/tingle's (a test
+# compares the text): edit every copy together.
+module_name_is_valid() {
+    local LC_ALL=C
+    case "$1" in
+        ''|[!a-z]*|*[!a-z0-9-]*) return 1 ;;
+    esac
+    return 0
+}
+
 # sanitize <text>
 # Prints <text> with every control character (C0, DEL, and C1 in its UTF-8
 # encoding) replaced with "?", whatever the locale. A copy of
@@ -69,8 +96,9 @@ module_usage() {
     echo "usage: tingle module <subcommand> [<args>]"
     echo ""
     echo "Subcommands:"
-    echo "    install    Install a module (extra commands) from a local directory"
+    echo "    install    Install a module (extra commands) by name or from a local directory"
     echo "    list       List installed modules and report inconsistencies"
+    echo "    refresh    Fetch the module index of every source, or of one"
     echo "    remove     Remove an installed module, or the leftovers of one"
     echo "    source     Manage the sources modules are installed from"
     echo ""
@@ -78,22 +106,32 @@ module_usage() {
 }
 
 install_usage() {
-    echo "usage: tingle module install [--check] [--replace [--force]] --path <dir>"
+    echo "usage: tingle module install [--check] [--replace [--force]] <name>"
+    echo "       tingle module install [--check] [--replace [--force]] <source>/<name>"
+    echo "       tingle module install [--check] [--replace [--force]] --path <dir>"
 }
 
 install_help() {
     install_usage
     echo ""
+    echo "Arguments:"
+    echo "    <name>           Install the module <name> from the catalog"
+    echo "    <source>/<name>  Install <name> from the catalog of <source> only"
+    echo ""
     echo "Options:"
-    echo "    --path <dir>  Install the module from the local directory <dir>"
-    echo "    --check       Dry run: print what would happen, write nothing"
-    echo "    --replace     Replace an installed module of the same name"
-    echo "    --force       With --replace: go ahead over local edits to the module"
-    echo "    --help        Print this help and exit"
+    echo "    --path <dir>     Install the module from the local directory <dir>"
+    echo "    --check          Dry run: print what would happen, write nothing"
+    echo "    --replace        Replace an installed module of the same name"
+    echo "    --force          With --replace: go ahead over local edits to the module"
+    echo "    --help           Print this help and exit"
 }
 
 list_usage() {
     echo "usage: tingle module list"
+}
+
+refresh_usage() {
+    echo "usage: tingle module refresh [<source>]"
 }
 
 remove_usage() {
@@ -150,6 +188,15 @@ install_error() {
 list_error() {
     sanitize "tingle module list: $1" >&2
     list_usage >&2
+    exit 2
+}
+
+# refresh_error <message>
+# Prints "tingle module refresh: <message>" and the refresh usage line on
+# stderr, then exits 2.
+refresh_error() {
+    sanitize "tingle module refresh: $1" >&2
+    refresh_usage >&2
     exit 2
 }
 
@@ -238,14 +285,60 @@ run_install() {
         if [ "${#positionals[@]}" -gt 1 ]; then
             install_error "unexpected argument '${positionals[1]}'"
         fi
-        install_error "install by name is not supported yet"
     fi
-    [ "$have_path" -eq 1 ] || install_error "missing <dir>"
+    if [ "${#positionals[@]}" -eq 0 ] && [ "$have_path" -eq 0 ]; then
+        install_error "missing <name>"
+    fi
     if [ "$force" -eq 1 ] && [ "$replace" -eq 0 ]; then
         install_error "--force requires --replace"
     fi
 
-    exec "$SCRIPT_DIR/executor.sh" install "$check" "$replace" "$force" "$dir"
+    if [ "$have_path" -eq 1 ]; then
+        exec "$SCRIPT_DIR/executor.sh" install "$check" "$replace" "$force" path "$dir"
+    fi
+    install_by_name "$check" "$replace" "$force" "${positionals[0]}"
+}
+
+# install_by_name <check> <replace> <force> <target>
+# Checks the install target, in this order: a URL (https://, http://, git@,
+# or any <scheme>://) and a pin (any "@") are usage errors; anything that is
+# neither <name> nor <source>/<name> under the name pattern is refused
+# (status 1, no usage lines). Then runs the executor in name mode.
+install_by_name() {
+    local target="$4" src="" name
+    case "$target" in
+        https://*|http://*|git@*|*://*)
+            install_error "direct URLs are not supported; add a source with 'tingle module source add <name> <url>', then install by name"
+            ;;
+        *@*)
+            install_error "pinning is not supported yet"
+            ;;
+    esac
+    case "$target" in
+        */*)
+            src="${target%%/*}"
+            name="${target#*/}"
+            ;;
+        *)
+            name="$target"
+            ;;
+    esac
+    case "$target" in
+        */*)
+            module_name_is_valid "$src" || install_invalid_name "$target"
+            ;;
+    esac
+    module_name_is_valid "$name" || install_invalid_name "$target"
+
+    exec "$SCRIPT_DIR/executor.sh" install "$1" "$2" "$3" name "$src" "$name"
+}
+
+# install_invalid_name <target>
+# The invalid-name refusal (README "Output and message conventions"): not a
+# usage error, so status 1 and no usage lines.
+install_invalid_name() {
+    sanitize "tingle module install: invalid module name '$1'" >&2
+    exit 1
 }
 
 # --- list ----------------------------------------------------------------------
@@ -282,6 +375,52 @@ run_list() {
     done
 
     exec "$SCRIPT_DIR/executor.sh" list
+}
+
+# --- refresh -------------------------------------------------------------------
+
+# run_refresh [args...]
+# As for list, --help anywhere before `--` wins. Then `--` ends the options,
+# any other word starting with "-" before `--` is an unknown option, and at
+# most one positional <source> is accepted. A <source> failing the name
+# pattern is refused (status 1) as an unknown source, before it is used in
+# any path.
+run_refresh() {
+    local arg options=1
+    local -a positionals=()
+
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && break
+        if [ "$arg" = "--help" ]; then
+            refresh_usage
+            exit 0
+        fi
+    done
+
+    for arg in "$@"; do
+        if [ "$options" -eq 1 ]; then
+            case "$arg" in
+                --)
+                    options=0
+                    continue
+                    ;;
+                -?*)
+                    refresh_error "unknown option '$arg'"
+                    ;;
+            esac
+        fi
+        positionals+=("$arg")
+    done
+
+    if [ "${#positionals[@]}" -gt 1 ]; then
+        refresh_error "unexpected argument '${positionals[1]}'"
+    fi
+    if [ "${#positionals[@]}" -eq 1 ] && ! module_name_is_valid "${positionals[0]}"; then
+        sanitize "tingle module refresh: unknown source '${positionals[0]}'" >&2
+        exit 1
+    fi
+
+    exec "$SCRIPT_DIR/executor.sh" refresh ${positionals[@]+"${positionals[@]}"}
 }
 
 # --- remove --------------------------------------------------------------------
@@ -422,6 +561,9 @@ run_module() {
             ;;
         list)
             run_list "$@"
+            ;;
+        refresh)
+            run_refresh "$@"
             ;;
         remove)
             run_remove "$@"

@@ -68,8 +68,14 @@ def _rule_lines(rule: Rule) -> list[str]:
     return lines
 
 
-def render_shim(layout: ShellEnv, name: str, mode: str, rules, real: str | None) -> str:
-    """Return the text of the ``sh`` shim of ``name``."""
+def render_shim(
+    layout: ShellEnv, name: str, mode: str, rules, real: str | None, body: str | None = None
+) -> str:
+    """Return the text of the ``sh`` shim of ``name``.
+
+    ``body`` (replace mode only) is ``sh`` text run after the rules, in place
+    of the final ``exit 0``: the behaviour of a fake that serves something.
+    """
     log = layout.calls_dir / name
     lines = [
         "#!/bin/sh",
@@ -80,18 +86,28 @@ def render_shim(layout: ShellEnv, name: str, mode: str, rules, real: str | None)
         for rule in rules:
             lines.extend(_rule_lines(rule))
         lines.append("esac")
-    lines.append(f'exec {shlex.quote(real)} "$@"' if real else "exit 0")
+    if real:
+        lines.append(f'exec {shlex.quote(real)} "$@"')
+    elif body is not None:
+        lines.append(body.rstrip("\n"))
+    else:
+        lines.append("exit 0")
     return "\n".join(lines) + "\n"
 
 
-def fake_command(layout: ShellEnv, name: str, mode: str = "spy", rules=()) -> str:
+def fake_command(
+    layout: ShellEnv, name: str, mode: str = "spy", rules=(), body: str | None = None
+) -> str:
     """Write the shim of ``name`` into ``<tmp>/fakebin/`` (first on ``PATH``).
 
     ``spy`` logs the call, then runs the real tool; ``rules`` also applies
-    ``rules`` first; ``replace`` has no real tool behind it. Returns the shim path.
+    ``rules`` first; ``replace`` has no real tool behind it: it runs ``body``
+    (``sh`` text) when given, else exits 0. Returns the shim path.
     """
     if mode not in MODES:
         raise ValueError(f"unknown fake mode {mode!r}, expected one of {MODES}")
+    if body is not None and mode != "replace":
+        raise ValueError("a fake body needs replace mode")
     real = None
     if mode != "replace":
         real = shutil.which(name, path=SYSTEM_PATH)
@@ -101,7 +117,7 @@ def fake_command(layout: ShellEnv, name: str, mode: str = "spy", rules=()) -> st
                 pytrace=False,
             )
     shim = layout.fakebin / name
-    shim.write_text(render_shim(layout, name, mode, tuple(rules), real))
+    shim.write_text(render_shim(layout, name, mode, tuple(rules), real, body))
     shim.chmod(0o755)
     return str(shim)
 

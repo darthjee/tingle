@@ -17,24 +17,26 @@ ones: you run them as `tingle <command>`, they are listed in `tingle --help`
 under `Modules:`, and they complete with TAB (if you enabled bash completion
 with `tingle install`). No other step is needed.
 
-In this version, `tingle module` has four subcommands:
+`tingle module` has five subcommands:
 
-- [`tingle module install`](#tingle-module-install) installs a module; a
-  module can only be installed from a local directory with `--path <dir>`;
+- [`tingle module install`](#tingle-module-install) installs a module, by
+  name from the catalog of your sources, or from a local directory with
+  `--path <dir>`;
 - [`tingle module list`](#tingle-module-list) shows the installed modules
   and reports anything that looks wrong with them. It changes nothing;
+- [`tingle module refresh`](#tingle-module-refresh) fetches the index of
+  your sources into the local catalog, which install by name reads;
 - [`tingle module remove`](#tingle-module-remove) removes an installed
   module, or cleans up what an interrupted install or removal left behind;
 - [`tingle module source`](#tingle-module-source) lists, adds and removes
-  the sources modules are published from. Sources are only recorded in this
-  version: installing a module by name from a source comes in a later
-  release.
+  the sources modules are published from.
 
 `tingle module --help` lists them:
 
 ```
-    install    Install a module (extra commands) from a local directory
+    install    Install a module (extra commands) by name or from a local directory
     list       List installed modules and report inconsistencies
+    refresh    Fetch the module index of every source, or of one
     remove     Remove an installed module, or the leftovers of one
     source     Manage the sources modules are installed from
 ```
@@ -59,17 +61,26 @@ malicious module can do anything you can.
 
   It is a notice, not a question: there is no confirmation prompt, and it
   changes neither the output on stdout nor the exit status.
+- Installing by name from the default source, or from a source you added,
+  prints no notice: you gave your consent for an added source when you ran
+  [`tingle module source add`](#source-add), which printed its own notice.
+  An added source picks both the zip a module comes from and the hash that
+  checks it, so a malicious source passes every check tingle runs.
 - On a tingle folder shared by several users, whoever can write to its
-  `vendor/` and `commands/vendor/` folders can run code as every user of that
-  tingle. Keep them writable only by the people trusted to install modules
-  for everyone.
+  `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`
+  folders can run code as every user of that tingle (the last two decide
+  what install by name downloads). Keep them writable only by the people
+  trusted to install modules for everyone.
 
 ## Prerequisites
 
 - Write access to the tingle folder.
 - `jq`, and `sha256sum` or `shasum`.
-- A module folder on your machine (see
+- To install from a local folder: a module folder on your machine (see
   [What the module folder holds](#what-the-module-folder-holds)).
+- To install by name or refresh the catalog: `curl` (and `unzip` for
+  install by name), and access to the network the first time and on each
+  refresh.
 
 Installing a module does not install anything the module itself needs (an
 interpreter, a tool, a Docker image). If something is missing, the module
@@ -80,11 +91,21 @@ reports it when you run its commands.
 ### Usage
 
 ```
+tingle module install [--check] [--replace [--force]] <name>
+tingle module install [--check] [--replace [--force]] <source>/<name>
 tingle module install [--check] [--replace [--force]] --path <dir>
 ```
 
-Options may come before or after `--path <dir>`, and `--` ends option parsing.
-There are no short forms. `tingle module install --help` prints the usage.
+- `<name>` installs the module `<name>` from the catalog (see
+  [Install by name](#install-by-name)).
+- `<source>/<name>` installs `<name>` from the catalog of `<source>` only.
+- `--path <dir>` installs the module from the local folder `<dir>`. It needs
+  no source and no catalog, and never uses the network.
+
+A bare argument is always a module name, never a folder: what gets installed
+never depends on the current directory. Options may come before or after the
+argument, and `--` ends option parsing. There are no short forms.
+`tingle module install --help` prints the usage and the options.
 
 `<dir>` must be a **directory**. A zip file is refused; unzip it first and
 pass the folder:
@@ -93,12 +114,26 @@ pass the folder:
 tingle module install: my-module.zip is not a directory; unzip it and pass the folder
 ```
 
-Install by name (`tingle module install <name>`) is not available yet. A name
-or any other argument without `--path`, including a URL, is refused with:
+Two kinds of argument are refused as usage errors (exit 2), followed by the
+usage lines:
 
-```
-tingle module install: install by name is not supported yet
-```
+- a URL (`https://…`, `http://…`, `git@…` or any `<scheme>://…`). Modules are
+  installed through sources, not from a URL:
+
+  ```
+  tingle module install: direct URLs are not supported; add a source with 'tingle module source add <name> <url>', then install by name
+  ```
+
+- a version pin such as `my-module@1.2.0` (any argument holding `@`). Each
+  source offers one version of a module, the one its index lists:
+
+  ```
+  tingle module install: pinning is not supported yet
+  ```
+
+Any other argument that is neither a valid `<name>` nor `<source>/<name>`
+(lowercase letters, digits and `-`, starting with a letter, on each side of
+the `/`) is refused with `invalid module name '<argument>'` (exit 1).
 
 ### What the module folder holds
 
@@ -238,7 +273,7 @@ What a module can rely on: the documented `tingle <cmd>` commands,
 arguments described above, the `module.json` and `commands.json` formats,
 `~/.tingle/<name>/` for its state, and pinned `darthjee/*:<tag>` images.
 
-### Install a module
+### Install a module from a folder
 
 ```
 tingle module install --path ~/src/my-module
@@ -254,12 +289,108 @@ Installed my-module from path (commands: hello)
 
 `tingle hello` then works, and `tingle --help` lists it under `Modules:`.
 
+### Install by name
+
+```
+tingle module install my-module
+```
+
+tingle looks `my-module` up in its local **catalog**: the indexes of your
+sources, as [`tingle module refresh`](#tingle-module-refresh) last fetched
+them. On success, it prints one line on stdout with the module, the version
+the catalog lists, the source it came from and its commands:
+
+```
+Installed my-module 1.0.0 from default (commands: hello)
+```
+
+**The catalog.** Install by name reads the catalog as it is, however old, and
+never fetches it again on its own, with one exception: when there is no
+catalog at all (no source has ever been refreshed), it refreshes every source
+once, then goes on. The report of that refresh goes to stderr:
+
+```
+Refreshed default (1 module)
+Installed my-module 1.0.0 from default (commands: hello)
+```
+
+The install goes ahead even if some sources failed to refresh, as long as one
+of them yields a catalog. To see newer modules or versions later, run
+`tingle module refresh` yourself.
+
+**Choosing a source.** A bare `<name>` is looked up in every source. When
+several sources offer that name, the install is refused and the candidates
+are listed with their versions; pick one with `<source>/<name>`:
+
+```
+tingle module install: my-module is offered by several sources; use <source>/<name>:
+  default/my-module 1.0.0
+  team/my-module 2.0.0
+```
+
+```
+tingle module install team/my-module
+```
+
+`<source>/<name>` only looks in that source's catalog. This rule also means
+that a source you add can never silently take the place of a module of the
+default source. See [What a source is](#what-a-source-is) for the sources
+themselves.
+
+**What is downloaded and checked.** Before anything is installed, tingle:
+
+1. downloads the module's zip from the address the catalog lists, over HTTPS
+   only (redirects included). Your `~/.curlrc` is ignored. A download that
+   stalls (under 1 KiB/s for 30 seconds) is aborted, but a slow one is never
+   cut off;
+2. checks the zip against the `sha256` hash the catalog lists. A mismatch is
+   always fatal: tingle cannot tell a stale catalog from a tampered file.
+   Nothing in the zip is read before this check;
+3. checks the list of files in the zip, and refuses one that holds an
+   absolute path, a `..` component or a symlink;
+4. unpacks it into a temporary folder outside the tingle folder, and finds the
+   module in it: either the zip's top level holds `commands.json`, or the zip
+   holds a single folder (such as the `repo-<sha>/` folder of a GitHub
+   archive) that holds it. Anything else (including an extra `__MACOSX/`
+   folder) is refused as a malformed zip;
+5. checks that the `name` in the module's `module.json` is the name the
+   catalog lists, so that a source cannot install a module under another
+   name.
+
+From then on, the install is exactly a `--path` install of that folder: the
+same checks and the same files, described in
+[What the module folder holds](#what-the-module-folder-holds). The temporary
+folder is removed afterwards, even on a failure or Ctrl-C. A module already
+installed is refused before anything is downloaded (unless you pass
+`--replace`). The download runs before tingle takes its lock, so a slow
+download never blocks another `tingle module` command or `tingle update`.
+
+**What is recorded.** tingle records the module's **origin**, the source name
+(`default` for the default source), together with the version and the hash of
+the zip. [`tingle module list`](#tingle-module-list) shows them.
+
+**No notice.** Installing from the default source or from a source you added
+prints no trust notice (see [Trust: a module runs as you](#trust-a-module-runs-as-you)).
+
+**Dry run.** `--check` never refreshes the catalog, not even the first time.
+With no catalog, it is refused with a suggestion to run
+`tingle module refresh`. With a catalog, it downloads and checks the zip in a
+temporary folder that it then removes, and prints `Would install …`:
+
+```
+Would install my-module 1.0.0 from default (commands: hello)
+```
+
 ### Options
+
+The options apply to every form: `<name>`, `<source>/<name>` and
+`--path <dir>`.
 
 - `--check` — Dry run. Runs every check and prints what would happen
   (`Would install …` or `Would replace …`), without writing anything. It exits
   with the status the real run would have: 0, or 1 with the same refusal
-  message (2 for a usage error).
+  message (2 for a usage error). With a name, it never refreshes the catalog
+  (see [Install by name](#install-by-name)).
 - `--replace` — Replace an installed module of the same name. On a module that
   is not installed it is a plain install, so scripts can use it every time.
 - `--force` — Only with `--replace`. Replace the module even when its installed
@@ -280,11 +411,26 @@ Replaced my-module - → - from path (commands: hello)
 ```
 
 A module installed from a folder has no recorded version, so both versions
-print as `-`.
+print as `-`. A module installed by name shows the version it had and the one
+the catalog lists now:
 
-- `--replace` installs **whatever is in `<dir>`**, including an older version
-  of the module. Downgrades are allowed, and there is no confirmation prompt:
-  the flag is your consent.
+```
+tingle module install --replace my-module
+```
+
+```
+Replaced my-module 1.0.0 → 2.0.0 from default (commands: hello)
+```
+
+- `--replace` installs **whatever is in `<dir>`**, or whatever version the
+  catalog lists for `<name>`, including an older version of the module.
+  Downgrades are allowed, and there is no confirmation prompt: the flag is
+  your consent.
+- `--replace <name>` follows the same [source rule](#install-by-name) as a
+  first install: it looks the name up in every source, not only in the one
+  the module came from. When several sources offer it, name the source
+  (`--replace team/my-module`). A module installed with `--path` can be
+  replaced by one installed by name; its origin then becomes the source.
 - The commands of the old version are replaced by those of the new one. A
   command the new version no longer has is gone.
 - Before replacing, tingle checks the installed files against what it
@@ -322,6 +468,38 @@ The main cases:
 | `<name> requires tingle >= <version>` | The module needs a newer tingle; run `tingle update` first. |
 | `commands.json …` or `module.json …` | The module folder is not valid; the message names the problem to fix in it. |
 | `<folder> is not writable` | Fix the permissions of the tingle folder. |
+
+Install by name adds its own refusals. They also exit 1 and write nothing to
+the tingle folder; `<name>` is the module name or `<source>/<name>` as you
+typed it:
+
+| Refusal | What to do |
+|---|---|
+| `<name> is not in the catalog; run tingle module refresh to update the catalog` | Check the name, then run `tingle module refresh`: the module may be newer than your catalog. With `<source>/<name>`, check the source too. |
+| `<name> is offered by several sources; use <source>/<name>:` | Run it again with one of the `<source>/<name>` candidates listed under the message. |
+| `<name>: there is no local catalog yet; run tingle module refresh to fetch it` | Only with `--check`, which never refreshes: run `tingle module refresh` first. |
+| `<name>: could not fetch the catalog; nothing was installed` | There was no catalog and the automatic refresh failed for every source; the refresh messages above it say why. Check your network and retry. |
+| `<name>: could not download <url> (curl exit <code>); run tingle module refresh if the catalog is stale` | Check your network. If the source moved the zip, `tingle module refresh` and retry. |
+| `<name>: the downloaded zip does not match the catalog's sha256; the catalog may be stale, run tingle module refresh` | Run `tingle module refresh` and retry. If it is still refused, the source serves a zip that does not match its own index: tell the source's maintainer. tingle never retries or refreshes on its own here. |
+| `<name>: the zip holds an absolute path, a '..' component or a symlink; the source's zip is unsafe` | The source's zip cannot be installed; tell its maintainer. |
+| `<name>: the download is not a valid zip; the source's zip is malformed` | As above. |
+| `<name>: could not unpack the zip; nothing was installed` | Check the free space in `TMPDIR` (or `/tmp`) and retry. |
+| `<name>: no commands.json at the zip root or in its single top-level folder; the source's zip is malformed` | As above: the zip must hold the module at its top level, or in one single folder. |
+| `<name>: the downloaded module is named '<other>' in its module.json; the source's entry is inconsistent, nothing was installed` | The source lists the module under a name that its `module.json` does not use; tell the source's maintainer. |
+| `<name>: invalid catalog entry; run tingle module refresh` | Run `tingle module refresh`. |
+| `<tool> is required; install it and retry` | Install `curl`, `unzip` or `jq`. |
+| `sha256sum or shasum is required; install one and retry` | Install one of them. |
+| `could not create a temporary folder; nothing was changed` | Check that `TMPDIR` (or `/tmp`) exists and is writable. |
+
+A URL (`direct URLs are not supported; …`) and a version pin
+(`pinning is not supported yet`) are usage errors and exit 2 (see
+[Usage](#usage)). A catalog file that cannot be read is skipped with a
+warning, and the other sources are still used. It still counts as a catalog,
+so it does not trigger the automatic first refresh:
+
+```
+tingle module: warning: ignoring the cached index of source 'team' (not valid JSON); run 'tingle module refresh team'
+```
 
 If an install is interrupted (for example with Ctrl-C):
 
@@ -447,9 +625,10 @@ About the suggested fixes:
   leftovers of an interrupted run. When the module itself is installed,
   `remove <name>` removes the module too, so prefer the `install --replace`
   fix to keep it. See [`tingle module remove`](#tingle-module-remove).
-- A suggested fix may name a form that arrives in a later tingle release
-  (installing by name, such as `tingle module install --replace --force foo`).
-  Until then, use the `--path <dir>` form.
+- A fix that names the module installs it by name from the catalog (see
+  [Install by name](#install-by-name)). If the name is offered by several
+  sources, use `<source>/<name>` with the module's origin, such as
+  `tingle module install --replace --force team/foo`.
 
 ### Exit status
 
@@ -646,9 +825,11 @@ of the installed files.
 
 There is no `enable` or `disable` command. To switch a module off, remove it:
 
-- **If you can install it again** (you still have its folder): run
-  `tingle module remove <name>`, and reinstall it later with
-  `tingle module install --path <dir>`.
+- **If you can install it again** (you still have its folder, or one of your
+  sources offers it): run `tingle module remove <name>`, and reinstall it
+  later with `tingle module install --path <dir>` or
+  `tingle module install <name>`. By name, you get the version the catalog
+  lists then, which may differ from the one you removed.
 - **Otherwise**, keep a copy first:
 
   ```bash
@@ -738,10 +919,9 @@ A **source** is a place modules are published from: an address that serves an
 index of modules. `tingle module source` lists, adds and removes the sources
 your tingle knows about.
 
-In this version, sources are only recorded: nothing reads them yet. Fetching a
-source's index (`tingle module refresh`) and installing a module by name from
-it come in a later tingle release. Until then, modules are installed with
-[`tingle module install --path <dir>`](#tingle-module-install).
+[`tingle module refresh`](#tingle-module-refresh) fetches the index of each
+source into the local catalog, and
+[`tingle module install <name>`](#install-by-name) installs a module from it.
 
 ### Usage
 
@@ -794,9 +974,9 @@ default	https://raw.githubusercontent.com/darthjee/tingle/1.0.0/sources/index/de
 team	https://example.com/tingle/index.json	never
 ```
 
-Since `tingle module refresh` is not available yet, every source shows
-`never` in this version. Once it is, the last column shows the time of the
-last fetch in UTC, such as `2026-12-08T10:15:00Z`.
+Once a source has been refreshed with
+[`tingle module refresh`](#tingle-module-refresh), the last column shows the
+time of its last successful fetch in UTC, such as `2026-12-08T10:15:00Z`.
 
 With no source added, only `default` is listed. `list` changes nothing and
 exits 0, even when it skips a broken source file (see
@@ -822,8 +1002,8 @@ notice, it is not a question: there is no confirmation prompt.
 - `add` does not check the URL: it never connects to it, so it works offline
   and cannot tell whether the address serves an index. A wrong address shows
   up only when the source is refreshed.
-- The hint names `tingle module refresh`, which comes in a later tingle
-  release. Until then, an added source is recorded but not used.
+- Run the [`tingle module refresh`](#tingle-module-refresh) the hint names
+  to fetch the source's index; its modules can then be installed by name.
 - There is no `--replace`: to change a source's URL, remove the source, then
   add it again.
 
@@ -908,9 +1088,139 @@ added in `sources/vendor/<name>.json`, in the tingle folder. Prefer
 | A refusal of `add` or `remove` (see the tables above) | 1, nothing written |
 | Usage error: no verb, an unknown verb, a missing or extra argument, or an unknown option | 2, message and usage on stderr |
 
+## `tingle module refresh`
+
+### Usage
+
+```
+tingle module refresh [<source>]
+```
+
+Without an argument, `refresh` fetches the index of every source, one after
+another: `default` first, then the sources you added, in the order
+[`tingle module source list`](#source-list) shows them. With `<source>`, it
+fetches only that source's index. `--` ends option parsing, and
+`tingle module refresh --help` prints the usage.
+
+```
+tingle module refresh
+```
+
+```
+Refreshed default (3 modules)
+Refreshed team (1 module)
+```
+
+Each source that refreshed prints one `Refreshed <source> (<n> modules)` line
+on stdout. A source that failed prints a message on stderr instead (see
+[When a refresh fails](#when-a-refresh-fails)).
+
+### The catalog
+
+The fetched indexes make up the local **catalog**, which
+[install by name](#install-by-name) reads:
+
+- each source has one file, `sources/cache/<source>.json`, in the tingle
+  folder. It holds the source's index, the time it was fetched and the
+  address it was fetched from; `tingle module source list` shows that time;
+- a file is only replaced once the new index has been fully downloaded and
+  checked, so an interrupted refresh leaves the previous copy in place;
+- `tingle module source remove` deletes the source's file. A full refresh
+  also deletes the file of a source that no longer exists (for example one
+  whose file you deleted by hand), and every refresh deletes the temporary
+  files an interrupted refresh left behind;
+- `sources/cache/` is not part of the tingle release: `tingle update` keeps it
+  as it is. In a git checkout of tingle, it is git-ignored.
+
+**When to refresh.** `tingle module install <name>` never refreshes the
+catalog on its own, however old it is, except the very first time, when
+there is no catalog at all (see [Install by name](#install-by-name)). Run
+`refresh` to see the modules and versions your sources publish now, for
+example before `tingle module install --replace <name>`, or when a name is
+not found or a zip no longer matches its hash.
+
+`refresh` only writes to `sources/cache/`. It changes no installed module,
+takes no lock, and is not blocked by another `tingle module` command or by
+`tingle update`.
+
+The index is fetched over HTTPS only, redirects included, and your
+`~/.curlrc` is ignored. A source gets 10 seconds to connect and 30 seconds to
+send its whole index, and an index may not be larger than 1 MiB.
+
+### When a refresh fails
+
+A source that fails **keeps its previous copy** of the index, if it had one,
+and the other sources are still refreshed. Two kinds of failure:
+
+- **The source cannot be reached** (offline, a DNS failure, a timeout, an HTTP
+  error, or an index over 1 MiB):
+
+  ```
+  tingle module refresh: team: could not fetch https://example.com/tingle/index.json (the server returned an HTTP error); keeping the previous copy
+  ```
+
+  The reason in parentheses is `the server returned an HTTP error`,
+  `the connection timed out`, `the index is too large` or
+  `curl exit <code>`.
+- **The index is rejected.** tingle checks the whole index before it keeps
+  it. One bad entry (an invalid module name, a hash that is not 64 hex
+  characters, an address that is not `https://`, a version that is not a
+  version number like `1.2.3`, including `latest`) or a module listed twice
+  rejects the **whole** index, never just that entry:
+
+  ```
+  tingle module refresh: team: index rejected (invalid entry 2: version); keeping the previous copy
+  ```
+
+  An index in a format this tingle does not know may need a newer tingle:
+
+  ```
+  tingle module refresh: team: index rejected (unknown format); keeping the previous copy; run 'tingle update' if the source needs a newer tingle
+  ```
+
+  Ask the source's maintainer to fix any other rejected index.
+
+Other refusals:
+
+| Refusal | What to do |
+|---|---|
+| `tingle module refresh: unknown source '<source>'` | Check the name with `tingle module source list`. A source whose file is broken is skipped with a warning, and counts as unknown. |
+| `tingle module refresh: no valid source to refresh` | There is no source at all. In a git checkout of tingle, `sources/default.json` does not exist, so add a source first. |
+| `tingle module refresh: <tool> is required; install it and retry` | Install `curl` or `jq`. |
+| `tingle module refresh: cannot write sources/cache/; check the permissions of the tingle folder` | Fix the permissions of the tingle folder. |
+
+### Exit status
+
+| Result | Status |
+|---|---|
+| Every source refreshed | 0 |
+| `--help` | 0, usage on stdout |
+| At least one source failed; the others were still refreshed | 1 |
+| An unknown source, no source at all, a missing tool or an unwritable `sources/cache/` | 1, nothing fetched |
+| Usage error: an unknown option or more than one source | 2, message and usage on stderr |
+
+A partial failure exits 1 so that scripts notice it, even though the other
+sources were updated.
+
 ## Examples
 
 ```bash
+# Fetch the index of every source into the local catalog.
+tingle module refresh
+
+# Fetch the index of one source only.
+tingle module refresh team
+
+# Install a module by name from the catalog.
+tingle module install my-module
+
+# Install it from one source, when several sources offer that name.
+tingle module install team/my-module
+
+# Move an installed module to the version the catalog lists now.
+tingle module refresh
+tingle module install --replace my-module
+
 # See what installing a module would do, without changing anything.
 tingle module install --check --path ~/src/my-module
 
@@ -944,8 +1254,9 @@ tingle module remove lone
 # List the sources modules are published from.
 tingle module source list
 
-# Add a source (it is recorded; nothing is fetched).
+# Add a source (it is recorded; nothing is fetched), then fetch its index.
 tingle module source add team https://example.com/tingle/index.json
+tingle module refresh team
 
 # Remove a source; the modules installed from it are kept.
 tingle module source remove team
@@ -961,5 +1272,16 @@ tingle module source remove team
   (a shipped file, so a hand edit to it stops the update unless you use
   `--force`).
   In a git checkout of tingle, `sources/vendor/` is git-ignored.
+- The catalog (`sources/cache/`) is not part of the release either:
+  `tingle update` never touches it. In a git checkout of tingle, it is
+  git-ignored.
+- Downgrading tingle with `tingle update <version>` to a release without
+  `tingle module` makes the module commands disappear from `tingle`,
+  `tingle --help` and completion, but leaves the files of the installed
+  modules in place. A downgrade to a release without the catalog removes
+  `sources/default.json`, but leaves the sources you added
+  (`sources/vendor/`), the catalog (`sources/cache/`) and the installed
+  modules untouched. Updating forward again restores everything, with no
+  other step.
 - A module cannot take over a built-in command: tingle's own commands always
   win.
