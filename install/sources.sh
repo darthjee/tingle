@@ -64,7 +64,32 @@
 #          LC_ALL=C order
 #     The caller writes the messages.
 #
-# Dependencies: jq, wc, sort.
+#   sources_list_main <root>
+#     `tingle module source list`: prints "<name>\t<url>\t<fetched_at>" per
+#     valid source (sources_read's order and warnings), where <fetched_at>
+#     is the string read from sources/cache/<name>.json as it is, or
+#     "never" (no warning about the cache). Returns 0.
+#
+#   sources_add_main <root> <name> <url>
+#     `tingle module source add`: checks the name pattern, the reserved
+#     names, the URL, then that sources/vendor/<name>.json does not exist
+#     (valid or not); creates sources/vendor/ and writes the source file
+#     atomically (a ".tingle-<name>.XXXXXX" temporary file in
+#     sources/vendor/, then a rename; it is removed on any failure). Prints
+#     the trust notice and the refresh hint on stderr. Returns 0, or 1 on a
+#     refusal (message on stderr, nothing written).
+#
+#   sources_remove_main <root> <name>
+#     `tingle module source remove`: refuses "default", then an invalid or
+#     unknown name (no sources/vendor/<name>.json); deletes the vendor file
+#     (valid or not) and sources/cache/<name>.json, then prints "Removed
+#     source '<name>'." on stdout. Returns 0, or 1 on a refusal.
+#
+#   The three take no lock: they write only to sources/vendor/ and
+#   sources/cache/, which `tingle update` never touches, never touch
+#   vendor/ or commands/vendor/, and never use the network.
+#
+# Dependencies: jq, wc, sort, mkdir, mktemp, chmod, mv, rm.
 #
 
 # Name check (docs/agents/specs/module/README.md, "Naming"). ASCII only,
@@ -336,4 +361,112 @@ sources_resolve() {
     esac
     printf '%s' "$candidates" | LC_ALL=C sort
     return 3
+}
+
+# --- `tingle module source` subcommand bodies ---------------------------------
+
+# sources_refuse <verb> <text...>
+# Prints "tingle module source <verb>: <text>" on stderr, sanitized.
+sources_refuse() {
+    local verb="$1"
+    shift
+    sources_sanitize "tingle module source $verb: $*" >&2
+}
+
+# sources_fetched_at <root> <name>
+# Prints the "fetched_at" string of sources/cache/<name>.json, sanitized, or
+# "never" when the file is missing or unreadable, is not one JSON object, or
+# has no non-empty string "fetched_at". Never warns: cache problems belong
+# to the catalog readers.
+sources_fetched_at() {
+    local cache="$1/sources/cache/$2.json" value=""
+    if [ -f "$cache" ]; then
+        value="$(jq -s -r \
+            'if length == 1 and (.[0] | type) == "object" and (.[0].fetched_at | type) == "string"
+             then .[0].fetched_at else empty end' \
+            "$cache" 2> /dev/null)" || value=""
+    fi
+    if [ -z "$value" ]; then
+        echo "never"
+        return 0
+    fi
+    sources_sanitize "$value"
+}
+
+sources_list_main() {
+    local root="$1" listing name url
+    listing="$(sources_read "$root")"
+    while IFS='	' read -r name url; do
+        [ -n "$name" ] || continue
+        printf '%s\t%s\t%s\n' "$name" "$url" "$(sources_fetched_at "$root" "$name")"
+    done <<EOF_LISTING
+$listing
+EOF_LISTING
+    return 0
+}
+
+sources_add_main() {
+    local root="$1" name="$2" url="$3" vendor target tmp
+    if ! module_name_is_valid "$name"; then
+        sources_refuse add "invalid source name '$name'"
+        return 1
+    fi
+    case "$name" in
+        default|path)
+            sources_refuse add "'$name' is a reserved source name"
+            return 1
+            ;;
+    esac
+    if ! sources_url_is_valid "$url"; then
+        sources_refuse add "invalid URL '$url': it must start with https:// and hold no credentials, spaces or control characters"
+        return 1
+    fi
+    vendor="$root/sources/vendor"
+    target="$vendor/$name.json"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        sources_refuse add "source '$name' already exists; remove it first"
+        return 1
+    fi
+
+    # The temporary file lives in sources/vendor/ itself, so the rename
+    # stays on one filesystem; its ".tingle-" name is skipped by readers.
+    if ! mkdir -p "$vendor" 2> /dev/null \
+        || ! tmp="$(mktemp "$vendor/.tingle-$name.XXXXXX" 2> /dev/null)"; then
+        sources_refuse add "cannot write sources/vendor/$name.json; check the permissions of the tingle folder"
+        return 1
+    fi
+    if ! jq -n --arg url "$url" '{format: 1, url: $url}' > "$tmp" 2> /dev/null \
+        || ! chmod 644 "$tmp" 2> /dev/null \
+        || ! mv -f -- "$tmp" "$target" 2> /dev/null; then
+        rm -f -- "$tmp" 2> /dev/null
+        sources_refuse add "cannot write sources/vendor/$name.json; check the permissions of the tingle folder"
+        return 1
+    fi
+
+    echo "$name is not maintained by tingle; installing from it means trusting it to run code as you." >&2
+    echo "Run 'tingle module refresh $name' to fetch its index." >&2
+    return 0
+}
+
+sources_remove_main() {
+    local root="$1" name="$2" target
+    if [ "$name" = "default" ]; then
+        sources_refuse remove "the default source cannot be removed"
+        return 1
+    fi
+    target="$root/sources/vendor/$name.json"
+    if ! module_name_is_valid "$name" || { [ ! -e "$target" ] && [ ! -L "$target" ]; }; then
+        sources_refuse remove "unknown source '$name'"
+        return 1
+    fi
+    if ! rm -f -- "$target" 2> /dev/null || [ -e "$target" ] || [ -L "$target" ]; then
+        sources_refuse remove "cannot delete sources/vendor/$name.json; check the permissions of the tingle folder"
+        return 1
+    fi
+    if ! rm -f -- "$root/sources/cache/$name.json" 2> /dev/null; then
+        sources_refuse remove "cannot delete sources/cache/$name.json; check the permissions of the tingle folder"
+        return 1
+    fi
+    echo "Removed source '$name'."
+    return 0
 }
