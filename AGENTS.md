@@ -39,6 +39,10 @@ written in uppercase on purpose.
   `node/`, or `bin/`, except for build, release, install and CI tooling and
   config (e.g. `Makefile`, `scripts/`, `install/`, `completions/`,
   `commands/`, `docker-compose.yml`, `.circleci/`, `.github/`).
+- **NEVER**: place data files outside the folders that hold them:
+  `sources/` holds the module source definitions and indexes (the tracked
+  `sources/index/default.json`, the release-generated `sources/default.json`,
+  and the git-ignored `sources/vendor/` and `sources/cache/`).
 - **NEVER**: place documentation anywhere other than `docs/guides/`
   (user-facing guides) or `docs/agents/` (agent-facing docs), except for
   root-level files required by tooling or convention (`README.md`,
@@ -63,8 +67,9 @@ full descriptions. Delegate work to the agent that owns the area:
 - `node` — Node.js scripts under `node/`.
 - `python` — Python scripts under `python/`, except `python/tests/shell/`,
   which belongs to `shell`.
-- `shell` — Bash/Shell scripts under `shell/`, and the shell test harness
-  under `python/tests/shell/`.
+- `shell` — Bash/Shell scripts under `shell/`, the shell test harness
+  under `python/tests/shell/`, the module sources library
+  `install/sources.sh`, and the module sources data under `sources/`.
 - `product-owner` — content under `docs/agents/` (architecture, flow, folder
   structure, contributing, issues, plans, specs).
 - `guide` — content under `docs/guides/` (end-user guides, one per `tingle`
