@@ -707,7 +707,18 @@ Release zips are signed with `ssh-keygen -Y sign` (Ed25519, namespace
   `TINGLE_RELEASE_KEY_FINGERPRINT` is set, requires it to match.
   `TINGLE_ASSUME_YES` never skips a fingerprint mismatch. The embedded key
   is known before any download, so `bootstrap.sh` prompts first, then
-  downloads. It verifies the zip before unzipping, unzips it into a
+  downloads. Right after the zip it downloads `tingle-<version>.zip.sha256`
+  and checks the zip against it (first field of the sidecar's first line,
+  exact lowercase-hex match, an empty value is a mismatch) **before** the
+  `.sig` step, on the signed and the `TINGLE_ALLOW_UNSIGNED=1` paths alike,
+  mirroring `tingle update`; there is no opt-out. It cannot source
+  `install/manifest.sh` (inside the zip), so it carries a minimal inline hash
+  helper (`sha256sum`, falling back to `shasum -a 256`). The checksum is
+  integrity only (same GitHub Release as the zip): it catches corruption and
+  truncation, not a swapped release, and on the `TINGLE_ALLOW_UNSIGNED=1`
+  path it is the only check. Messages and rules are in
+  [tingle-release-zip.md](tingle-release-zip.md#checksum). It then
+  verifies the zip's signature before unzipping, unzips it into a
   subfolder of its work directory (so the downloaded zip and `.sig` are not
   copied into the install), requires the zip's `VERSION` to equal the
   requested version, then execs the installer with `TINGLE_REPO`,
@@ -762,14 +773,17 @@ Release zips are signed with `ssh-keygen -Y sign` (Ed25519, namespace
   against the pin.
 - **Tools.** `ssh-keygen` (OpenSSH 8.0 or later) joins the required tools of
   `bootstrap.sh` and of the web-install path of `tingle update`. A missing
-  one fails closed.
+  one fails closed. `bootstrap.sh` also requires `sha256sum` **or** `shasum`
+  (either one) for the checksum step; its start-up check (`curl`, `unzip`,
+  `bash`, `ssh-keygen`, `sha256sum`/`shasum`) runs before the fingerprint,
+  the prompt and any download.
 
 Env vars:
 
 | Variable | Used by | Meaning |
 |----------|---------|---------|
 | `TINGLE_RELEASE_KEY_FINGERPRINT` | `bootstrap.sh`, `tingle update` | Optional `SHA256:...` fingerprint that the key about to be trusted must match. |
-| `TINGLE_ALLOW_UNSIGNED` | `tingle update` | `1` opts out of verification for unsigned or pre-signing releases. |
+| `TINGLE_ALLOW_UNSIGNED` | `bootstrap.sh`, `tingle update` | `1` opts out of signature verification for unsigned or pre-signing releases. It never skips the `.sha256` checksum. |
 | `TINGLE_SIGNING_KEY` | `scripts/release_cli.sh sign` | Path of the private signing key. Release-time only. |
 | `TINGLE_SIGNING_PUBLIC_KEY` | `scripts/release_cli.sh sign`, `publish` | Public key file the new `.sig` is checked against (default `install/release_key.pub`; the previous key for a rotation release). Release-time only. |
 | `TINGLE_VERIFIED_RELEASE_KEY` | `installer.sh`, `update.sh` (set by `bootstrap.sh` and by `tingle update`) | The key line to pin, vouched for by a verified signature: on a first install, the key `bootstrap.sh` verified the zip with; on `tingle update`, the first pin or the rotated key (unset keeps the old pin). Written as the `release_key` pin; must be an `ssh-ed25519` line. |
