@@ -163,6 +163,18 @@ tingle module refresh [<source>]
 
 - There is one cached file per source, `sources/cache/<source>.json`. It holds
   the fetched index plus `fetched_at` and `url`.
+- `fetched_at` is an ISO 8601 UTC string, `YYYY-MM-DDTHH:MM:SSZ` (for example
+  `2026-12-08T14:03:00Z`). This format is fixed by the sources implementation
+  ([#467](https://github.com/darthjee/tingle/issues/467)): `tingle module
+  source list` prints it as it is, and prints `never` for a missing or
+  unreadable cache file or one with no string `fetched_at`
+  ([sources.md → `source list`](sources.md#source-list)). `source remove`
+  deletes the file.
+- The index is validated with `sources_validate_index` before it is written,
+  and names are resolved with `sources_resolve`. Both are shared routines of
+  `install/sources.sh`, added by #467; the catalog calls them and adds its
+  fetch and refresh code to the same file (see
+  [sources.md → Implementation](sources.md#implementation)).
 - The files are merged when the catalog is read.
 - A source that fails to refresh keeps its previous copy.
 - Removing a source deletes its file.
@@ -419,18 +431,20 @@ What these checks guarantee, and what they do not, is set under
 | `sources/vendor/<name>.json` | a source the user added (format: [sources.md](sources.md#source-files)) | the user |
 | `sources/cache/<source>.json` | the cached index of one source, written by `refresh` | the user |
 
-- `sources/` is a new top-level folder, owned by the `shell` agent, which owns
-  the installer-side code that reads and writes it. The implementation sub-issue
-  adds `sources/` to the list of allowed non-code folders in `AGENTS.md` and to
-  the `shell` agent's scope.
-- `sources/default.json` ships in the release zip and is replaced by
-  `tingle update`.
+- `sources/` is a top-level folder, owned by the `shell` agent, which owns
+  the installer-side code that reads and writes it. The sources implementation
+  ([#467](https://github.com/darthjee/tingle/issues/467)) adds it, with
+  `sources/vendor/` in `.gitignore`. This sub-issue adds `/sources/cache/` to
+  `.gitignore`.
+- `sources/default.json` is generated into the release zip by the build (see
+  [sources.md → Release mechanism](sources.md#release-mechanism)) and is
+  replaced by `tingle update`.
 - `sources/vendor/` and `sources/cache/` belong to the user: git-ignored,
   outside the update manifest, never hashed or pruned, the same as `vendor/` and
-  `commands/vendor/`. If `sources` joins the release zip allowlist, those
-  `.gitignore` entries are load-bearing.
+  `commands/vendor/`. `sources` is in the release zip allowlist (#467), so
+  those `.gitignore` entries are load-bearing.
 - `scripts/release_cli.sh build` refuses any packaged `sources/vendor/` or
-  `sources/cache/` path, whether or not `sources` is in the allowlist yet (see
+  `sources/cache/` path, independently of the allowlist (see
   [Release guard](README.md#release-guard),
   [#392](https://github.com/darthjee/tingle/issues/392)).
 - A module's code and command map look the same on disk whether it was installed
@@ -537,12 +551,19 @@ These tests run in the [shell test harness](README.md#test-harness).
   [trust notice](README.md#trust-notices).
 
 `tingle module source add` is specified in [sources.md](sources.md), whose
-implementation sub-issue adds its tests:
+implementation ([#467](https://github.com/darthjee/tingle/issues/467)) adds
+its tests:
 
-- The `source add` notice is printed on stderr once, when the source is added,
-  and later installs from that source print nothing.
+- The `source add` notice is printed on stderr once, when the source is added.
 - Adding a source named `path` or `default`, both
   [reserved](#requirements-on-400), is refused.
+
+This sub-issue adds the tests that need install by name (see
+[sources.md → Tests](sources.md#tests)):
+
+- later installs from an added source print no trust notice;
+- the end-to-end `install --replace <name>` ambiguity case;
+- the `.gitignore` entry `/sources/cache/` and its updater and release tests.
 
 The source-file and index validation cases (version grammar, `sha256`,
 duplicate names, unknown fields, unknown `format`, size cap) and the ambiguity
