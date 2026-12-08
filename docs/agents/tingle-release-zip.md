@@ -129,9 +129,14 @@ contract as its authoritative spec.
   installs without it stay valid (they are unpinned).
 - **`.sha256` sidecar**: `tingle-<tag>.zip.sha256`, `sha256sum` format — one
   line `<64-hex>  tingle-<tag>.zip` (two spaces) — so `sha256sum -c` /
-  `shasum -a 256 -c` works from `dist/`. It is an integrity check only, not
-  authentication: it comes from the same host as the zip, so a swapped zip
-  can come with a swapped hash. Authentication is the `.sig`.
+  `shasum -a 256 -c` works from `dist/`. Both `bootstrap.sh` and
+  `tingle update` download it and check the zip against it before the
+  signature, on every path (see [Verification](#verification)). It is an
+  integrity check only, not authentication: it comes from the same GitHub
+  Release (same host) as the zip, so it catches corruption and truncation,
+  not a swapped release — a swapped zip can come with a swapped hash.
+  Authentication is the `.sig`. On the `TINGLE_ALLOW_UNSIGNED=1` path the
+  checksum is the only check.
 - **`.sig` signature**: `tingle-<tag>.zip.sig`, a detached SSH signature
   (`ssh-keygen -Y sign` format) of the zip, namespace `tingle-release`. See
   [Signing](#signing) and [Verification](#verification).
@@ -230,8 +235,62 @@ never the one in the zip it verifies; `install/installer.sh` and
 `install/verify.sh`; it carries a minimal inline copy of the same verify
 call.
 
-A failed check deletes the download and changes nothing, like a `.sha256`
-mismatch. Messages:
+### Checksum
+
+Both `bootstrap.sh` and `tingle update` (`shell/update/executor.sh`, step 4)
+check the zip against its `.sha256` sidecar right after downloading the zip,
+**before** the `.sig` step and before unzipping. In `bootstrap.sh` the order
+after the y/N confirmation is:
+
+1. download the zip;
+2. download `<URL>.sha256` and compare it with the zip;
+3. download and verify the `.sig`;
+4. unzip, check `VERSION`, hand off to the installer.
+
+- **Always on.** The check runs on the signed path and on the
+  `TINGLE_ALLOW_UNSIGNED=1` path alike; `TINGLE_ALLOW_UNSIGNED=1` never
+  skips it, and there is no opt-out env var. Every published release
+  (0.2.1 and later) ships a `.sha256`.
+- **Hash rule.** The expected hash is the first whitespace-separated field
+  of the first line of the `.sha256` (the file-name field is ignored); the
+  actual hash is the lowercase hex printed by the tool; the two are compared
+  as exact strings. An empty expected value (empty or malformed sidecar) is
+  a mismatch.
+- **Tools.** `sha256sum` is preferred, with `shasum -a 256` as the fallback
+  (the same order as `tingle_sha256` in `install/manifest.sh`).
+  `bootstrap.sh` cannot source `install/manifest.sh` (it is inside the zip),
+  so it carries a minimal inline hash helper. `sha256sum` **or** `shasum`
+  (either one is enough) joins `curl`, `unzip`, `bash` and `ssh-keygen` in
+  `bootstrap.sh`'s start-up tool check, which runs before the fingerprint,
+  the prompt and any download.
+- **Download status.** The sidecar download uses the same HTTP-status
+  handling as the `.sig`: `<status>` is the HTTP status, `000` on a network
+  failure, and `404` for a missing `file://` path (test hook).
+- **Output.** No success line is printed for the checksum; the signature
+  step keeps printing `Signature verified (...)`.
+- **Trust limits.** The `.sha256` comes from the same GitHub Release as the
+  zip, so it catches corruption and truncation, not a swapped release;
+  authentication is the `.sig`. On the `TINGLE_ALLOW_UNSIGNED=1` path the
+  checksum is the only check. Running it before the signature means a
+  truncated or corrupted download is reported as a checksum mismatch, not
+  as a signature failure that reads like tampering. A zip swapped together
+  with its `.sha256` passes the checksum and is still caught by the `.sig`
+  when the release is signed.
+
+`bootstrap.sh` messages (stderr, exit 1; the download is deleted and nothing
+is changed):
+
+- neither tool on `PATH`:
+  `bootstrap.sh: sha256sum or shasum is required to verify the release download`
+- sidecar not downloadable:
+  `bootstrap.sh: could not download the checksum <url>.sha256 (HTTP <status>); nothing was changed`
+- mismatch (`<expected>` may be empty):
+  `bootstrap.sh: checksum mismatch for tingle-<version>.zip (expected '<expected>', got '<actual>'); nothing was changed`
+
+### Signature failures
+
+A failed signature check deletes the download and changes nothing, like a
+`.sha256` mismatch. Messages:
 
 - invalid signature, wrong key, tampered zip or wrong namespace:
   `signature verification failed for tingle-<version>.zip; nothing was changed`

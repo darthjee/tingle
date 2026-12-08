@@ -48,7 +48,8 @@ not configured:
 ## How the web installer checks the release
 
 Before it unpacks anything, the one-line installer checks that the release
-zip is a genuine tingle release. This section covers only the web installer.
+zip arrived complete and is a genuine tingle release. This section covers
+only the web installer.
 A cloned repository is not checked this way.
 
 The installer's error and warning messages start with `bootstrap.sh: `, the
@@ -57,9 +58,26 @@ below as you see them.
 
 ### Requirements
 
-Besides `curl`, `unzip` and `bash`, the web installer needs `ssh-keygen`
-from **OpenSSH 8.0 or later** to check the release signature. It comes
-preinstalled on macOS and on almost every Linux system.
+Besides `curl`, `unzip` and `bash`, the web installer needs:
+
+- `sha256sum` **or** `shasum` (either one is enough), to check the
+  download's checksum (see [The checksum check](#the-checksum-check)).
+  `sha256sum` comes preinstalled on Linux and `shasum` on macOS.
+- `ssh-keygen` from **OpenSSH 8.0 or later**, to check the release
+  signature. It comes preinstalled on macOS and on almost every Linux
+  system.
+
+If neither `sha256sum` nor `shasum` is found, the installer stops at once,
+before it asks anything or downloads anything, and prints:
+
+```
+bootstrap.sh: sha256sum or shasum is required to verify the release download
+```
+
+Install one of them (on Linux, `sha256sum` is part of the `coreutils`
+package), then run the installer again.
+
+For `ssh-keygen`:
 
 - If `ssh-keygen` is **missing**, the installer stops at once, before it
   asks anything or downloads anything.
@@ -114,14 +132,56 @@ Put installer settings like this one right before `bash`, after the `|`.
 That is where the installer runs. A setting written before `curl` only
 reaches `curl`, and the installer never sees it.
 
-### The signature check
+### The checksum check
 
 Each tingle release has three files: the zip `tingle-<version>.zip`, its
 checksum `tingle-<version>.zip.sha256`, and its signature
-`tingle-<version>.zip.sig`. The installer script has the tingle release
-public key built in. After you confirm, it downloads the zip and its
-signature and checks the signature against that key, before it unpacks
-anything. When the check passes, it prints:
+`tingle-<version>.zip.sig`. After you confirm, the installer downloads the
+zip, then its checksum, and checks the zip against the checksum. It does
+this first, before it checks the signature and before it unpacks anything.
+Nothing is printed when the checksum matches.
+
+If the checksum can't be downloaded, the installer stops and installs
+nothing:
+
+```
+bootstrap.sh: could not download the checksum <url>.sha256 (HTTP <status>); nothing was changed
+```
+
+`<status>` is `000` when the download failed because of the network. Try
+again later, or pick another release.
+
+If the zip does not match its checksum, the installer stops and installs
+nothing:
+
+```
+bootstrap.sh: checksum mismatch for tingle-<version>.zip (expected '<expected>', got '<actual>'); nothing was changed
+```
+
+`<expected>` is the value from the checksum file (it is empty when that
+file is empty), and `<actual>` is the checksum of the zip you downloaded.
+
+The two checks catch different problems:
+
+- A **checksum mismatch** means the download is corrupted or incomplete,
+  for example because the connection dropped. Run the installer again.
+- A **signature failure** (see [The signature check](#the-signature-check))
+  means the zip is not the one tingle signed. Do not install that release.
+
+The checksum comes from the same place as the zip, so it does not prove
+who made the zip: anyone who can swap the zip can swap the checksum too. It
+only shows that the download is complete and not corrupted. The signature
+is what proves the zip is a genuine tingle release.
+
+Every tingle release has a checksum file, and there is no setting to skip
+this check, not even `TINGLE_ALLOW_UNSIGNED` (see
+[Installing an unsigned release](#installing-an-unsigned-release)).
+
+### The signature check
+
+The installer script has the tingle release public key built in. Once the
+checksum matches, it downloads the release signature and checks it against
+that key, before it unpacks anything. When the check passes, it prints:
 
 ```
 Signature verified (SHA256:...)
@@ -211,7 +271,8 @@ right before `bash`, together with the version:
 curl -fsSL https://raw.githubusercontent.com/darthjee/tingle/main/install/bootstrap.sh | TINGLE_ALLOW_UNSIGNED=1 TINGLE_VERSION=0.9.0 bash
 ```
 
-The installer then warns, and installs the release without checking it:
+The installer then warns, and installs the release without checking its
+signature:
 
 ```
 bootstrap.sh: warning: no signature for tingle-0.9.0.zip (HTTP 404); installing it UNVERIFIED because TINGLE_ALLOW_UNSIGNED=1, and pinning no release key
@@ -225,6 +286,12 @@ Keep in mind:
 - With it set, a signature that fails to download for any reason (including
   a network failure) is treated the same way, and the release is installed
   unverified. Only use it for a release you know is unsigned.
+- The checksum is still checked (see [The checksum check](#the-checksum-check)).
+  `TINGLE_ALLOW_UNSIGNED=1` does not get past a checksum that is missing or
+  does not match. With no signature, though, the checksum is the **only**
+  check: it shows that the download is complete, not that the zip is a
+  genuine tingle release. That is why the release is still installed
+  "UNVERIFIED".
 - An install made this way has **no pinned key**. The next
   [`tingle update`](update.md) to a signed release pins one (see
   [Installs without a pinned key](update.md#installs-without-a-pinned-key)).
