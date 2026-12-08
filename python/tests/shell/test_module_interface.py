@@ -222,6 +222,16 @@ def test_sources_copy_of_the_name_check_is_byte_identical(tingle_env):
     )
 
 
+def test_main_copy_of_the_name_check_is_byte_identical(tingle_env):
+    """``shell/module/main.sh``'s ``module_name_is_valid`` is the hub's, character for character."""
+    hub_text = (tingle_env.root / "bin" / "tingle").read_text()
+    main_text = (tingle_env.root / "shell" / "module" / "main.sh").read_text()
+
+    assert hub.definition(main_text, "module_name_is_valid") == hub.definition(
+        hub_text, "module_name_is_valid"
+    )
+
+
 # --- the reader: same results as the hub's copy ----------------------------------
 
 

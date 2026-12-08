@@ -2,8 +2,9 @@
 
 Called as ``main.sh complete <words...> <cur>``: only the committed words
 (all but the last) are inspected, and the exit status is always 0. ``install``,
-``list``, ``remove`` and ``source`` are offered: ``install`` with its flags and
-the file fallback after ``--path``, nothing after ``list``, after ``remove``
+``list``, ``refresh``, ``remove`` and ``source`` are offered: ``install`` with
+its flags and the file fallback after ``--path`` (never a catalog name),
+nothing after ``list`` or ``refresh`` (never a source name), after ``remove``
 its flags and the valid module names of ``commands/vendor/*.json`` and
 ``vendor/*/`` (orphan halves included), and after ``source`` its verbs, then
 nothing (source names are never offered). ``--help`` is never offered.
@@ -38,11 +39,11 @@ def module_complete(tingle_env):
 @pytest.mark.parametrize("cur", ["", "i", "x"])
 def test_no_committed_word_offers_the_subcommands(module_complete, cur):
     """The current word is never inspected: the subcommand list is offered as is."""
-    assert module_complete(cur) == ["install", "list", "remove", "source"]
+    assert module_complete(cur) == ["install", "list", "refresh", "remove", "source"]
 
 
 def test_no_word_at_all_offers_the_subcommands(module_complete):
-    assert module_complete() == ["install", "list", "remove", "source"]
+    assert module_complete() == ["install", "list", "refresh", "remove", "source"]
 
 
 @pytest.mark.parametrize(
@@ -87,6 +88,10 @@ def test_after_path_asks_for_files(module_complete, committed, cur):
         pytest.param(["list", ""], id="after-list"),
         pytest.param(["list", "--"], id="after-list-dash"),
         pytest.param(["list", "x", ""], id="after-list-and-a-word"),
+        pytest.param(["refresh", ""], id="after-refresh"),
+        pytest.param(["refresh", "t"], id="after-refresh-prefix"),
+        pytest.param(["refresh", "team", ""], id="after-refresh-and-a-source"),
+        pytest.param(["refresh", "--", ""], id="after-refresh-dash"),
         pytest.param(["bogus", ""], id="unknown-subcommand"),
         pytest.param(["--help", ""], id="help"),
         pytest.param(["bogus", "--path", ""], id="unknown-then-path"),
@@ -266,6 +271,12 @@ def test_source_offers_nothing_after_a_verb(module_complete, populated_sources, 
     assert module_complete("source", *committed, cur) == []
 
 
+@pytest.mark.parametrize("cur", ["", "t"])
+def test_refresh_offers_no_source_names(module_complete, populated_sources, cur):
+    """Source names are deferred: nothing after ``refresh``, even with sources on disk."""
+    assert module_complete("refresh", cur) == []
+
+
 def test_source_completion_never_reads_sources(tingle_env, module_complete, non_root):
     """An unreadable ``sources/`` changes nothing: completion never opens it."""
     sources = tingle_env.root / "sources"
@@ -285,7 +296,11 @@ def test_hub_completes_the_subcommands(complete):
     """Through the hub's level-two completion, ``tingle module <TAB>`` offers the subcommands."""
     result = complete("module", "")
 
-    assert (result.code, result.words, result.stderr) == (0, ("install", "list", "remove", "source"), "")
+    assert (result.code, result.words, result.stderr) == (
+        0,
+        ("install", "list", "refresh", "remove", "source"),
+        "",
+    )
 
 
 def test_hub_completes_the_remove_names(complete, make_module):
