@@ -86,15 +86,15 @@ def cache_file(sources_dir):
 
 
 @pytest.fixture
-def source(tingle_env, call_fn):
-    """Return ``source(*args) -> Result``: ``tingle module source <args>``.
+def source(run_tingle):
+    """Return ``source(verb, *args) -> Result``: ``tingle module source <verb> -- <args>``.
 
-    Drives the subcommand bodies of the copied root's ``install/sources.sh``.
+    End to end through the copied root's ``bin/tingle``. The ``--`` lets a
+    test pass a dash-led name or URL as it is.
     """
-    library = tingle_env.root / "install" / "sources.sh"
 
     def _source(verb, *args):
-        return call_fn(library, f"sources_{verb}_main", tingle_env.root, *args)
+        return run_tingle(["module", "source", verb, "--", *args])
 
     return _source
 

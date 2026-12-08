@@ -2,10 +2,11 @@
 
 Called as ``main.sh complete <words...> <cur>``: only the committed words
 (all but the last) are inspected, and the exit status is always 0. ``install``,
-``list`` and ``remove`` are offered: ``install`` with its flags and the file
-fallback after ``--path``, nothing after ``list``, and after ``remove`` its
-flags and the valid module names of ``commands/vendor/*.json`` and
-``vendor/*/`` (orphan halves included). ``--help`` is never offered.
+``list``, ``remove`` and ``source`` are offered: ``install`` with its flags and
+the file fallback after ``--path``, nothing after ``list``, after ``remove``
+its flags and the valid module names of ``commands/vendor/*.json`` and
+``vendor/*/`` (orphan halves included), and after ``source`` its verbs, then
+nothing (source names are never offered). ``--help`` is never offered.
 """
 
 import os
@@ -37,11 +38,11 @@ def module_complete(tingle_env):
 @pytest.mark.parametrize("cur", ["", "i", "x"])
 def test_no_committed_word_offers_the_subcommands(module_complete, cur):
     """The current word is never inspected: the subcommand list is offered as is."""
-    assert module_complete(cur) == ["install", "list", "remove"]
+    assert module_complete(cur) == ["install", "list", "remove", "source"]
 
 
 def test_no_word_at_all_offers_the_subcommands(module_complete):
-    assert module_complete() == ["install", "list", "remove"]
+    assert module_complete() == ["install", "list", "remove", "source"]
 
 
 @pytest.mark.parametrize(
@@ -229,6 +230,54 @@ def test_unreadable_vendor_folder_offers_only_the_flags(tingle_env, module_compl
         os.chmod(vendor, 0o755)
 
 
+# --- source --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def populated_sources(tingle_env):
+    """Hand-place sources and a cache: completion must never offer their names."""
+    sources = tingle_env.root / "sources"
+    for folder, name in (("vendor", "team"), ("vendor", "list"), ("cache", "team")):
+        (sources / folder).mkdir(parents=True, exist_ok=True)
+        (sources / folder / f"{name}.json").write_text('{"format": 1, "url": "https://a"}')
+    (sources / "default.json").write_text('{"format": 1, "url": "https://a"}')
+
+
+@pytest.mark.parametrize("cur", ["", "a", "x"])
+def test_source_offers_its_verbs(module_complete, populated_sources, cur):
+    assert module_complete("source", cur) == ["list", "add", "remove"]
+
+
+@pytest.mark.parametrize(
+    "committed",
+    [
+        pytest.param(["list"], id="list"),
+        pytest.param(["add"], id="add-name"),
+        pytest.param(["add", "team"], id="add-url"),
+        pytest.param(["remove"], id="remove-name"),
+        pytest.param(["remove", "team"], id="remove-after-name"),
+        pytest.param(["bogus"], id="unknown-verb"),
+        pytest.param(["--"], id="double-dash"),
+    ],
+)
+@pytest.mark.parametrize("cur", ["", "t"])
+def test_source_offers_nothing_after_a_verb(module_complete, populated_sources, committed, cur):
+    """No source names, even with ``sources/vendor/`` and ``sources/cache/`` populated."""
+    assert module_complete("source", *committed, cur) == []
+
+
+def test_source_completion_never_reads_sources(tingle_env, module_complete, non_root):
+    """An unreadable ``sources/`` changes nothing: completion never opens it."""
+    sources = tingle_env.root / "sources"
+    (sources / "vendor").mkdir(parents=True)
+    sources.chmod(0o000)
+    try:
+        assert module_complete("source", "") == ["list", "add", "remove"]
+        assert module_complete("source", "remove", "") == []
+    finally:
+        os.chmod(sources, 0o755)
+
+
 # --- through the hub -----------------------------------------------------------------
 
 
@@ -236,7 +285,7 @@ def test_hub_completes_the_subcommands(complete):
     """Through the hub's level-two completion, ``tingle module <TAB>`` offers the subcommands."""
     result = complete("module", "")
 
-    assert (result.code, result.words, result.stderr) == (0, ("install", "list", "remove"), "")
+    assert (result.code, result.words, result.stderr) == (0, ("install", "list", "remove", "source"), "")
 
 
 def test_hub_completes_the_remove_names(complete, make_module):
@@ -273,3 +322,15 @@ def test_hub_falls_back_to_files_after_path(complete, tingle_env):
     result = complete("module", "install", "--path", "srcd")
 
     assert (result.code, result.words, result.stderr) == (0, ("srcdir",), "")
+
+
+def test_hub_completes_the_source_verbs(complete, populated_sources):
+    result = complete("module", "source", "")
+
+    assert (result.code, result.words, result.stderr) == (0, ("list", "add", "remove"), "")
+
+
+def test_hub_offers_no_source_names(complete, populated_sources):
+    result = complete("module", "source", "remove", "t")
+
+    assert (result.code, result.words, result.stderr) == (0, (), "")

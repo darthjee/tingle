@@ -1,5 +1,7 @@
 """Texts of ``tingle module install`` and ``remove`` ("Messages" of their specs) for the tests."""
 
+from __future__ import annotations
+
 import re
 
 PREFIX = "tingle module install: "
@@ -46,6 +48,7 @@ MODULE_USAGE = [
     "    install    Install a module (extra commands) from a local directory",
     "    list       List installed modules and report inconsistencies",
     "    remove     Remove an installed module, or the leftovers of one",
+    "    source     Manage the sources modules are installed from",
     "",
     "Run tingle module <subcommand> --help for its options.",
 ]
@@ -88,3 +91,26 @@ def remove_usage_error(text: str) -> list[str]:
 def module_usage_error(text: str) -> list[str]:
     """Return the stderr lines of a subcommand-level usage error: the message, then the usage."""
     return [MODULE_PREFIX + text, *MODULE_USAGE]
+
+
+# Usage texts of ``tingle module source`` (sources.md "Usage errors").
+SOURCE_USAGE = [
+    "usage: tingle module source list",
+    "       tingle module source add <name> <url>",
+    "       tingle module source remove <name>",
+]
+SOURCE_VERB_USAGE = {
+    "list": ["usage: tingle module source list"],
+    "add": ["usage: tingle module source add <name> <url>"],
+    "remove": ["usage: tingle module source remove <name>"],
+}
+
+
+def source_usage_error(text: str, verb: str | None = None) -> list[str]:
+    """Return the stderr lines of a ``source`` usage error: the message, then the usage.
+
+    With ``verb``, the prefix and the usage line are that verb's.
+    """
+    if verb is None:
+        return [f"tingle module source: {text}", *SOURCE_USAGE]
+    return [f"tingle module source {verb}: {text}", *SOURCE_VERB_USAGE[verb]]

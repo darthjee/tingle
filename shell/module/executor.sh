@@ -3,14 +3,17 @@
 # executor.sh - Runs a `tingle module` subcommand whose command line
 # main.sh has already parsed and validated. It is a thin layer over
 # install/module.sh, which holds the only implementation of the guard chain
-# and the write procedure (and of `remove`), and over list.sh for the
-# read-only listing: the executor adds no check, no write and no message of
-# its own.
+# and the write procedure (and of `remove`), over install/sources.sh for
+# `source`, and over list.sh for the read-only listing: the executor adds no
+# check, no write and no message of its own.
 #
 # Usage (called only by main.sh, never by the user):
 #   executor.sh install <check> <replace> <force> <dir>
 #   executor.sh list
 #   executor.sh remove <check> <force> <name>
+#   executor.sh source list
+#   executor.sh source add <name> <url>
+#   executor.sh source remove <name>
 #
 # Inputs:
 #   <check>    - "1" for --check (dry run), "0" otherwise.
@@ -19,8 +22,10 @@
 #                passes "1" together with <replace> "1").
 #   <dir>      - The raw --path value. It may be empty or start with "-":
 #                module_resolve and check 0 handle both.
-#   <name>     - The raw <name> of `remove`. It may be empty or start with
-#                "-": module_remove_main refuses an invalid name (exit 1).
+#   <name>     - The raw <name> of `remove` or `source add|remove`. It may
+#                be empty or start with "-": module_remove_main and
+#                install/sources.sh refuse an invalid name (exit 1).
+#   <url>      - The raw <url> of `source add`, checked by sources_add_main.
 #
 # The module is installed into the folder of the running tingle (two levels
 # above this file). module_install_main prints the --path trust notice, the
@@ -34,13 +39,18 @@
 # `list` takes no further argument and runs list.sh (same directory), which
 # prints the report on stdout.
 #
+# `source` sources install/sources.sh and calls sources_list_main,
+# sources_add_main or sources_remove_main with the install root; they print
+# their own output and messages, take no lock and return 0 or 1.
+#
 # Exit status: module_install_main's (0 or 1) for install;
-# module_remove_main's (0 or 1) for remove; list.sh's (0, or
+# module_remove_main's (0 or 1) for remove; the sources_*_main function's
+# (0 or 1) for source; list.sh's (0, or
 # 1 when the loader status cannot be read) for list; 2 on any other shape of
 # arguments, which is a programming error that cannot come from the CLI.
 #
 # Dependencies: <tingle root>/install/module.sh (and what it sources);
-# list.sh in the same directory.
+# <tingle root>/install/sources.sh; list.sh in the same directory.
 #
 # No `set -euo pipefail` here, on purpose: install/module.sh is written to
 # run with the caller's shell options unset (it checks every status itself,
@@ -52,6 +62,25 @@ INSTALL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 
 if [ "$#" -eq 1 ] && [ "$1" = "list" ]; then
     exec "$SCRIPT_DIR/list.sh"
+fi
+
+if [ "$1" = "source" ]; then
+    case "${2:-}:$#" in
+        list:2|add:4|remove:3)
+            # shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
+            . "$INSTALL_ROOT/install/sources.sh"
+            ;;
+        *)
+            echo "tingle module: internal error" >&2
+            exit 2
+            ;;
+    esac
+    case "$2" in
+        list) sources_list_main "$INSTALL_ROOT" ;;
+        add) sources_add_main "$INSTALL_ROOT" "$3" "$4" ;;
+        remove) sources_remove_main "$INSTALL_ROOT" "$3" ;;
+    esac
+    exit $?
 fi
 
 if [ "$#" -eq 4 ] && [ "$1" = "remove" ]; then

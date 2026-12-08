@@ -19,6 +19,9 @@
 #     staging entries and invalid names are hidden), deduplicated, in
 #     LC_ALL=C order. Nothing once the name is committed, and nothing after
 #     `--`;
+#   - after `source`: its verbs `list add remove`, then nothing once a verb
+#     is committed. Source names are never offered: sources/ and the cache
+#     are never read;
 #   - nothing otherwise (`list` takes no flag and no argument).
 # `--help` is never offered. Always exits 0. Listing the names of
 # commands/vendor/ and vendor/ is its only file access: no jq, no hashing,
@@ -32,7 +35,9 @@
 set -euo pipefail
 
 # Must match the subcommands main.sh knows (its run_module case statement).
-SUBCOMMANDS="install list remove"
+SUBCOMMANDS="install list remove source"
+# Must match the verbs main.sh knows (its run_source case statement).
+SOURCE_VERBS="list add remove"
 FILES_SENTINEL="__tingle_files__"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -137,6 +142,9 @@ case "${committed[0]}" in
         ;;
     remove)
         complete_remove "${committed[@]:1}"
+        ;;
+    source)
+        [ "${#committed[@]}" -gt 1 ] || echo "$SOURCE_VERBS"
         ;;
     *)
         ;;
