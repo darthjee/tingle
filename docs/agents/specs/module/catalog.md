@@ -27,15 +27,13 @@ This spec covers:
   [guard chain](install-guard.md#guard-chain).
 
 The format of the sources, the format of the index, tingle's default source and
-`tingle module source list|add|remove` belong to
-[#400](https://github.com/darthjee/tingle/issues/400).
-
-> **Open question:** What is the format of a source file and of the index a source serves, and what is tingle's default source? (#400, see README.md#open-questions)
+`tingle module source list|add|remove` are specified in
+[sources.md](sources.md) ([#400](https://github.com/darthjee/tingle/issues/400)).
 
 ### Requirements on #400
 
 The catalog relies on these properties. The format that #400 specifies must
-have them:
+have them, and [sources.md](sources.md) meets every one of them:
 
 - source names follow the [module name pattern](README.md#naming), so they
   cannot contain `/` or `@`;
@@ -52,9 +50,10 @@ have them:
 [#370](https://github.com/darthjee/tingle/issues/370), adds these requirements:
 
 - an entry's `version` must match a version pattern: semver-like `X.Y.Z`,
-  optionally with a pre-release or build part. The exact grammar is #400's, but
-  it must exclude non-versions such as `latest` (in any casing), `stable`, `main`
-  or an empty string;
+  optionally with a pre-release or build part. The exact grammar is the
+  SemVer 2.0.0 [version grammar](sources.md#version-grammar), which excludes
+  non-versions such as `latest` (in any casing), `stable`, `main` or an empty
+  string;
 - an entry's `sha256` is exactly 64 hex characters, accepted in either case and
   stored in lowercase;
 - the hash is SHA-256, with no algorithm negotiation: another algorithm needs a
@@ -64,8 +63,9 @@ have them:
 [#371](https://github.com/darthjee/tingle/issues/371), adds two requirements:
 
 - the default source is a file in the tingle repository, not in a separate
-  repository, because the default-source modules live there. #400 keeps the
-  format, the exact path or URL, and how it is served;
+  repository, because the default-source modules live there. The format, the
+  exact path and URL, and how it is served are in
+  [sources.md → Default source](sources.md#default-source);
 - `tingle module source add` prints the
   [`source add` trust notice](README.md#trust-notices) once, on stderr, when a
   source is added.
@@ -85,9 +85,10 @@ have them:
   [Deferred](README.md#deferred)).
 - `list` flagging updates. It is explicitly deferred by
   [#378](https://github.com/darthjee/tingle/issues/378) (see
-  [Version visibility](README.md#version-visibility)), because it waits for
-  [#400](https://github.com/darthjee/tingle/issues/400) to settle whether an
-  index lists one version of a module or several.
+  [Version visibility](README.md#version-visibility)). It is no longer blocked:
+  an index lists one version per module
+  ([sources.md → Index versions](sources.md#index-versions)), so "an update
+  exists" means the index `version` differs from the recorded `version`.
 
 `show` is no longer future work: [`tingle module show`](README.md#tingle-module-show)
 is specified in the README and implemented by
@@ -116,16 +117,18 @@ tingle module install <name>@<version>            # reserved: pinning
   `git@` or another URL scheme is refused with a clear message pointing to
   sources. The syntax stays free for a future version.
 - `@version` is reserved. `<name>@<version>` and `<source>/<name>@<version>`
-  are reserved for pinning. Until #400 decides whether an index lists several
-  versions, an argument holding `@` is refused with a clear message.
+  are reserved for pinning. Pinning is deferred (one version per name in index
+  `format: 1`, see [sources.md → Index versions](sources.md#index-versions)),
+  so an argument holding `@` is refused with the "pinning is not supported yet"
+  message.
 - Once pinning ships, `latest` is never a valid pin (see
   [Integrity](README.md#no-mutable-versions)).
 - Source names follow the module name pattern, so
   `<source>/<name>@<version>` parses unambiguously.
-
-> **Open question:** Does an index list one version of a module or several, and what does `<name>@<version>` then select? (#400, see README.md#open-questions)
-
-> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
+- `<source>/<name>` is required when a bare name is offered by several
+  sources: the bare name is refused, and the message lists every candidate (see
+  [sources.md → Ambiguous names](sources.md#ambiguous-names)).
+  `<source>/<name>` always narrows the lookup to that one source.
 
 The first version of `install`
 ([#395](https://github.com/darthjee/tingle/issues/395)) accepts only `--path`.
@@ -198,7 +201,7 @@ reuses the installer's existing tools and patterns
 | # | Step | On failure |
 |---|---|---|
 | 1 | Check the required tools: `curl`, `unzip`, `jq`, and `sha256sum` or `shasum`. That is the installer's own list, with no `wget` fallback. | refuse, nothing written |
-| 2 | Look the name up in the catalog to get its source, version, zip URL and `sha256`. If no catalog exists, refresh once first. | not found: refuse and suggest `tingle module refresh`; ambiguous: the rule from #400 |
+| 2 | Look the name up in the catalog to get its source, version, zip URL and `sha256`. If no catalog exists, refresh once first. | not found: refuse and suggest `tingle module refresh`; ambiguous: refuse, per [sources.md → Ambiguous names](sources.md#ambiguous-names) |
 | 3 | Create a work folder with `mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX"`, outside the install root. An EXIT/INT/TERM trap removes it on a failure or signal during the fetch. Once the fetch succeeds, the trap stays in place until the [orchestrator's trap replaces it](install-guard.md#return-or-exit), covering EXIT, INT and TERM; that trap then removes the folder on success, failure or signal. | — |
 | 4 | Download with `curl -q -fsSL --proto =https --proto-redir =https --connect-timeout 10 --speed-limit 1024 --speed-time 30 -o <work>/module.zip <url>`. Only HTTPS is used, including redirects, and the user's `~/.curlrc` is ignored. | refuse |
 | 5 | Check the file with `tingle_sha256` against the catalog's `sha256`, comparing the full 64-hex strings in lowercase, never a prefix. | refuse, saying the catalog may be stale; no automatic retry or refresh |
@@ -268,9 +271,7 @@ Alternatives considered:
 | Rejected | Why |
 |---|---|
 | Zip root only | Simplest, but GitHub's auto-generated archives could not be served as is. |
-| A `root` field in the index entry naming the subfolder | Precise, but it adds a field to #400's index schema, and a wrong value only shows up at install. |
-
-> **Open question:** Is `<source>/<name>` required or optional when two sources offer the same module name? (#400, see README.md#open-questions)
+| A `root` field in the index entry naming the subfolder | Precise, but it adds a field to the [index schema](sources.md#index-format), and a wrong value only shows up at install. |
 
 ### Origin and trust notice
 
@@ -295,9 +296,14 @@ The timeouts are fixed, with no override setting.
 | zip | no total limit; aborted only if it stalls (`--speed-limit 1024 --speed-time 30`) |
 
 The index fetch uses `curl -q` and the same HTTPS-only options as the zip
-download (`--proto =https --proto-redir =https`).
+download (`--proto =https --proto-redir =https`). It also passes
+`--max-filesize 1048576`, and the size is checked again after the download (see
+the 1 MiB cap in [sources.md → Index format](sources.md#index-format)).
 
 ## Edge cases
+
+The source-file and `tingle module source` edge cases, the index size cap and
+duplicate names are in [sources.md → Edge cases](sources.md#edge-cases).
 
 ### Refresh edge cases
 
@@ -344,9 +350,10 @@ download (`--proto =https --proto-redir =https`).
 - `sources/vendor/` and `sources/cache/` are as sensitive as `vendor/`: whoever
   can write them decides what `install <name>` downloads. The shared-install
   warning of the [trust model](README.md#trust-model) extends to both folders.
-- An ambiguity rule that refuses a bare name unless it is written
-  `<source>/<name>` (#400) also stops an added source from silently taking the
-  place of a module in the default source.
+- The [ambiguity rule](sources.md#ambiguous-names), which refuses a bare name
+  offered by several sources unless it is written `<source>/<name>`, also stops
+  an added source from silently taking the place of a module in the default
+  source.
 - Accepted limitations while signing is deferred
   ([#372](https://github.com/darthjee/tingle/issues/372); prerequisite
   [#412](https://github.com/darthjee/tingle/issues/412); see
@@ -389,9 +396,8 @@ What these checks guarantee, and what they do not, is set under
   apply.
 - A source URL that contains credentials (`https://user:token@…`) is refused,
   so no secret is stored in a source file or shown by `source list`.
-  Authentication to private sources is left to #400.
-
-> **Open question:** How does tingle authenticate to a private source? (#400, see README.md#open-questions)
+  Private sources are not supported; their authentication is deferred (see
+  [sources.md → Private sources](sources.md#private-sources)).
 
 ## Performance
 
@@ -409,8 +415,8 @@ What these checks guarantee, and what they do not, is set under
 
 | Path | Content | Comes from |
 |---|---|---|
-| `sources/default.json` | tingle's default sources (format: #400) | the release |
-| `sources/vendor/<name>.json` | a source the user added (format: #400) | the user |
+| `sources/default.json` | tingle's default source (format: [sources.md](sources.md#source-files)) | the release |
+| `sources/vendor/<name>.json` | a source the user added (format: [sources.md](sources.md#source-files)) | the user |
 | `sources/cache/<source>.json` | the cached index of one source, written by `refresh` | the user |
 
 - `sources/` is a new top-level folder, owned by the `shell` agent, which owns
@@ -489,7 +495,8 @@ These tests run in the [shell test harness](README.md#test-harness).
 - With no catalog, install refreshes once; with an existing catalog, it does not
   refresh (checked in the call log).
 - A name that is not found is refused with a message suggesting `refresh`; an
-  ambiguous name follows #400's rule.
+  ambiguous name follows the
+  [ambiguity rule](sources.md#ambiguous-names).
 - A 404 and a `sha256` mismatch are each refused, with nothing written.
 - A mismatch is reported before `unzip -Z` runs: for a zip that would also fail
   the entry check, the error is the hash error, not the entry error.
@@ -529,13 +536,17 @@ These tests run in the [shell test harness](README.md#test-harness).
 - An install from the default source or from an added source prints no
   [trust notice](README.md#trust-notices).
 
-`tingle module source add` belongs to
-[#400](https://github.com/darthjee/tingle/issues/400), which adds its tests:
+`tingle module source add` is specified in [sources.md](sources.md), whose
+implementation sub-issue adds its tests:
 
 - The `source add` notice is printed on stderr once, when the source is added,
   and later installs from that source print nothing.
 - Adding a source named `path` or `default`, both
   [reserved](#requirements-on-400), is refused.
+
+The source-file and index validation cases (version grammar, `sha256`,
+duplicate names, unknown fields, unknown `format`, size cap) and the ambiguity
+cases are listed in [sources.md → Tests](sources.md#tests).
 
 ### Argument tests
 
