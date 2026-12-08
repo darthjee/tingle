@@ -8,7 +8,15 @@ from pathlib import Path
 from tests.shell.support.repo import repo_root
 
 # The release allowlist: what scripts/release_cli.sh ships.
-RELEASE_ALLOWLIST = ("bin", "commands", "completions", "install", "shell")
+RELEASE_ALLOWLIST = ("bin", "commands", "completions", "install", "shell", "sources")
+
+# Untracked files of a checkout that a release never ships (git-ignored):
+# hand-placed vendor maps, added sources, the catalog cache, and the default
+# source, which only the release build generates.
+_CHECKOUT_ONLY = {
+    "commands": ("vendor",),
+    "sources": ("vendor", "cache", "default.json"),
+}
 
 
 @dataclass(frozen=True)
@@ -36,7 +44,8 @@ class ShellEnv:
 def build_template(destination: Path) -> Path:
     """Copy the release allowlist from the repository into ``destination``.
 
-    ``commands/vendor/`` is not copied (see ``_ignore_vendor_maps``).
+    ``commands/vendor/`` and the untracked parts of ``sources/`` are not
+    copied (see ``_ignore_vendor_maps``).
     """
     source = repo_root()
     destination.mkdir(parents=True, exist_ok=True)
@@ -48,13 +57,16 @@ def build_template(destination: Path) -> Path:
 
 
 def _ignore_vendor_maps(directory, names):
-    """Leave out ``commands/vendor/``: hand-placed maps of the checkout are never copied.
+    """Leave out ``commands/vendor/`` and ``sources/{vendor,cache,default.json}``.
 
-    A developer checkout may hold git-ignored vendor maps; the template must
-    hold only what a release ships, so tests start without any module.
+    A developer checkout may hold git-ignored vendor maps, added sources, a
+    catalog cache or a generated default source; the template must hold only
+    what the tracked tree ships, so tests start without any module or source
+    (a dev checkout has no ``sources/default.json``).
     """
-    if Path(directory).name == "commands" and Path(directory).parent == repo_root():
-        return [name for name in names if name == "vendor"]
+    directory = Path(directory)
+    if directory.parent == repo_root() and directory.name in _CHECKOUT_ONLY:
+        return [name for name in names if name in _CHECKOUT_ONLY[directory.name]]
     return []
 
 

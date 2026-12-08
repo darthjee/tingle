@@ -28,11 +28,13 @@ host integration (git, ssh, kube and aws config, the SSH agent, and
 
 `shell/module/` holds `tingle module`, the core command that manages modules
 (see [Command registries](#command-registries) and
-[Module trust model](#module-trust-model)). Only the `install` subcommand
-exists for now (`tingle module install [--check] [--replace [--force]] --path
-<dir>`); `list`, `remove`, `check`, `show`, `refresh` and `source` are unknown
-subcommands (usage error, status 2) until their own issues add them, with no
-stubs.
+[Module trust model](#module-trust-model)). The `install`, `list`, `remove`
+and `source` subcommands exist (`tingle module install [--check] [--replace
+[--force]] --path <dir>`, `tingle module source list|add|remove`, ...);
+`check`, `show` and `refresh` are unknown subcommands (usage error, status 2)
+until their own issues add them, with no stubs. `source` runs the
+`sources_*_main` bodies of `install/sources.sh` through
+`shell/module/executor.sh` (see [`install/`](#install)).
 
 - `shell/module/main.sh`: the flow-verb dispatcher (`run`, `complete`), as in
   `shell/linux/main.sh`. For `run` it owns **all** parsing: the subcommand
@@ -623,8 +625,12 @@ verifies the zip), `install/installer.sh` (copies files and writes
 `tingle.json`), `install/update.sh` (update mode), and the sourced libraries
 `install/manifest.sh` (hashes and `tingle.json` helpers),
 `install/verify.sh` (signature helpers), `install/lock.sh` (the shared write
-lock, below) and `install/module.sh` (the module install guard chain and write
-procedure). `install/release_key.pub` holds the release public key. Owned by
+lock, below), `install/module.sh` (the module install guard chain and write
+procedure) and `install/sources.sh` (module sources: source-file and index
+validation, name resolution across sources, and the `tingle module source
+list|add|remove` bodies; see
+[specs/module/sources.md](specs/module/sources.md#implementation)), which
+`shell/module/executor.sh` sources next to `module.sh`. `install/release_key.pub` holds the release public key. Owned by
 the `shell` agent. The zip and `tingle.json` contracts are in
 [tingle-release-zip.md](tingle-release-zip.md).
 
@@ -633,7 +639,8 @@ no shell options and run nothing when sourced, and each one sources its own
 dependencies from its own folder. `install/installer.sh` checks that its
 helpers are present before it starts (`manifest.sh`, `lock.sh`, `update.sh`,
 `verify.sh`): `lock.sh` is in the list because `update.sh` sources it.
-`module.sh` is not, because the installer never sources it.
+`module.sh` and `sources.sh` are not, because the installer never sources
+them.
 
 #### Write lock
 

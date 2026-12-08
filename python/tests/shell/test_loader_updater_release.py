@@ -153,10 +153,12 @@ def test_release_build_leaves_modules_out(checkout):
 
 
 def test_release_zip_ships_the_module_libraries(checkout):
-    """The release zip (and its MANIFEST) holds ``install/module.sh`` and ``install/lock.sh``.
+    """The release zip (and its MANIFEST) holds the libraries of ``tingle module``.
 
     ``shell/module/main.sh`` sources ``install/module.sh``, which sources
-    ``install/lock.sh``; the installer's helper list does not name ``module.sh``.
+    ``install/lock.sh``, and ``install/sources.sh`` for ``source``; the
+    installer's helper list names none of ``module.sh`` and ``sources.sh``.
+    The default source (generated) and its index (tracked) ship too.
     """
     result = checkout.build()
 
@@ -164,3 +166,6 @@ def test_release_zip_ships_the_module_libraries(checkout):
     for listed in (checkout.zip_entries(), checkout.manifest_paths()):
         assert "install/module.sh" in listed
         assert "install/lock.sh" in listed
+        assert "install/sources.sh" in listed
+        assert "sources/default.json" in listed
+        assert "sources/index/default.json" in listed

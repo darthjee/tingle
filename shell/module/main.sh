@@ -13,6 +13,10 @@
 #   tingle module install [--check] [--replace [--force]] --path <dir>
 #   tingle module list
 #   tingle module remove [--check] [--force] <name>
+#   tingle module source list
+#   tingle module source add <name> <url>
+#   tingle module source remove <name>
+#   tingle module source [<verb>] --help
 #
 # Subcommands:
 #   install   Install a module from a local directory. On a valid call,
@@ -27,10 +31,18 @@
 #             `executor.sh remove <check> <force> <name>`, where <check> and
 #             <force> are 0 or 1 and <name> is the raw positional argument
 #             (validated by module_remove_main, so `remove -- --x` exits 1).
+#   source    Manage the sources modules are installed from
+#             (docs/agents/specs/module/sources.md). <verb> is list (no
+#             argument), add <name> <url> or remove <name>; `--` ends the
+#             options and no verb takes one. On a valid call, runs
+#             `executor.sh source <verb> [<name> [<url>]]` with the raw
+#             positional arguments (validated by install/sources.sh, so
+#             `source add -- --x <url>` exits 1).
 #
 # Exit status: 2 on a usage error (message and usage lines on stderr), 0 on
 # --help (help on stdout); otherwise the executor's status. A usage error is
-# found before install/module.sh is sourced: this file never sources it.
+# found before install/module.sh or install/sources.sh is sourced: this file
+# never sources either.
 #
 # Dependencies: executor.sh and completion.sh in the same directory.
 #
@@ -60,6 +72,7 @@ module_usage() {
     echo "    install    Install a module (extra commands) from a local directory"
     echo "    list       List installed modules and report inconsistencies"
     echo "    remove     Remove an installed module, or the leftovers of one"
+    echo "    source     Manage the sources modules are installed from"
     echo ""
     echo "Run tingle module <subcommand> --help for its options."
 }
@@ -96,6 +109,23 @@ remove_help() {
     echo "    --help        Print this help and exit"
 }
 
+# The usage of `source`: one line per verb.
+source_usage() {
+    echo "usage: tingle module source list"
+    echo "       tingle module source add <name> <url>"
+    echo "       tingle module source remove <name>"
+}
+
+# source_verb_usage <verb>
+# The usage line of one `source` verb.
+source_verb_usage() {
+    case "$1" in
+        list) echo "usage: tingle module source list" ;;
+        add) echo "usage: tingle module source add <name> <url>" ;;
+        remove) echo "usage: tingle module source remove <name>" ;;
+    esac
+}
+
 # module_error <message>
 # Prints "tingle module: <message>" and the full usage block on stderr, then
 # exits 2.
@@ -129,6 +159,20 @@ list_error() {
 remove_error() {
     sanitize "tingle module remove: $1" >&2
     remove_usage >&2
+    exit 2
+}
+
+# source_error <message> [<verb>]
+# Prints "tingle module source[ <verb>]: <message>" on stderr, then the
+# usage of <verb> (or of `source` without one), then exits 2.
+source_error() {
+    if [ -n "${2:-}" ]; then
+        sanitize "tingle module source $2: $1" >&2
+        source_verb_usage "$2" >&2
+    else
+        sanitize "tingle module source: $1" >&2
+        source_usage >&2
+    fi
     exit 2
 }
 
@@ -290,6 +334,78 @@ run_remove() {
     exec "$SCRIPT_DIR/executor.sh" remove "$check" "$force" "${positionals[0]}"
 }
 
+# --- source --------------------------------------------------------------------
+
+# run_source [<verb> [args...]]
+# --help anywhere before `--` wins: the verb's usage when the first word is
+# a verb, otherwise the three usage lines. Then the first word must be a
+# verb (list, add, remove). Its arguments: `--` ends the options, any other
+# word starting with "-" before `--` is an unknown option (no verb takes
+# one), and the positionals are counted: list takes none, add <name> <url>
+# and remove <name>.
+run_source() {
+    local arg verb options=1 expected
+    local -a positionals=()
+
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && break
+        if [ "$arg" = "--help" ]; then
+            case "${1:-}" in
+                list|add|remove) source_verb_usage "$1" ;;
+                *) source_usage ;;
+            esac
+            exit 0
+        fi
+    done
+
+    # A leading `--` ends the options before the verb: the words after it
+    # are all positionals.
+    if [ "${1:-}" = "--" ]; then
+        options=0
+        shift
+    fi
+    [ "$#" -gt 0 ] || source_error "missing verb"
+    verb="$1"
+    shift
+    case "$verb" in
+        list) expected=0 ;;
+        add) expected=2 ;;
+        remove) expected=1 ;;
+        -?*)
+            [ "$options" -eq 0 ] || source_error "unknown option '$verb'"
+            source_error "unknown verb '$verb'"
+            ;;
+        *) source_error "unknown verb '$verb'" ;;
+    esac
+
+    for arg in "$@"; do
+        if [ "$options" -eq 1 ]; then
+            case "$arg" in
+                --)
+                    options=0
+                    continue
+                    ;;
+                -?*)
+                    source_error "unknown option '$arg'" "$verb"
+                    ;;
+            esac
+        fi
+        positionals+=("$arg")
+    done
+
+    if [ "${#positionals[@]}" -gt "$expected" ]; then
+        source_error "unexpected argument '${positionals[$expected]}'" "$verb"
+    fi
+    if [ "${#positionals[@]}" -lt "$expected" ]; then
+        if [ "${#positionals[@]}" -eq 0 ]; then
+            source_error "missing <name>" "$verb"
+        fi
+        source_error "missing <url>" "$verb"
+    fi
+
+    exec "$SCRIPT_DIR/executor.sh" source "$verb" ${positionals[@]+"${positionals[@]}"}
+}
+
 # --- Subcommand level ----------------------------------------------------------
 
 run_module() {
@@ -309,6 +425,9 @@ run_module() {
             ;;
         remove)
             run_remove "$@"
+            ;;
+        source)
+            run_source "$@"
             ;;
         *)
             module_error "unknown subcommand '$sub'"
