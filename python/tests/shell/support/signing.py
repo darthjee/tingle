@@ -159,6 +159,8 @@ class ReleaseServer:
         namespace: str = NAMESPACE,
         zip_version: str | None = "",
         tamper: bool = False,
+        checksum: str | None = "",
+        truncate_after_checksum: bool = False,
     ) -> Path:
         """Build, sign and serve ``tingle-<version>.zip`` with its ``.sha256``.
 
@@ -166,7 +168,12 @@ class ReleaseServer:
         ``signed_by`` the key that signs it (None: no ``.sig``).
         ``zip_version`` is the ``VERSION`` content ("": ``version``, None: no
         file). ``tamper`` appends a byte after signing; the ``.sha256`` is
-        computed last, so only the signature can catch it.
+        computed after it, so only the signature can catch it.
+        ``checksum`` is the ``.sha256`` content ("": the correct digest of the
+        zip as served, None: no ``.sha256``, any other string: written
+        verbatim, e.g. a wrong hash or a blank line with no hash).
+        ``truncate_after_checksum`` cuts the zip to half its size after the
+        ``.sha256`` is written, like a short download whose sidecar is correct.
         """
         zip_path = self.zip_path(version)
         build_zip(
@@ -181,8 +188,17 @@ class ReleaseServer:
         if tamper:
             with zip_path.open("ab") as handle:
                 handle.write(b"\0")
-        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-        Path(f"{zip_path}.sha256").write_text(f"{digest}  {zip_path.name}\n")
+        sidecar = Path(f"{zip_path}.sha256")
+        if checksum is None:
+            sidecar.unlink(missing_ok=True)
+        elif checksum == "":
+            digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+            sidecar.write_text(f"{digest}  {zip_path.name}\n")
+        else:
+            sidecar.write_text(checksum)
+        if truncate_after_checksum:
+            data = zip_path.read_bytes()
+            zip_path.write_bytes(data[: len(data) // 2])
         return zip_path
 
     def set_latest(self, version: str) -> None:
