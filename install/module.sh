@@ -21,6 +21,8 @@
 #   MODULE_ORIGIN          "path", "default" or a source name
 #   MODULE_ORIGIN_VERSION  the catalog entry's version (install by name)
 #   MODULE_ORIGIN_SHA256   the catalog entry's sha256 (install by name)
+#   MODULE_EXPECTED_NAME   the catalog entry's name (install by name), or
+#                          empty: when set, module.json's name must equal it
 #   MODULE_CLEANUP_PATHS   bash array of temporary paths the orchestrator's
 #                          trap removes
 #
@@ -33,6 +35,8 @@
 #     step, checks 2a to 11 and the write procedure (or, with MODULE_DRY_RUN,
 #     no lock, a simulated recovery and the "Would ..." line). Prints the
 #     --path trust notice on stderr when MODULE_ORIGIN is "path" (or empty).
+#     Right after check 2, refuses a module.json name that differs from
+#     MODULE_EXPECTED_NAME when that is set (install by name).
 #     Owns the single trap (EXIT, and INT and TERM through exit): rollback,
 #     then tingle_lock_release, then removal of the snapshot and of
 #     MODULE_CLEANUP_PATHS. Exits 0 or 1, never 2.
@@ -109,6 +113,7 @@ MODULE_DRY_RUN=""
 MODULE_ORIGIN=""
 MODULE_ORIGIN_VERSION=""
 MODULE_ORIGIN_SHA256=""
+MODULE_EXPECTED_NAME=""
 MODULE_CLEANUP_PATHS=()
 
 # The subcommand named in every message prefix ("install" or "remove").
@@ -591,6 +596,18 @@ module_check_names() {
         fi
     done
     return 0
+}
+
+# module_check_expected_name
+# Install by name (catalog.md "Fetch step contract"): when
+# MODULE_EXPECTED_NAME is set, module.json's name (MODULE_NAME, read by
+# module_check_names) must equal it, so a source cannot install something
+# under another name. Runs before the recovery step: nothing is written.
+module_check_expected_name() {
+    [ -n "$MODULE_EXPECTED_NAME" ] || return 0
+    [ "$MODULE_NAME" = "$MODULE_EXPECTED_NAME" ] && return 0
+    module_refuse "$MODULE_EXPECTED_NAME: the downloaded module is named '$MODULE_NAME' in its module.json; the source's entry is inconsistent, nothing was installed"
+    return 1
 }
 
 # module_check_compat
@@ -1490,6 +1507,7 @@ module_install_main() {
     module_take_lock "$root" || exit 1
     module_check_map "$tree" || exit 1
     module_check_names "$root" "$tree" || exit 1
+    module_check_expected_name || exit 1
     module_recover "$root" "$MODULE_NAME" ${dry:+"$dry"} || exit 1
     module_check_compat || exit 1
     module_check_metadata || exit 1

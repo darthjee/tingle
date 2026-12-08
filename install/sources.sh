@@ -773,3 +773,185 @@ EOF_CATALOG_CANDIDATES
     esac
     return 1
 }
+
+# --- Install by name: the fetch step (catalog.md "Fetch step contract") -------
+
+# The fixed curl options of a zip download (catalog.md "Timeouts"): no total
+# limit, aborted only when it stalls.
+CATALOG_ZIP_CURL_OPTS=(-q -fsSL --proto =https --proto-redir =https
+    --connect-timeout 10 --speed-limit 1024 --speed-time 30)
+
+# The fetch step's work folder, removed by catalog_fetch_cleanup until
+# module_install_main's trap takes over (it is then in MODULE_CLEANUP_PATHS).
+CATALOG_WORK=""
+
+# catalog_fetch_cleanup
+# The fetch step's EXIT trap: removes the work folder, then exits 1 on a
+# failure or a signal, 0 otherwise.
+catalog_fetch_cleanup() {
+    local status=$?
+    trap '' INT TERM
+    if [ -n "$CATALOG_WORK" ]; then
+        chmod -R u+rwx "$CATALOG_WORK" 2> /dev/null
+        rm -rf -- "$CATALOG_WORK" 2> /dev/null
+    fi
+    trap - EXIT
+    if [ "$status" -ne 0 ]; then
+        exit 1
+    fi
+    exit 0
+}
+
+# catalog_zip_entries_are_safe <zip>
+# Step 6: lists the zip's entries (unzip -Z) without unpacking anything and
+# refuses (status 1) an absolute path, a ".." component, a backslash or a
+# symlink. Status 2 when the file cannot be listed (not a zip).
+catalog_zip_entries_are_safe() {
+    local zip="$1" names long line
+    names="$(unzip -Z1 "$zip" 2> /dev/null)" || return 2
+    long="$(unzip -Z -s "$zip" 2> /dev/null)" || return 2
+    while IFS= read -r line; do
+        case "$line" in
+            /*|..|../*|*/..|*/../*|*\\*) return 1 ;;
+        esac
+    done <<EOF_CATALOG_NAMES
+$names
+EOF_CATALOG_NAMES
+    while IFS= read -r line; do
+        case "$line" in
+            l[-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT][-rwxsStT]' '*)
+                return 1
+                ;;
+        esac
+    done <<EOF_CATALOG_LONG
+$long
+EOF_CATALOG_LONG
+    return 0
+}
+
+# catalog_zip_root <tree>
+# Step 8, the zip root rule: prints the module source tree inside <tree>
+# (the unpacked zip): <tree> itself when it holds commands.json, otherwise
+# its single top-level entry when that is a folder holding commands.json.
+# Status 1 otherwise. Applied once, at the top level.
+catalog_zip_root() {
+    local tree="$1" entry only="" count=0
+    if [ -e "$tree/commands.json" ] || [ -L "$tree/commands.json" ]; then
+        printf '%s\n' "$tree"
+        return 0
+    fi
+    for entry in "$tree"/* "$tree"/.[!.]* "$tree"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        count=$((count + 1))
+        only="$entry"
+    done
+    if [ "$count" -eq 1 ] && [ -d "$only" ] && [ ! -L "$only" ] \
+        && { [ -e "$only/commands.json" ] || [ -L "$only/commands.json" ]; }; then
+        printf '%s\n' "$only"
+        return 0
+    fi
+    return 1
+}
+
+catalog_install() {
+    local root="$1" src="$2" name="$3" entry origin version url sha got chosen
+    local status=0 saved_verb="$MODULE_VERB" check=""
+    local prefix="tingle module install"
+    MODULE_VERB="install"
+    [ -n "$MODULE_DRY_RUN" ] && check=1
+
+    # 1. The tools.
+    catalog_require "$prefix" curl unzip jq || return 1
+    if ! command -v sha256sum > /dev/null 2>&1 && ! command -v shasum > /dev/null 2>&1; then
+        echo "$prefix: sha256sum or shasum is required; install one and retry" >&2
+        return 1
+    fi
+
+    # 2. The lookup (refreshing once when there is no catalog), then the
+    # already-installed refusal before any download. The guard chain checks
+    # again as the final authority.
+    entry="$(catalog_lookup "$root" "$src" "$name" "$check")" || return 1
+    IFS='	' read -r origin name version url sha <<EOF_CATALOG_ENTRY
+$entry
+EOF_CATALOG_ENTRY
+    if ! module_name_is_valid "$name" || ! sources_url_is_valid "$url"; then
+        sources_sanitize "$prefix: $name: invalid catalog entry; run tingle module refresh" >&2
+        return 1
+    fi
+    MODULE_NAME="$name"
+    module_check_installed "$root" || return 1
+    MODULE_NAME=""
+    MODULE_HAS_MAP=""
+    MODULE_HAS_FOLDER=""
+
+    # 3. The work folder, outside the install root, removed by this trap
+    # until module_install_main's replaces it.
+    trap catalog_fetch_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if ! CATALOG_WORK="$(mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX" 2> /dev/null)" \
+        || [ -z "$CATALOG_WORK" ]; then
+        CATALOG_WORK=""
+        echo "$prefix: could not create a temporary folder; nothing was changed" >&2
+        exit 1
+    fi
+
+    # 4. The download.
+    curl "${CATALOG_ZIP_CURL_OPTS[@]}" -o "$CATALOG_WORK/module.zip" "$url" || status=$?
+    if [ "$status" -ne 0 ]; then
+        sources_sanitize "$prefix: $name: could not download $url (curl exit $status); run tingle module refresh if the catalog is stale" >&2
+        exit 1
+    fi
+
+    # 5. The hash, before anything in the zip is parsed.
+    got="$(tingle_sha256 "$CATALOG_WORK/module.zip" 2> /dev/null)" || got=""
+    got="$(printf '%s' "$got" | tr 'A-F' 'a-f')"
+    sha="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
+    case "$got" in
+        *[!0-9a-f]*|'') got="" ;;
+    esac
+    if [ "${#got}" -ne 64 ] || [ "${#sha}" -ne 64 ] || [ "$got" != "$sha" ]; then
+        sources_sanitize "$prefix: $name: the downloaded zip does not match the catalog's sha256; the catalog may be stale, run tingle module refresh" >&2
+        exit 1
+    fi
+
+    # 6. The entries, then 7. the unpacking.
+    status=0
+    catalog_zip_entries_are_safe "$CATALOG_WORK/module.zip" || status=$?
+    case "$status" in
+        0) ;;
+        1)
+            sources_sanitize "$prefix: $name: the zip holds an absolute path, a '..' component or a symlink; the source's zip is unsafe" >&2
+            exit 1
+            ;;
+        *)
+            sources_sanitize "$prefix: $name: the download is not a valid zip; the source's zip is malformed" >&2
+            exit 1
+            ;;
+    esac
+    if ! mkdir "$CATALOG_WORK/tree" 2> /dev/null \
+        || ! unzip -qq -o "$CATALOG_WORK/module.zip" -d "$CATALOG_WORK/tree" < /dev/null > /dev/null 2>&1; then
+        sources_sanitize "$prefix: $name: could not unpack the zip; nothing was installed" >&2
+        exit 1
+    fi
+
+    # 8. The zip root rule.
+    if ! chosen="$(catalog_zip_root "$CATALOG_WORK/tree")"; then
+        sources_sanitize "$prefix: $name: no commands.json at the zip root or in its single top-level folder; the source's zip is malformed" >&2
+        exit 1
+    fi
+
+    # 9. The hand-off: from here on the install is `--path <chosen>`, with
+    # the entry's origin, version and hash recorded and no trust notice.
+    # module_install_main's trap replaces ours and removes the work folder.
+    # shellcheck disable=SC2034  # read by module_install_main
+    {
+        MODULE_ORIGIN="$origin"
+        MODULE_ORIGIN_VERSION="$version"
+        MODULE_ORIGIN_SHA256="$sha"
+        MODULE_EXPECTED_NAME="$name"
+        MODULE_VERB="$saved_verb"
+    }
+    MODULE_CLEANUP_PATHS+=("$CATALOG_WORK")
+    module_install_main "$root" "$chosen"
+}
