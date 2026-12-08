@@ -869,14 +869,20 @@ tingle keeps the default source in `sources/default.json` and each source you
 added in `sources/vendor/<name>.json`, in the tingle folder. Prefer
 `source add` and `source remove` to editing them:
 
-- **`sources/default.json` belongs to the release.** `tingle update` replaces
-  it, so a hand edit is lost at the next update. If it is missing or broken,
-  `tingle module source list` warns about it on stderr, and the other sources
-  still work:
+- **`sources/default.json` belongs to the release.** It is a shipped file,
+  so `tingle update` treats a hand edit like any other locally edited shipped
+  file: the update stops and changes nothing, and only
+  `tingle update --force` replaces the file, losing your edit (see
+  [Locally edited shipped files stop the update](update.md#what-it-changes-and-what-it-keeps-web-installs)).
+  If it is missing or broken, `tingle module source list` warns about it on
+  stderr, and the other sources still work:
 
   ```
   tingle module: warning: the default source is missing or invalid; run 'tingle update' to restore it
   ```
+
+  `tingle update` restores a missing file; a broken (edited) one needs
+  `tingle update --force`.
 
   A git checkout of tingle has no `sources/default.json` (the release build
   writes it), so this warning is expected there.
@@ -951,7 +957,9 @@ tingle module source remove team
   them in place. In a git checkout of tingle, `vendor/` and `commands/vendor/`
   are git-ignored.
 - The sources you added (`sources/vendor/`) are not part of the release
-  either: `tingle update` keeps them, and replaces only the default source.
+  either: `tingle update` keeps them, and updates only the default source
+  (a shipped file, so a hand edit to it stops the update unless you use
+  `--force`).
   In a git checkout of tingle, `sources/vendor/` is git-ignored.
 - A module cannot take over a built-in command: tingle's own commands always
   win.
