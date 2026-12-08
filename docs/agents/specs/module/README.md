@@ -3102,8 +3102,9 @@ documents them as stable.
 - `tingle update` with a module installed neither hashes nor prunes anything
   under `vendor/` or `commands/vendor/`, and reports no local edit for them.
 - `tingle update --check` reports nothing about vendor files.
-- `sources/default.json` ships in the release and is replaced by
-  `tingle update`.
+- `sources/default.json` ships in the release and is updated by
+  `tingle update` like any other shipped file (a hand edit stops the update;
+  `--force` replaces it).
 - `sources/vendor/` and `sources/cache/` are outside the update manifest:
   `tingle update` never hashes or prunes them.
 - `tingle uninstall` only removes the `~/.bashrc` block. It removes no module.

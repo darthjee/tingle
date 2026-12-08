@@ -32,7 +32,7 @@ stay in [catalog.md](catalog.md). This format meets every constraint listed in
 
 | File | Owner | Shipped |
 |---|---|---|
-| `sources/default.json` | the release build, replaced by `tingle update` | yes (generated, never tracked; see [Release mechanism](#release-mechanism)) |
+| `sources/default.json` | the release build, updated by `tingle update` like any shipped file | yes (generated, never tracked; see [Release mechanism](#release-mechanism)) |
 | `sources/vendor/<name>.json` | the user, through `tingle module source add` | no (git-ignored, refused by the [release guard](README.md#release-guard)) |
 
 A source file is a JSON object:
@@ -254,9 +254,10 @@ Rejected:
 
 - `default` cannot be removed with `source remove`, and
   `sources/vendor/default.json` is invalid (reserved name).
-- Disabling the default source is [deferred](#deferred). A user who edits
-  `sources/default.json` by hand loses the edit at the next `tingle update`, and
-  the guide says so.
+- Disabling the default source is [deferred](#deferred). A hand edit to
+  `sources/default.json` is a locally edited shipped file: `tingle update`
+  refuses to update and changes nothing, and only `tingle update --force`
+  replaces the file, losing the edit. The guide says so.
 
 ## Ambiguous names
 
@@ -530,7 +531,8 @@ tested directly with `call_fn` on `install/sources.sh`, as table-driven tests:
   `sources/default.json` with the tag URL, and `sources/index/default.json`;
   a tracked `sources/default.json` makes `build` exit 1; `tingle update`
   replaces `sources/default.json` and keeps `sources/vendor/` and a
-  hand-placed `sources/cache/`.
+  hand-placed `sources/cache/`; a hand-edited `sources/default.json` stops
+  `tingle update` like any edited shipped file, and `--force` replaces it.
 
 These tests move to the catalog
 ([#401](https://github.com/darthjee/tingle/issues/401)), which owns install by

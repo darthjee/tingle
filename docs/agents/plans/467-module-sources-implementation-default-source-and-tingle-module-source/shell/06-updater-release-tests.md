@@ -7,7 +7,7 @@ Extend the existing updater/release tests (the README "Updater and release tests
   - a tracked `sources/default.json` refuses the build;
   - hand-placed `sources/vendor/x.json` and `sources/cache/x.json` are still refused by the release guard.
 - `tingle update` from such a release:
-  - installs `sources/default.json`, and replaces a hand-edited one;
+  - installs `sources/default.json`; a hand-edited one stops the update as an edited shipped file, and `--force` replaces it;
   - keeps `sources/vendor/` and a hand-placed `sources/cache/` untouched.
 - Use the existing `installed_root` fixture and the patterns in `test_loader_updater_release.py` / `test_release_guard.py`.
 

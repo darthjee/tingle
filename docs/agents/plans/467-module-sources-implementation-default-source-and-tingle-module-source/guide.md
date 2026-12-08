@@ -15,7 +15,7 @@ In `docs/guides/module.md`, add a `## tingle module source` section after `remov
 - **`source list`**: example output, with `never` until the source has been refreshed.
 - **`source add`**: the trust notice, quoted. It does not check the URL (no network). The hint mentions `tingle module refresh`, which comes with the catalog: until then, an added source is recorded but not used.
 - **`source remove`**: installed modules are kept; `default` cannot be removed.
-- **Editing source files by hand**: a hand-edited `sources/default.json` is replaced by `tingle update`; invalid files are skipped with a warning.
+- **Editing source files by hand**: a hand-edited `sources/default.json` stops `tingle update` like any edited shipped file, and only `tingle update --force` replaces it (losing the edit); invalid files are skipped with a warning.
 - **Refusals and exit status**: 0, 1, 2.
 
 Also:
