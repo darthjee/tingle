@@ -10,3 +10,8 @@ python/**/__pycache__/
 # Module trees and hand-placed vendor command maps (never committed)
 /vendor/
 /commands/vendor/
+
+# Module sources: the generated default source and user-added sources (never
+# committed). sources/cache/ is added by the catalog (#401).
+/sources/default.json
+/sources/vendor/
