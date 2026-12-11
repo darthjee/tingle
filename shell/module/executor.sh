@@ -14,6 +14,7 @@
 #   executor.sh list
 #   executor.sh refresh [<source>]
 #   executor.sh remove <check> <force> <prune> <name>
+#   executor.sh show <arg>
 #   executor.sh source list
 #   executor.sh source add <name> <url>
 #   executor.sh source remove <name>
@@ -58,6 +59,10 @@
 # them itself, re-hashes the modules and prints the report on stdout. It takes
 # no lock and writes nothing.
 #
+# `show` runs show.sh (same directory) with the one raw argument, <name> or
+# <source>/<name>, which show.sh validates itself. It takes no lock and
+# writes nothing.
+#
 # `list` takes no further argument and runs list.sh (same directory), which
 # prints the report on stdout.
 #
@@ -74,7 +79,7 @@
 # arguments, which is a programming error that cannot come from the CLI.
 #
 # Dependencies: <tingle root>/install/module.sh (and what it sources);
-# <tingle root>/install/sources.sh; list.sh and check.sh in the same
+# <tingle root>/install/sources.sh; list.sh, show.sh and check.sh in the same
 # directory.
 #
 # No `set -euo pipefail` here, on purpose: install/module.sh is written to
@@ -88,6 +93,14 @@ INSTALL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 if [ "$1" = "check" ]; then
     shift
     exec "$SCRIPT_DIR/check.sh" "$@"
+fi
+
+if [ "$1" = "show" ]; then
+    if [ "$#" -ne 2 ]; then
+        echo "tingle module: internal error" >&2
+        exit 2
+    fi
+    exec "$SCRIPT_DIR/show.sh" "$2"
 fi
 
 if [ "$#" -eq 1 ] && [ "$1" = "list" ]; then

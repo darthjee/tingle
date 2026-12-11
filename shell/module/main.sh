@@ -17,6 +17,8 @@
 #   tingle module list
 #   tingle module refresh [<source>]
 #   tingle module remove [--check] [--force] [--prune-images] <name>
+#   tingle module show <name>
+#   tingle module show <source>/<name>
 #   tingle module source list
 #   tingle module source add <name> <url>
 #   tingle module source remove <name>
@@ -56,6 +58,12 @@
 #             <check>, <force> and <prune> are 0 or 1 and <name> is the raw
 #             positional argument
 #             (validated by module_remove_main, so `remove -- --x` exits 1).
+#   show      Show everything tingle knows about one module, installed or
+#             not. Takes exactly one argument, <name> or <source>/<name>;
+#             `--` ends the options and any other option is a usage error
+#             (2), as is a missing or a second argument. The argument is not
+#             validated here: show.sh refuses an invalid name (1). On a valid
+#             call, runs `executor.sh show <arg>`.
 #   source    Manage the sources modules are installed from
 #             (docs/agents/specs/module/sources.md). <verb> is list (no
 #             argument), add <name> <url> or remove <name>; `--` ends the
@@ -110,6 +118,7 @@ module_usage() {
     echo "    list       List installed modules and report inconsistencies"
     echo "    refresh    Fetch the module index of every source, or of one"
     echo "    remove     Remove an installed module, or the leftovers of one"
+    echo "    show       Show what tingle knows about one module"
     echo "    source     Manage the sources modules are installed from"
     echo ""
     echo "Run tingle module <subcommand> --help for its options."
@@ -153,6 +162,27 @@ check_help() {
 
 list_usage() {
     echo "usage: tingle module list"
+}
+
+show_usage() {
+    echo "usage: tingle module show <name>"
+    echo "       tingle module show <source>/<name>"
+}
+
+show_help() {
+    show_usage
+    echo ""
+    echo "Shows the origin, versions, commands and findings of an installed module,"
+    echo "and its entries in the local catalog; a module that is not installed shows"
+    echo "its catalog entry only. It never hashes files, never uses the network and"
+    echo "changes nothing."
+    echo ""
+    echo "Arguments:"
+    echo "    <name>           The module to show"
+    echo "    <source>/<name>  The module, with the catalog part narrowed to <source>"
+    echo ""
+    echo "Options:"
+    echo "    --help  Print this help and exit"
 }
 
 refresh_usage() {
@@ -223,6 +253,15 @@ check_error() {
 list_error() {
     sanitize "tingle module list: $1" >&2
     list_usage >&2
+    exit 2
+}
+
+# show_error <message>
+# Prints "tingle module show: <message>" and the show usage lines on stderr,
+# then exits 2.
+show_error() {
+    sanitize "tingle module show: $1" >&2
+    show_usage >&2
     exit 2
 }
 
@@ -456,6 +495,49 @@ run_list() {
     exec "$SCRIPT_DIR/executor.sh" list
 }
 
+# --- show ----------------------------------------------------------------------
+
+# run_show [args...]
+# As for check, --help (or -h) anywhere before `--` wins. Then `--` ends the
+# options and any other word starting with "-" before `--` is an unknown
+# option. Exactly one positional is required: none is a missing module name,
+# a second is an unexpected argument. It goes to show.sh raw: an invalid name
+# is refused there (status 1), not a usage error.
+run_show() {
+    local arg options=1
+    local -a positionals=()
+
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && break
+        if [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; then
+            show_help
+            exit 0
+        fi
+    done
+
+    for arg in "$@"; do
+        if [ "$options" -eq 1 ]; then
+            case "$arg" in
+                --)
+                    options=0
+                    continue
+                    ;;
+                -?*)
+                    show_error "unknown option '$arg'"
+                    ;;
+            esac
+        fi
+        positionals+=("$arg")
+    done
+
+    [ "${#positionals[@]}" -gt 0 ] || show_error "missing module name"
+    if [ "${#positionals[@]}" -gt 1 ]; then
+        show_error "unexpected argument '${positionals[1]}'"
+    fi
+
+    exec "$SCRIPT_DIR/executor.sh" show "${positionals[0]}"
+}
+
 # --- refresh -------------------------------------------------------------------
 
 # run_refresh [args...]
@@ -653,6 +735,9 @@ run_module() {
             ;;
         remove)
             run_remove "$@"
+            ;;
+        show)
+            run_show "$@"
             ;;
         source)
             run_source "$@"
