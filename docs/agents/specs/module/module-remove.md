@@ -13,12 +13,13 @@ in the [merge order](README.md#merge-order). The `tingle module` command itself
 ## Usage
 
 ```
-tingle module remove [--check] [--force] <name>
+tingle module remove [--check] [--force] [--prune-images] <name>
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--force` | Remove even when the [drift guard](#drift-guard) finds local changes. Same meaning as `tingle update --force`: go ahead over local edits. |
+| `--prune-images` | Also remove the Docker images the module declared in `module.json` (see [Pruning images](#pruning-images)). Off by default. |
 | `--check` | Dry run (see [Dry run](#dry-run)): report what would be removed, delete nothing. |
 
 Flags follow the [flag syntax](README.md#flag-syntax) set by
@@ -248,12 +249,118 @@ target**.
 `~/.tingle/<name>/` in place
 ([Runtime dependencies](README.md#runtime-dependencies)).
 
-`remove` never deletes Docker images from the local cache. Another module, or
-the core, may use the same image, and tingle does not know which images a module
-used. Removing a module's images is explicitly deferred to
-[#410](https://github.com/darthjee/tingle/issues/410) and, if it is added, must
-be opt-in, never the default behaviour (see
-[Images left in the cache](README.md#images-left-in-the-cache)).
+`remove` never deletes Docker images from the local cache by default. Another
+module, or the core, may use the same image. Removing the images a module
+declared is opt-in, with `--prune-images`: see [Pruning images](#pruning-images)
+and [Images left in the cache](README.md#images-left-in-the-cache).
+
+## Pruning images
+
+([#410](https://github.com/darthjee/tingle/issues/410).) `remove --prune-images`
+deletes the Docker images that the module declared in the optional `images` key
+of its `module.json` (see [Module metadata](README.md#module-metadata)). It is
+opt-in and never the default. tingle still never pulls or runs a module's
+images. The same rules apply to
+[`install --replace --prune-images`](install-guard.md#pruning-images-on-replacement),
+which prunes the old version's images.
+
+**When the list is read.** After the [drift guard](#drift-guard) passes (or is
+overridden by `--force`), and before anything is deleted. The file read is
+`vendor/<name>/module.json`, or the one in the `.tingle-old` folder when the
+[recovery step](install-guard.md#recovery-step) is simulated under `--check`. A
+refused `remove` therefore never reads it, never calls Docker, and prunes
+nothing.
+
+**Reading `images`.**
+
+- The key is read with `jq` and validated: an array of non-empty strings. A
+  value that is not an array, or any entry that is not a non-empty string,
+  makes pruning ignore the **whole** key, warn
+  `module.json: images is not a list of strings; no image was removed`, and go
+  on. It never fails the command.
+- An entry that starts with `-` is skipped with a warning (`skipped image entry
+  '<entry>': it starts with '-'`). Every reference is passed to Docker after
+  `--`.
+- No `module.json`, an unreadable or invalid one, or no `images` key (including
+  an orphan map, which has no folder) is `<name> declares no images; no image
+  was removed`, a warning, and the removal goes on. The empty list is the same
+  case.
+
+**Docker preflight.** When at least one candidate is left after reading, and
+before anything is deleted: `command -v docker`, then `docker info` with a 10 s
+timeout. If Docker is missing, or the daemon is not running or does not answer
+in time, `remove --prune-images` refuses with status 1 and **deletes nothing,
+the module included**. The user retries without the flag, or starts Docker. The
+preflight runs also under `--check`. With no candidate, Docker is not called.
+
+**Selection.** Each declared image is a candidate. In order, a candidate is
+kept (never an error) when:
+
+1. its image ID cannot be read with
+   `docker image inspect --format '{{.Id}}' -- <ref>`: `not present`;
+2. its ID is the ID of a local image of a core repository (`darthjee/tingle` or
+   `darthjee/tingle_*`, with or without a `docker.io/` prefix), found with one
+   `docker image ls --no-trunc --format '{{.Repository}}\t{{.ID}}'`: `core
+   image`. This compares by ID, so a module that retags a core image under
+   another name still keeps it;
+3. its ID is the ID of an image declared by another installed module
+   (`vendor/<other>/module.json`, valid names only, never dot-prefixed
+   folders, never through a symlink): `used by module <other>`;
+4. `docker ps -a -q --filter ancestor=<id>` prints anything, that is, a running
+   or stopped container uses it: `in use by a container`.
+
+(For `install --replace`, a further step keeps an image that the new version
+also declares: `still declared by the new version`. It does not apply to
+`remove`.) The candidates that are left are removed.
+
+**Order.** The module is removed first, as in the
+[removal order](#removal-order). Then each remaining image is removed with
+`docker image rm -- <ref>`. Never `-f`, never `docker image prune`. If the
+module could not be removed, no image is touched. If an image cannot be removed
+(Docker refuses: for example a dependent child image, or a race with a new
+container), the command goes on to the next one, prints the warning and exits 1
+at the end. The module stays removed, so the exit status is the only sign that
+the run was not complete.
+
+**Output.**
+
+- Each removed image prints `Removed image <ref>` on stdout, after the `Removed
+  <name> …` line. Under `--check` it prints `Would remove image <ref>`.
+- Each kept image prints, on stderr, `tingle module remove: kept image <ref>
+  (<reason>)`, with `<reason>` one of `core image`, `used by module <other>`,
+  `in use by a container` or `not present`.
+- The references, the module name and the reasons are printed with control
+  characters replaced with `?` (see
+  [Untrusted text on the terminal](README.md#untrusted-text-on-the-terminal)).
+- A failure to remove prints `tingle module remove: could not remove image
+  <ref>; remove it with 'docker image rm <ref>'`.
+
+**`--check`.** It does everything above except the writes: it reads the list,
+runs the preflight (so a missing Docker is reported as the real run would
+report it, with status 1), computes the selection, and prints `Would remove
+image <ref>` and the kept lines. It calls only the read-only Docker commands
+(`info`, `image inspect`, `image ls`, `ps`) and never `docker image rm`.
+
+**Orphans and broken modules.**
+
+- An **orphan map** has no folder, so no `module.json`: `<name> declares no
+  images; no image was removed`. The map is removed as usual.
+- An **orphan folder** is read like a module's folder. A broken or invalid
+  `module.json` declares nothing.
+- A name that has only leftovers (`Removed leftovers of <name>`) prunes nothing:
+  the flag has no effect, and Docker is not called.
+- The record, the map and the guard chain never read `images`: a module with a
+  malformed `images` installs, lists and checks as before.
+
+Alternatives considered:
+
+- **Always prune.** Rejected: a module can declare an image the user uses on
+  its own, so deleting by default would surprise.
+- **Prune without a declaration** (guess from the module's files). Rejected:
+  tingle never reads the entry point, and a guess could delete the wrong image.
+- **`docker image rm -f` or `docker image prune`.** Rejected: `-f` would remove
+  an image a container uses, and `prune` would remove images that are not the
+  module's.
 
 ## Switching a module off
 
@@ -368,6 +475,10 @@ printed with every control character replaced with `?` (see
 | A folder is not writable | 1, nothing deleted |
 | Deleting the map, or renaming the folder to `.tingle-trash`, fails | 1 |
 | Deleting `.tingle-trash` fails (step 3) | 0, with a warning on stderr |
+| `--prune-images`: done, every image removed or kept for a listed reason | 0 |
+| `--prune-images`: Docker missing, or its daemon not running | 1, nothing deleted, the module included |
+| `--prune-images`: a `docker image rm` failed | 1, the module is already removed |
+| `--check --prune-images` | the status the real run would have had, nothing deleted |
 
 See [Exit codes](README.md#exit-codes)
 ([#389](https://github.com/darthjee/tingle/issues/389)). `module_remove_main`
@@ -376,7 +487,7 @@ refusal (1), not a usage error, because the argument is well-formed CLI-wise.
 
 ## Completion
 
-After `remove`, completion suggests `--check`, `--force` (each not repeated) and
+After `remove`, completion suggests `--check`, `--force`, `--prune-images` (each not repeated) and
 the installed module names. Names include orphan halves, because `remove` cleans
 them: they come from the file names of `commands/vendor/*.json` and the folder
 names of `vendor/*/`, kept only when they pass `module_name_is_valid`, so
@@ -418,6 +529,10 @@ help line and its completion row.
 | `--force` on an orphan map (nothing to hash) | Accepted; it has no effect. |
 | Orphan folder that still has a record | Checked against it, like a full module. |
 | `--check` combined with `--force` | Allowed; reports what the forced run would do. |
+| `--prune-images` on a refused `remove` (drift guard, lock, not writable, unknown name) | Refused as before; the list is not read and Docker is not called. |
+| `--prune-images` and the module declares no images, or a malformed list | The warning, then the module is removed; exit 0. |
+| `--prune-images` with Docker missing or stopped | Exit 1 before anything is deleted, the module included. |
+| An image is a core image, declared by another module, in use by a container, or not present | Kept, with a `kept image …` line; exit 0. |
 
 ## Tests
 
@@ -458,6 +573,19 @@ These tests run in the [shell test harness](README.md#test-harness).
 - Orphan map with `--force`: removed.
 - `--check`: lists the halves and any drift, deletes nothing, and exits with the
   real run's status.
+- `--prune-images` ([#410](https://github.com/darthjee/tingle/issues/410)),
+  with `docker` faked in the harness: removes an unshared image (`Removed
+  image …`, and the calls use `--` and no `-f`); keeps a core image (also under
+  a retag and a `docker.io/` prefix), an image another installed module
+  declares, an image a container uses and an image that is not present, with
+  the exact `kept image` text for each; an `images` that is not an array, a
+  non-string entry and an entry starting with `-` are handled as above; no
+  `images` key and an orphan map warn and remove the module; Docker missing and
+  daemon down refuse with exit 1 and leave the module in place; a refused
+  `remove` (drift) never calls Docker; the module is removed before any
+  `docker image rm`; a failing `docker image rm` exits 1 with the module
+  removed and the exact text; `--check` prints `Would remove image …` and never
+  calls `docker image rm`; without the flag Docker is never called.
 - Success lines are exact: `Removed …`, orphan map, orphan folder, and
   `Would remove …` under `--check`.
 - Every refusal text is asserted exactly, and every refusal leaves nothing

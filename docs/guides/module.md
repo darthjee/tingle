@@ -91,9 +91,9 @@ reports it when you run its commands.
 ### Usage
 
 ```
-tingle module install [--check] [--replace [--force]] <name>
-tingle module install [--check] [--replace [--force]] <source>/<name>
-tingle module install [--check] [--replace [--force]] --path <dir>
+tingle module install [--check] [--replace [--force] [--prune-images]] <name>
+tingle module install [--check] [--replace [--force] [--prune-images]] <source>/<name>
+tingle module install [--check] [--replace [--force] [--prune-images]] --path <dir>
 ```
 
 - `<name>` installs the module `<name>` from the catalog (see
@@ -145,7 +145,8 @@ The folder given to `--path` must hold, at its root:
   an executable file in the module;
 - `module.json`, a JSON object with a string `name`: the module name, made of
   lowercase letters, digits and `-`, starting with a letter. It may also hold
-  a `version` and a `description` (both strings).
+  a `version` and a `description` (both strings), and a list of `images` (see
+  [Declaring Docker images](#declaring-docker-images)).
 
 For example, a module named `my-module` with one command, `hello`:
 
@@ -185,6 +186,41 @@ the user's arguments) or `complete` as its first argument.
 The folder is copied **as is** into `vendor/<name>/`, with no wrapper folder,
 and `commands.json` is registered unchanged. The folder may not contain
 symlinks, and it may not be the tingle folder or lie inside it.
+
+### Declaring Docker images
+
+This part is for module authors. If your module's entry point runs Docker
+images, you can list them in an optional `images` key of `module.json`, an
+array of image references (`<repo>[:<tag>]` or `<repo>@<digest>`):
+
+```json
+{
+  "name": "my-module",
+  "version": "1.0.0",
+  "images": [
+    "darthjee/tingle:1.0.0",
+    "example/my-tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  ]
+}
+```
+
+- Declare every image your entry point pulls, written as you run it (the same
+  tag or digest). Pin them: see [Core helpers](#core-helpers) for the pinned
+  `darthjee/*:<tag>` references a module can rely on.
+- The key is optional and is only a declaration. tingle never checks it, and
+  never pulls, builds or verifies an image: not at install, in
+  `tingle module list`, nor when your command runs. A module is still
+  responsible for its own preflight (is Docker installed and running?) and its
+  own `docker pull`.
+- tingle reads it only to remove the images when the user asks for it with
+  [`--prune-images`](#removing-a-modules-images). Without the flag, your
+  images stay in the cache, as before.
+- A malformed value (not a list, or an entry that is not a non-empty string)
+  never makes an install or `list` fail; pruning just ignores the key and
+  warns. An entry that starts with `-` is skipped with a warning.
+- Keep the list accurate when you change images: on `--replace --prune-images`,
+  tingle removes the images the old version declared and the new one does not.
+  An image you forget to declare is never removed.
 
 ### Interpreter version
 
@@ -396,6 +432,11 @@ The options apply to every form: `<name>`, `<source>/<name>` and
 - `--force` — Only with `--replace`. Replace the module even when its installed
   files were edited locally; those edits are lost. `--force` without
   `--replace` is refused as a usage error.
+- `--prune-images` — Only with `--replace`. After the replacement, also remove
+  the Docker images the old version declared and the new one does not (see
+  [Removing a module's images](#removing-a-modules-images)). It is off by
+  default. `--prune-images` without `--replace` is refused as a usage error
+  (`--prune-images requires --replace`, exit 2).
 
 ### Replacing and downgrading
 
@@ -433,6 +474,9 @@ Replaced my-module 1.0.0 → 2.0.0 from default (commands: hello)
   replaced by one installed by name; its origin then becomes the source.
 - The commands of the old version are replaced by those of the new one. A
   command the new version no longer has is gone.
+- Docker images of the old version stay in the cache, unless you add
+  `--prune-images`: it removes the images the old version declared and the new
+  one does not (see [Removing a module's images](#removing-a-modules-images)).
 - Before replacing, tingle checks the installed files against what it
   installed. If you edited, or deleted, one of them, the replacement is
   refused and the files are listed:
@@ -468,6 +512,10 @@ The main cases:
 | `<name> requires tingle >= <version>` | The module needs a newer tingle; run `tingle update` first. |
 | `commands.json …` or `module.json …` | The module folder is not valid; the message names the problem to fix in it. |
 | `<folder> is not writable` | Fix the permissions of the tingle folder. |
+| `--prune-images requires --replace` | A usage error (exit 2): add `--replace`, or drop `--prune-images`. |
+| `--prune-images needs Docker, which is not installed; retry without --prune-images` | Only with `--replace --prune-images`. Install Docker, or retry without the flag. Nothing was replaced. |
+| `--prune-images needs Docker, which is not running; start it or retry without --prune-images` | As above: start Docker and retry. Nothing was replaced. |
+| `could not remove image <ref>; remove it with 'docker image rm <ref>'` | The module is already replaced. Run the `docker image rm` command the message gives. The command exits 1. |
 
 Install by name adds its own refusals. They also exit 1 and write nothing to
 the tingle folder; `<name>` is the module name or `<source>/<name>` as you
@@ -652,7 +700,7 @@ About the suggested fixes:
 ### Usage
 
 ```
-tingle module remove [--check] [--force] <name>
+tingle module remove [--check] [--force] [--prune-images] <name>
 ```
 
 `<name>` is the module name (as in its `module.json`). Options may come before
@@ -662,17 +710,19 @@ or after it, and `--` ends option parsing. There are no short forms.
 |---|---|
 | `--check` | Dry run: print what would be removed, delete nothing (see [Dry run](#dry-run---check)). |
 | `--force` | Remove even when the module's files were edited locally (see [Local changes and `--force`](#local-changes-and---force)). |
+| `--prune-images` | Also remove the Docker images the module declared (see [Removing a module's images](#removing-a-modules-images)). |
 | `--help` | Print the help and exit. |
 
 `tingle module remove --help` prints:
 
 ```
-usage: tingle module remove [--check] [--force] <name>
+usage: tingle module remove [--check] [--force] [--prune-images] <name>
 
 Options:
-    --check       Dry run: print what would be removed, delete nothing
-    --force       Remove even when the module's files were edited locally
-    --help        Print this help and exit
+    --check         Dry run: print what would be removed, delete nothing
+    --force         Remove even when the module's files were edited locally
+    --prune-images  Also remove the Docker images the module declared (see tingle module docs)
+    --help          Print this help and exit
 ```
 
 `--help` wins over everything else before `--`: it prints the help and exits
@@ -740,9 +790,9 @@ is then removed as asked. When only leftovers were there, `remove` prints
 
 - `~/.tingle/<name>/`, where a module keeps its run-time state, is left in
   place. Delete it by hand if you no longer need it.
-- Docker images a module pulled or built stay in the local Docker cache:
-  another module, or tingle itself, may use the same image. Remove them with
-  `docker image rm` or `docker image prune` if you want the space back.
+- Docker images a module pulled or built stay in the local Docker cache,
+  unless you pass [`--prune-images`](#removing-a-modules-images): another
+  module, or tingle itself, may use the same image.
 - Nothing else under the tingle folder is touched.
 
 **Names.** `remove` only accepts a valid module name (lowercase letters,
@@ -789,6 +839,95 @@ put by hand. `remove` deletes **the link itself, never what it points to**:
 the files the link points to are not touched, even when the link points to
 another module's folder or to nothing at all. No `--force` is needed, and
 tingle reads nothing through the link.
+
+### Removing a module's images
+
+By default, `remove` and `install --replace` leave the module's Docker images
+in your local Docker cache. To remove them as well, add `--prune-images`:
+
+```
+tingle module remove --prune-images my-module
+tingle module install --replace --prune-images my-module
+```
+
+```
+Removed my-module (commands: hello)
+Removed image example/my-tool:1.0.0
+```
+
+tingle removes only the images the module **declared** in the `images` key of
+its `module.json` (see [Declaring Docker images](#declaring-docker-images)),
+with a plain `docker image rm`: never `-f`, never `docker image prune`. A
+module that declares no images has nothing removed, and tingle says so:
+
+```
+tingle module remove: my-module declares no images; no image was removed
+```
+
+On `install --replace --prune-images`, the images of the **old** version are
+the candidates, and an image the new version still declares is kept.
+
+**What is always kept.** An image is left in place, with a line on stderr
+naming the reason, when:
+
+| Reason | Meaning |
+|---|---|
+| `core image` | It is one of tingle's own images (`darthjee/tingle` or `darthjee/tingle_*`). |
+| `used by module <other>` | Another installed module declares it. |
+| `still declared by the new version` | Only on `--replace`: the new version declares it too. |
+| `in use by a container` | A container, running or stopped, was created from it. |
+| `not present` | It is not in your local Docker cache. |
+
+```
+tingle module remove: kept image darthjee/tingle:1.0.0 (core image)
+```
+
+**Docker must be running.** The check needs Docker. If it is not installed,
+or its daemon is not running, tingle stops with exit 1 **before deleting
+anything**, the module included, so you can start Docker and retry, or retry
+without `--prune-images`:
+
+```
+tingle module remove: --prune-images needs Docker, which is not installed; retry without --prune-images
+tingle module remove: --prune-images needs Docker, which is not running; start it or retry without --prune-images
+```
+
+The Docker check happens only when the module declares at least one image.
+
+**Preview it with `--check`.** `--check --prune-images` prints
+`Would remove image <ref>` for each image a real run would remove, and the
+`kept image` lines, but deletes nothing (it does check that Docker is
+running). Run it first:
+
+```
+tingle module remove --check --prune-images my-module
+```
+
+```
+Would remove my-module (commands: hello)
+Would remove image example/my-tool:1.0.0
+```
+
+**The risk to know about.** tingle does not know which images *you* use
+outside tingle. A module can declare an image that you also use for your own
+work; if no container uses it at that moment and no other module declares it,
+it is removed (Docker pulls it again the next time something needs it). Read
+the `--check` output before you run it for real, especially for a module from
+a source you do not know.
+
+**If an image cannot be removed.** The module is already removed or replaced
+by then. tingle goes on with the other images, prints the message below for
+each failed one, and exits 1 at the end:
+
+```
+tingle module remove: could not remove image example/my-tool:1.0.0; remove it with 'docker image rm example/my-tool:1.0.0'
+```
+
+**What is not covered.** `--prune-images` only handles images a module
+declares. The core images of an older tingle release that `tingle update`
+left in the cache are not removed by it; that is tracked in
+[#473](https://github.com/darthjee/tingle/issues/473). Remove them with
+`docker image rm` by hand.
 
 ### Dry run (`--check`)
 
@@ -871,6 +1010,9 @@ message on stderr starts with `tingle module remove:`.
 | `another tingle operation is in progress (pid <pid> holds <lock>); nothing was changed` | Another `tingle module install`, `tingle module remove` or `tingle update` is running. Wait for it and retry. If none is running, remove the lock folder it names by hand, as the next line of the message says. |
 | `<folder> is not writable; fix its permissions` | Fix the permissions of the tingle folder, its `vendor/` or its `commands/vendor/`. |
 | `<entry> is a symlink or not a folder; remove it by hand and retry` | A leftover of the name (such as `vendor/.<name>.tingle-new`) was put there by hand; delete it by hand, then run `remove` again. |
+| `--prune-images needs Docker, which is not installed; retry without --prune-images` | Install Docker, or run `remove` without `--prune-images`. Nothing was deleted. |
+| `--prune-images needs Docker, which is not running; start it or retry without --prune-images` | Start Docker (the daemon must answer within 10 seconds), or run `remove` without `--prune-images`. Nothing was deleted. |
+| `could not remove image <ref>; remove it with 'docker image rm <ref>'` | The module is already removed. Run the `docker image rm` command the message gives; Docker says why it refused (for example, a container still uses a layer). Exit 1 at the end. |
 
 A lock left by a run that is no longer running is cleared with a message, and
 the removal goes on.
@@ -879,7 +1021,7 @@ Usage errors exit 2 and print the message, then the usage line, on stderr:
 
 ```
 tingle module remove: missing <name>
-usage: tingle module remove [--check] [--force] <name>
+usage: tingle module remove [--check] [--force] [--prune-images] <name>
 ```
 
 The other usage errors are a second name (`unexpected argument '<x>'`) and an
@@ -911,6 +1053,9 @@ tingle module remove: vendor/.<name>.tingle-trash/ was left behind; the next ins
 | Another tingle operation holds the lock | 1, nothing deleted |
 | A folder is not writable | 1, nothing deleted |
 | Deleting the map, or renaming the folder, fails | 1 |
+| `--prune-images`: every image removed, or kept for a listed reason | 0 |
+| `--prune-images`, Docker not installed or not running | 1, nothing deleted (the module included) |
+| `--prune-images`, a `docker image rm` failed | 1 (the module is already removed) |
 | `--check` | the status the real run would have (0, 1, or 2), nothing deleted |
 
 ## `tingle module source`
@@ -1247,6 +1392,15 @@ tingle module remove my-module
 
 # Remove a module whose installed files were edited (the edits are lost).
 tingle module remove --force my-module
+
+# See which Docker images removing a module would delete (nothing is deleted).
+tingle module remove --check --prune-images my-module
+
+# Remove a module and the Docker images it declared.
+tingle module remove --prune-images my-module
+
+# Update a module and remove the images only the old version used.
+tingle module install --replace --prune-images my-module
 
 # Clean up an orphan folder or the leftovers of an interrupted install.
 tingle module remove lone
