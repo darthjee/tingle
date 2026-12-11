@@ -1,8 +1,8 @@
 """Completion of ``tingle module`` (README "Completion"; ``shell/module/completion.sh``).
 
 Called as ``main.sh complete <words...> <cur>``: only the committed words
-(all but the last) are inspected, and the exit status is always 0. ``install``,
-``list``, ``refresh``, ``remove`` and ``source`` are offered: ``install`` with
+(all but the last) are inspected, and the exit status is always 0. ``check``,
+``install``, ``list``, ``refresh``, ``remove`` and ``source`` are offered: ``install`` with
 its flags and the file fallback after ``--path`` (never a catalog name),
 nothing after ``list`` or ``refresh`` (never a source name), after ``remove``
 its flags and the valid module names of ``commands/vendor/*.json`` and
@@ -39,11 +39,11 @@ def module_complete(tingle_env):
 @pytest.mark.parametrize("cur", ["", "i", "x"])
 def test_no_committed_word_offers_the_subcommands(module_complete, cur):
     """The current word is never inspected: the subcommand list is offered as is."""
-    assert module_complete(cur) == ["install", "list", "refresh", "remove", "source"]
+    assert module_complete(cur) == ["check", "install", "list", "refresh", "remove", "source"]
 
 
 def test_no_word_at_all_offers_the_subcommands(module_complete):
-    assert module_complete() == ["install", "list", "refresh", "remove", "source"]
+    assert module_complete() == ["check", "install", "list", "refresh", "remove", "source"]
 
 
 @pytest.mark.parametrize(
@@ -327,7 +327,7 @@ def test_hub_completes_the_subcommands(complete):
 
     assert (result.code, result.words, result.stderr) == (
         0,
-        ("install", "list", "refresh", "remove", "source"),
+        ("check", "install", "list", "refresh", "remove", "source"),
         "",
     )
 

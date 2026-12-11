@@ -57,6 +57,7 @@ MODULE_USAGE = [
     "usage: tingle module <subcommand> [<args>]",
     "",
     "Subcommands:",
+    "    check      Check installed modules against their integrity record",
     "    install    Install a module (extra commands) by name or from a local directory",
     "    list       List installed modules and report inconsistencies",
     "    refresh    Fetch the module index of every source, or of one",

@@ -88,10 +88,10 @@ def test_no_subcommand(usage_error):
 
 
 @pytest.mark.parametrize(
-    "word", ["help", "check", "show", "refreshes", "sources", "-x", "--check", "LIST", "SOURCE"]
+    "word", ["help", "show", "refreshes", "sources", "-x", "--check", "LIST", "SOURCE"]
 )
 def test_unknown_subcommand(usage_error, word):
-    """Only ``install``, ``list``, ``refresh``, ``remove`` and ``source`` exist; ``help`` is no alias."""
+    """Only ``check``, ``install``, ``list``, ``refresh``, ``remove`` and ``source`` exist; ``help`` is no alias."""
     usage_error([word], module_usage_error(f"unknown subcommand '{word}'"))
 
 

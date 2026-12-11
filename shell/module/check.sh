@@ -186,6 +186,12 @@ else
         echo "no modules installed"
         exit 0
     fi
+    # Sorted by name, not by file name: "mid" comes before "mid-1".
+    sorted=()
+    while IFS= read -r name; do
+        sorted+=("$name")
+    done < <(printf '%s\n' "${names[@]}" | sort)
+    names=("${sorted[@]}")
 fi
 
 failed="${failed:-0}"
