@@ -347,6 +347,7 @@ JSON_MIN_ABOVE=""
 # The values show.sh displays (NUL replaced with ?, still untrusted): the
 # string version and description ("" when absent or not a string), and the
 # images, only when every entry of the array is a non-empty string.
+JSON_VERSION_TYPE="" # the jq type of version, or "absent"
 JSON_VERSION=""
 JSON_DESCRIPTION=""
 JSON_IMAGES=()
@@ -378,6 +379,7 @@ check_module_json() {
     JSON_MIN_STATE=""
     JSON_MIN_VALUE=""
     JSON_MIN_ABOVE=""
+    JSON_VERSION_TYPE=""
     JSON_VERSION=""
     JSON_DESCRIPTION=""
     JSON_IMAGES=()
@@ -412,6 +414,7 @@ check_module_json() {
     JSON_MIN_STATE="${fields[3]}"
     JSON_MIN_VALUE="${fields[4]}"
     JSON_MIN_ABOVE="${fields[5]}"
+    JSON_VERSION_TYPE="${fields[6]}"
     JSON_VERSION="${fields[8]}"
     JSON_DESCRIPTION="${fields[9]}"
     JSON_IMAGES=("${fields[@]:10}")
