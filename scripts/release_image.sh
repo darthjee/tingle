@@ -280,6 +280,8 @@ cmd_build() {
   local tag
   tag=$(resolve_tag)
 
+  skip_if_published "$IMAGE_NAME:$tag" "build"
+
   local platform
   for platform in $PLATFORMS; do
     echo "Building $IMAGE_NAME:$tag-$(platform_arch "$platform") for $platform"
@@ -1128,6 +1130,8 @@ cmd_smoke_test() {
   local tag
   tag=$(resolve_tag)
 
+  skip_if_published "$IMAGE_NAME:$tag" "smoke test"
+
   local platform
   for platform in $PLATFORMS; do
     echo "Smoke-testing $IMAGE_NAME:$tag-$(platform_arch "$platform") on $platform"
@@ -1143,6 +1147,8 @@ cmd_scan() {
 
   local tag
   tag=$(resolve_tag)
+
+  skip_if_published "$IMAGE_NAME:$tag" "scan"
 
   local platform image
   for platform in $PLATFORMS; do
@@ -1222,6 +1228,18 @@ already_published() {
   return 0
 }
 
+# Exits 0 with a refusal message when <image>:<tag> is already published
+# (see already_published()); otherwise returns so the subcommand proceeds.
+skip_if_published() {
+  local image="$1"
+  local subcommand="$2"
+
+  if already_published "$image"; then
+    echo "$image is already published — refusing to re-push, skipping $subcommand"
+    exit 0
+  fi
+}
+
 cmd_publish() {
   if ! changed_since_previous; then
     echo "shell/linux/ unchanged since previous release tag — skipping publish"
@@ -1232,6 +1250,8 @@ cmd_publish() {
 
   local tag
   tag=$(resolve_tag)
+
+  skip_if_published "$IMAGE_NAME:$tag" "publish"
 
   echo "$DOCKER_HUB_PASSWORD" | docker login -u "$DOCKER_HUB_USERNAME" --password-stdin
 
