@@ -133,6 +133,8 @@ MODULE_CLEANUP_PATHS=()
 MODULE_DOCKER_TIMEOUT=10
 # The image references module_plan_prune chose to remove.
 MODULE_PRUNE_REFS=()
+# The images a module.json declares, read by module_load_images.
+MODULE_DECLARED_IMAGES=()
 
 # The subcommand named in every message prefix ("install" or "remove").
 MODULE_VERB="install"
@@ -1595,6 +1597,65 @@ module_container_uses() {
     [ -n "$out" ]
 }
 
+# module_load_images <module_json>
+# Reads the "images" key of <module_json> into MODULE_DECLARED_IMAGES (an
+# array, reset here) with module_read_images, and returns its status: 0 (the
+# list, possibly empty), 2 (malformed, nothing kept) or 1 (unreadable, nothing
+# kept).
+module_load_images() {
+    local out status=0 ref
+    MODULE_DECLARED_IMAGES=()
+    if ! out="$(mktemp "${TMPDIR:-/tmp}/tingle-images.XXXXXX")" || [ -z "$out" ]; then
+        return 1
+    fi
+    module_read_images "$1" > "$out" 2>/dev/null || status=$?
+    if [ "$status" -eq 0 ]; then
+        while IFS= read -r -d '' ref; do
+            MODULE_DECLARED_IMAGES+=("$ref")
+        done < "$out"
+    fi
+    rm -f -- "$out"
+    return "$status"
+}
+
+# module_plan_images <install_root> <module_json> [<new_module_json>]
+# The --prune-images planning of remove and install --replace: loads the
+# images <module_json> declares (an empty path means no folder half), warns
+# when there is none ("declares no images") or when the key is malformed, and
+# otherwise fills MODULE_PRUNE_REFS with module_plan_prune, keeping what
+# <new_module_json> declares (the new version, on an update; a missing or
+# malformed key there keeps nothing). Returns 1 when Docker is unavailable;
+# nothing has been deleted then.
+module_plan_images() {
+    local root="$1" status=0 ref
+    local -a old=() keep=()
+    MODULE_PRUNE_REFS=()
+    module_load_images "$2" || status=$?
+    case "$status" in
+        2)
+            module_warn "module.json: images is not a list of strings; no image was removed"
+            return 0
+            ;;
+    esac
+    if [ "$status" -ne 0 ] || [ "${#MODULE_DECLARED_IMAGES[@]}" -eq 0 ]; then
+        module_warn "$MODULE_NAME declares no images; no image was removed"
+        return 0
+    fi
+    old=("${MODULE_DECLARED_IMAGES[@]}")
+    if [ -n "${3:-}" ]; then
+        module_load_images "$3" || MODULE_DECLARED_IMAGES=()
+    else
+        MODULE_DECLARED_IMAGES=()
+    fi
+    # An entry starting with "-" is never passed to Docker; one that is
+    # "--" would also break the separator below.
+    for ref in ${MODULE_DECLARED_IMAGES[@]+"${MODULE_DECLARED_IMAGES[@]}"}; do
+        case "$ref" in -*) ;; *) keep+=("$ref") ;; esac
+    done
+    module_plan_prune "$root" "$MODULE_NAME" "${old[@]}" -- \
+        ${keep[@]+"${keep[@]}"}
+}
+
 # module_ids_have <newline-separated ids> <id>
 # Succeeds when <id> is one of the lines.
 module_ids_have() {
@@ -1616,7 +1677,7 @@ module_ids_have() {
 # "kept image <ref> (<reason>)" for each image it keeps. Deletes nothing.
 module_plan_prune() {
     local root="$1" name="$2" i sep=-1 ref id cid other kept
-    local candidates=() keep_refs=() core="" keep="" others="" line
+    local candidates=() keep_refs=() core="" keep_ids="" others="" line
     shift 2
     MODULE_PRUNE_REFS=()
     i=0
@@ -1650,7 +1711,7 @@ module_plan_prune() {
     core="$(module_core_image_ids)"
     for ref in ${keep_refs[@]+"${keep_refs[@]}"}; do
         if id="$(module_image_id "$ref")"; then
-            keep="$keep$id"$'\n'
+            keep_ids="$keep_ids$id"$'\n'
         fi
     done
     others="$(module_other_image_ids "$root" "$name")"
@@ -1664,7 +1725,7 @@ module_plan_prune() {
             module_warn "kept image $ref (core image)"
             continue
         fi
-        if module_ids_have "$keep" "$id"; then
+        if module_ids_have "$keep_ids" "$id"; then
             module_warn "kept image $ref (still declared by the new version)"
             continue
         fi
@@ -1735,7 +1796,7 @@ module_on_exit() {
 }
 
 module_install_main() {
-    local root="$1" source="$2" tree dry=""
+    local root="$1" source="$2" tree dry="" old_json=""
     MODULE_VERB="install"
     MODULE_TMP=""
     MODULE_PHASE=""
@@ -1749,6 +1810,11 @@ module_install_main() {
         module_refuse "--force requires --replace"
         exit 1
     fi
+    if [ -n "$MODULE_PRUNE_IMAGES" ] && [ -z "$MODULE_REPLACE" ]; then
+        module_refuse "--prune-images requires --replace"
+        exit 1
+    fi
+    MODULE_PRUNE_REFS=()
     [ -n "$MODULE_DRY_RUN" ] && dry="--dry-run"
 
     # Outside the lock: check 0, the snapshot, the root's writability.
@@ -1785,8 +1851,19 @@ module_install_main() {
     module_check_drift "$root" || exit 1
     MODULE_OLD_VERSION="$(module_old_version "$root")"
 
+    # --prune-images: decide what to remove before anything is written, so
+    # that Docker being unavailable leaves the module untouched. A module not
+    # installed yet has no old version, so no image to prune.
+    if [ -n "$MODULE_PRUNE_IMAGES" ] \
+        && { [ -n "$MODULE_HAS_MAP" ] || [ -n "$MODULE_HAS_FOLDER" ]; }; then
+        old_json=""
+        [ -n "$MODULE_HAS_FOLDER" ] && old_json="$(module_folder_to_check "$root")/module.json"
+        module_plan_images "$root" "$old_json" "$tree/module.json" || exit 1
+    fi
+
     if [ -n "$MODULE_DRY_RUN" ]; then
         module_success_line would
+        module_prune_images
         exit 0
     fi
     module_write "$root" "$tree" || exit 1
@@ -1794,6 +1871,7 @@ module_install_main() {
     if [ -n "$MODULE_OLD_LEFT" ]; then
         module_warn "vendor/.$MODULE_NAME.tingle-old/ was left behind; the next install or remove of $MODULE_NAME deletes it"
     fi
+    module_prune_images || exit 1
     exit 0
 }
 
@@ -1878,8 +1956,9 @@ module_remove_success_line() {
 }
 
 module_remove_main() {
-    local root="$1" name="$2" dry=""
+    local root="$1" name="$2" dry="" old_json=""
     MODULE_VERB="remove"
+    MODULE_PRUNE_REFS=()
     MODULE_TMP=""
     MODULE_PHASE=""
     MODULE_SIM_RECOVER=""
@@ -1927,8 +2006,17 @@ module_remove_main() {
     module_remove_commands
     module_remove_check_drift "$root" || exit 1
 
+    # --prune-images: decide what to remove before anything is deleted, so
+    # that Docker being unavailable leaves the module installed.
+    if [ -n "$MODULE_PRUNE_IMAGES" ]; then
+        old_json=""
+        [ -n "$MODULE_HAS_FOLDER" ] && old_json="$(module_folder_to_check "$root")/module.json"
+        module_plan_images "$root" "$old_json" || exit 1
+    fi
+
     if [ -n "$MODULE_DRY_RUN" ]; then
         module_remove_success_line would
+        module_prune_images
         exit 0
     fi
 
@@ -1951,9 +2039,11 @@ module_remove_main() {
         if ! module_rm_tree "$MODULE_P_TRASH"; then
             module_remove_success_line removed
             module_warn "vendor/.$name.tingle-trash/ was left behind; the next install or remove of $name deletes it"
+            module_prune_images || exit 1
             exit 0
         fi
     fi
     module_remove_success_line removed
+    module_prune_images || exit 1
     exit 0
 }
