@@ -1,6 +1,6 @@
 # `tingle module`
 
-Install, list and remove modules (extra commands) of tingle, and manage the
+Install, list, check and remove modules (extra commands) of tingle, and manage the
 sources modules are published from.
 
 ## What it does
@@ -17,8 +17,11 @@ ones: you run them as `tingle <command>`, they are listed in `tingle --help`
 under `Modules:`, and they complete with TAB (if you enabled bash completion
 with `tingle install`). No other step is needed.
 
-`tingle module` has five subcommands:
+`tingle module` has six subcommands:
 
+- [`tingle module check`](#tingle-module-check) compares the files of the
+  installed modules with what tingle recorded when it installed them, and
+  reports any that changed, went missing or were added. It changes nothing;
 - [`tingle module install`](#tingle-module-install) installs a module, by
   name from the catalog of your sources, or from a local directory with
   `--path <dir>`;
@@ -34,6 +37,7 @@ with `tingle install`). No other step is needed.
 `tingle module --help` lists them:
 
 ```
+    check      Check installed modules against their integrity record
     install    Install a module (extra commands) by name or from a local directory
     list       List installed modules and report inconsistencies
     refresh    Fetch the module index of every source, or of one
@@ -585,8 +589,8 @@ with no command registered) come last, under `Other findings:`.
 
 `list` is **read-only**: it never changes, repairs, locks or re-checks the
 contents of anything. Each problem comes with a suggested fix for you to run.
-It does not compare the installed files with what was installed either (the
-check `tingle module install --replace` runs before replacing a module).
+It does not compare the installed files with what was installed either: for
+that, use [`tingle module check`](#tingle-module-check).
 
 ### Example output
 
@@ -694,6 +698,121 @@ About the suggested fixes:
   ```
 
   An option prints `tingle module list: unknown option '--bogus'` instead.
+
+## `tingle module check`
+
+### Usage
+
+```
+tingle module check [<name>...]
+```
+
+With no name, `check` checks every installed module. With one or more names,
+it checks only those, in the order you gave them (a name given twice is
+checked once). `tingle module check --help` prints the usage. It takes no
+other option: any option except `--help` and `--` is a usage error.
+
+### What it checks
+
+When tingle installs a module it records, in
+`vendor/<name>/.tingle-integrity.json`, the list of the module's files with a
+hash of each. `check` hashes the files again and compares them with that
+record. It reports:
+
+- **changed**: a recorded file whose content is no longer the recorded one
+  (including a recorded file that was replaced by a symlink or a folder: a
+  symlink is never followed);
+- **missing**: a recorded file that is gone;
+- **extra**: a file under the module's folder that the record does not list
+  (for example a cache or a database the module creates while it runs). Extra
+  files are shown as information only: they never make a module count as
+  drifted.
+
+Without a name, `check` covers the modules that have both a folder and a
+registered command map. A leftover folder or map that belongs to no module
+stays a finding of [`tingle module list`](#tingle-module-list). A module you
+name explicitly is checked as long as its folder has an integrity record, even
+when its command map is missing.
+
+`check` is **read-only**: it never writes anything, never fetches anything and
+never takes the lock that `install` and `remove` hold, so run while another
+`tingle module` command is writing it may briefly show a half-finished state;
+run it again once that command ends. `tingle module list` never re-hashes
+files; `check` is the command that does.
+
+### Example output
+
+```
+foo: ok
+bar: drifted
+  changed: main.sh
+  missing: lib/x.sh
+  extra (info): cache.db
+baz: no integrity record
+  → tingle module install --replace --force baz
+qux: corrupt integrity record
+  → tingle module install --replace --force qux
+```
+
+Modules come in name order (or in the order of the names you gave). Here:
+
+- `foo` matches its record;
+- `bar` drifted: `main.sh` changed, `lib/x.sh` is gone, and `cache.db` is an
+  extra file, shown for information;
+- `baz` has no integrity record, so there is nothing to compare with;
+- `qux` has a record that tingle cannot read (corrupt, not valid, listing an
+  unsafe path, in a format this tingle does not know, or reached through a
+  symlinked folder).
+
+A module that has only extra files is reported as `ok`, followed by its
+`extra (info):` lines:
+
+```
+foo: ok
+  extra (info): cache.db
+```
+
+A name that is not installed prints `<name>: not installed`. A name that is
+not a valid module name is an error on stderr, for example:
+
+```
+tingle module check: invalid module name 'Bad Name'
+```
+
+When no module is installed and no name is given, `check` prints
+`no modules installed` and exits 0.
+
+All names and file names are printed with control characters made harmless,
+so a hostile file name cannot disturb your terminal.
+
+### Remedy
+
+Every module that drifted, or whose record is missing or corrupt, can be put
+back by installing it again over the installed copy:
+
+```
+tingle module install --replace --force <name>
+```
+
+`--force` is needed because a changed or missing file, or a missing or corrupt
+record, counts as a local change, and a plain `--replace` refuses to overwrite
+local changes. The edits you made to the installed files are lost. For a
+module installed from a folder (origin `path`) the remedy installs from that
+folder instead: `tingle module install --replace --force --path <dir>`, where
+`<dir>` is the module folder. See
+[Replacing and downgrading](#replacing-and-downgrading).
+
+Extra files need no remedy: they are information only.
+
+### Exit status
+
+- `0` — every checked module matches its record (extra files do not count),
+  or nothing is installed.
+- `1` — a module drifted, a module has a missing, corrupt or unknown-format
+  record, or a name is not installed or not valid. `check` still goes on
+  through the other modules and reports each one.
+- `2` — usage error: an unknown option was given. The message goes to stderr,
+  followed by the usage line.
 
 ## `tingle module remove`
 
@@ -1383,6 +1502,12 @@ tingle module install --replace --force --path ~/src/my-module
 
 # List the installed modules and check them for problems.
 tingle module list
+
+# Compare every installed module with its integrity record (read-only).
+tingle module check
+
+# Check only some modules.
+tingle module check foo bar
 
 # See what removing a module would do, without deleting anything.
 tingle module remove --check my-module
