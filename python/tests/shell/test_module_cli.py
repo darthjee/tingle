@@ -165,6 +165,25 @@ def test_force_requires_replace(usage_error, args):
     usage_error(["install", *args], install_usage_error("--force requires --replace"))
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["--prune-images", "--path", "d"], id="prune"),
+        pytest.param(["--check", "--prune-images", "--path", "d"], id="check-prune"),
+        pytest.param(["--path", "d", "--prune-images", "--prune-images"], id="prune-twice"),
+        pytest.param(["--prune-images", "hello"], id="by-name"),
+        pytest.param(["--prune-images", "team/hello"], id="by-source-and-name"),
+        pytest.param(["--force", "--prune-images", "hello"], id="force-and-prune"),
+    ],
+)
+def test_prune_images_requires_replace(usage_error, args):
+    """``--prune-images`` without ``--replace`` is a usage error (the ``--force`` check wins)."""
+    expected = (
+        "--force requires --replace" if "--force" in args else "--prune-images requires --replace"
+    )
+    usage_error(["install", *args], install_usage_error(expected))
+
+
 @pytest.mark.parametrize("option", ["--bogus", "--paths", "--path=d", "--replace=1", "--HELP"])
 def test_unknown_option(usage_error, option):
     """Any other ``--`` word before ``--`` is an unknown option; there are no ``=`` forms."""
@@ -256,6 +275,10 @@ def test_malformed_names_are_refused(tingle_env, run_tingle, marker, args, shown
         pytest.param(["team/hello"], id="source-name"),
         pytest.param(["default/hello"], id="default-source"),
         pytest.param(["--replace", "--force", "hello"], id="with-flags"),
+        pytest.param(["--replace", "--prune-images", "hello"], id="with-prune"),
+        pytest.param(
+            ["--check", "--replace", "--force", "--prune-images", "hello"], id="all-flags"
+        ),
         pytest.param(["--", "hello"], id="after-double-dash"),
     ],
 )
@@ -365,6 +388,7 @@ def test_list_unknown_option(usage_error, args, word):
         pytest.param([], id="no-argument"),
         pytest.param(["--check"], id="check-only"),
         pytest.param(["--force"], id="force-only"),
+        pytest.param(["--prune-images"], id="prune-only"),
         pytest.param(["--check", "--force", "--"], id="flags-and-double-dash"),
     ],
 )
@@ -540,6 +564,8 @@ def test_remove_dash_name_is_an_invalid_name(tingle_env, run_tingle, args, shown
         pytest.param(["--check", "--check"], id="check-twice"),
         pytest.param(["--force", "--force"], id="force-twice"),
         pytest.param(["--force", "--check"], id="force-and-check"),
+        pytest.param(["--prune-images", "--prune-images"], id="prune-twice"),
+        pytest.param(["--prune-images", "--force", "--check"], id="prune-force-and-check"),
     ],
 )
 def test_remove_repeats_are_accepted(tingle_env, run_tingle, args):
@@ -577,6 +603,7 @@ def test_hub_help_prints_the_long_help(tingle_env, run_tingle):
         pytest.param(["--replace", "--replace"], id="replace-twice"),
         pytest.param(["--check", "--check"], id="check-twice"),
         pytest.param(["--replace", "--force", "--force"], id="force-twice"),
+        pytest.param(["--replace", "--prune-images", "--prune-images"], id="prune-twice"),
         pytest.param(["--path", "@DIR@"], id="same-path-twice"),
     ],
 )

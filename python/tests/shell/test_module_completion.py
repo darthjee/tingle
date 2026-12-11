@@ -51,14 +51,26 @@ def test_no_word_at_all_offers_the_subcommands(module_complete):
     [
         pytest.param([], ["--check", "--replace", "--path"], id="install"),
         pytest.param(["--check"], ["--replace", "--path"], id="after-check"),
-        pytest.param(["--replace"], ["--check", "--path", "--force"], id="after-replace"),
-        pytest.param(["--replace", "--force"], ["--check", "--path"], id="after-force"),
+        pytest.param(
+            ["--replace"], ["--check", "--path", "--force", "--prune-images"], id="after-replace"
+        ),
+        pytest.param(
+            ["--replace", "--force"], ["--check", "--path", "--prune-images"], id="after-force"
+        ),
+        pytest.param(
+            ["--replace", "--prune-images"], ["--check", "--path", "--force"], id="after-prune"
+        ),
         pytest.param(["--force"], ["--check", "--replace", "--path"], id="force-without-replace"),
+        pytest.param(
+            ["--prune-images"], ["--check", "--replace", "--path"], id="prune-without-replace"
+        ),
         pytest.param(["--path", "d"], ["--check", "--replace"], id="after-path-value"),
         pytest.param(["--check", "--check"], ["--replace", "--path"], id="repeated-flag"),
         pytest.param(["d"], ["--check", "--replace", "--path"], id="after-a-positional"),
         pytest.param(
-            ["--check", "--replace", "--force", "--path", "d"], [], id="everything-committed"
+            ["--check", "--replace", "--force", "--prune-images", "--path", "d"],
+            [],
+            id="everything-committed",
         ),
     ],
 )
@@ -71,7 +83,7 @@ def test_install_offers_the_flags_not_yet_committed(module_complete, committed, 
     [
         pytest.param(["--path"], id="path"),
         pytest.param(["--check", "--path"], id="after-flags"),
-        pytest.param(["--replace", "--force", "--path"], id="after-force"),
+        pytest.param(["--replace", "--force", "--prune-images", "--path"], id="after-force"),
     ],
 )
 @pytest.mark.parametrize("cur", ["", "./sr"])
@@ -116,18 +128,19 @@ def test_help_and_module_names_are_not_offered_outside_remove(module_complete, m
 
 def test_remove_without_modules_offers_only_the_flags(module_complete):
     """No ``vendor/`` and no ``commands/vendor/``: no names, exit 0."""
-    assert module_complete("remove", "") == ["--check", "--force"]
+    assert module_complete("remove", "") == ["--check", "--force", "--prune-images"]
 
 
 @pytest.mark.parametrize(
     ("committed", "expected"),
     [
-        pytest.param([], ["--check", "--force"], id="remove"),
-        pytest.param(["--check"], ["--force"], id="after-check"),
-        pytest.param(["--force"], ["--check"], id="after-force"),
-        pytest.param(["--check", "--force"], [], id="both"),
-        pytest.param(["--force", "--force"], ["--check"], id="repeated-flag"),
-        pytest.param(["--bogus"], ["--check", "--force"], id="unknown-option"),
+        pytest.param([], ["--check", "--force", "--prune-images"], id="remove"),
+        pytest.param(["--check"], ["--force", "--prune-images"], id="after-check"),
+        pytest.param(["--force"], ["--check", "--prune-images"], id="after-force"),
+        pytest.param(["--prune-images"], ["--check", "--force"], id="after-prune"),
+        pytest.param(["--check", "--force", "--prune-images"], [], id="all"),
+        pytest.param(["--force", "--force"], ["--check", "--prune-images"], id="repeated-flag"),
+        pytest.param(["--bogus"], ["--check", "--force", "--prune-images"], id="unknown-option"),
     ],
 )
 def test_remove_offers_the_flags_not_yet_committed(
@@ -147,6 +160,7 @@ def test_remove_offers_orphan_halves(tingle_env, module_complete, make_module, w
     assert module_complete("remove", "") == [
         "--check",
         "--force",
+        "--prune-images",
         "both",
         "orphan-folder",
         "orphan-map",
@@ -163,7 +177,14 @@ def test_remove_offers_symlinked_halves(tingle_env, module_complete):
         tingle_env.outside / "absent.json"
     )
 
-    assert module_complete("remove", "") == ["--check", "--force", "dangling", "linked", "maplink"]
+    assert module_complete("remove", "") == [
+        "--check",
+        "--force",
+        "--prune-images",
+        "dangling",
+        "linked",
+        "maplink",
+    ]
 
 
 def test_remove_hides_staging_entries_and_invalid_names(
@@ -181,7 +202,7 @@ def test_remove_hides_staging_entries_and_invalid_names(
     (maps / "My_Mod.json").write_text("{}\n")
     (maps / "notes.txt").write_text("x\n")
 
-    assert module_complete("remove", "") == ["--check", "--force", "hello"]
+    assert module_complete("remove", "") == ["--check", "--force", "--prune-images", "hello"]
 
 
 def test_remove_names_are_sorted_and_unique(tingle_env, module_complete, make_module):
@@ -189,7 +210,15 @@ def test_remove_names_are_sorted_and_unique(tingle_env, module_complete, make_mo
     for name in ("zed", "a-b", "a2", "mid"):
         make_module(name)
 
-    assert module_complete("remove", "") == ["--check", "--force", "a-b", "a2", "mid", "zed"]
+    assert module_complete("remove", "") == [
+        "--check",
+        "--force",
+        "--prune-images",
+        "a-b",
+        "a2",
+        "mid",
+        "zed",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -230,7 +259,7 @@ def test_unreadable_vendor_folder_offers_only_the_flags(tingle_env, module_compl
     (vendor / "hello").mkdir()
     vendor.chmod(0o000)
     try:
-        assert module_complete("remove", "") == ["--check", "--force"]
+        assert module_complete("remove", "") == ["--check", "--force", "--prune-images"]
     finally:
         os.chmod(vendor, 0o755)
 

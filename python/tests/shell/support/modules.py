@@ -287,6 +287,8 @@ _DRIVER_COUNT = itertools.count()
 REQUEST_GLOBALS = {
     "replace": "MODULE_REPLACE",
     "force": "MODULE_FORCE",
+    "prune": "MODULE_PRUNE_IMAGES",
+    "docker_timeout": "MODULE_DOCKER_TIMEOUT",
     "check": "MODULE_DRY_RUN",
     "origin": "MODULE_ORIGIN",
     "version": "MODULE_ORIGIN_VERSION",
@@ -298,8 +300,8 @@ def module_driver(folder: Path, library: Path, cleanup=(), **request) -> Path:
     """Write a script that sources ``library`` (install/module.sh), then sets the request.
 
     The globals are set *after* sourcing, since sourcing declares them empty.
-    ``replace``, ``force`` and ``check`` are booleans (``True`` sets ``1``);
-    ``origin``, ``version`` and ``sha256`` are text; ``cleanup`` fills
+    ``replace``, ``force``, ``prune`` and ``check`` are booleans (``True`` sets ``1``);
+    ``origin``, ``version``, ``sha256`` and ``docker_timeout`` are text; ``cleanup`` fills
     ``MODULE_CLEANUP_PATHS``. Returns the script, for ``call_fn``.
     """
     lines = ["#!/usr/bin/env bash", f". {shlex.quote(str(library))}"]

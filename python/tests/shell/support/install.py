@@ -31,9 +31,9 @@ def installed_line(name: str = "hello", commands=None) -> str:
 # Usage texts of ``tingle module`` (README "Usage errors and help"), as main.sh prints them.
 MODULE_PREFIX = "tingle module: "
 INSTALL_USAGE = [
-    "usage: tingle module install [--check] [--replace [--force]] <name>",
-    "       tingle module install [--check] [--replace [--force]] <source>/<name>",
-    "       tingle module install [--check] [--replace [--force]] --path <dir>",
+    "usage: tingle module install [--check] [--replace [--force] [--prune-images]] <name>",
+    "       tingle module install [--check] [--replace [--force] [--prune-images]] <source>/<name>",
+    "       tingle module install [--check] [--replace [--force] [--prune-images]] --path <dir>",
 ]
 INSTALL_HELP = [
     *INSTALL_USAGE,
@@ -43,11 +43,15 @@ INSTALL_HELP = [
     "    <source>/<name>  Install <name> from the catalog of <source> only",
     "",
     "Options:",
-    "    --path <dir>     Install the module from the local directory <dir>",
-    "    --check          Dry run: print what would happen, write nothing",
-    "    --replace        Replace an installed module of the same name",
-    "    --force          With --replace: go ahead over local edits to the module",
-    "    --help           Print this help and exit",
+    "    --path <dir>    Install the module from the local directory <dir>",
+    "    --check         Dry run: print what would happen, write nothing",
+    "    --replace       Replace an installed module of the same name",
+    "    --force         With --replace: go ahead over local edits to the module",
+    (
+        "    --prune-images  With --replace: also remove the images the old version declared"
+        " and the new one does not"
+    ),
+    "    --help          Print this help and exit",
 ]
 MODULE_USAGE = [
     "usage: tingle module <subcommand> [<args>]",
@@ -67,14 +71,15 @@ LIST_USAGE = ["usage: tingle module list"]
 REFRESH_USAGE = ["usage: tingle module refresh [<source>]"]
 
 REMOVE_PREFIX = "tingle module remove: "
-REMOVE_USAGE = ["usage: tingle module remove [--check] [--force] <name>"]
+REMOVE_USAGE = ["usage: tingle module remove [--check] [--force] [--prune-images] <name>"]
 REMOVE_HELP = [
     *REMOVE_USAGE,
     "",
     "Options:",
-    "    --check       Dry run: print what would be removed, delete nothing",
-    "    --force       Remove even when the module's files were edited locally",
-    "    --help        Print this help and exit",
+    "    --check         Dry run: print what would be removed, delete nothing",
+    "    --force         Remove even when the module's files were edited locally",
+    "    --prune-images  Also remove the Docker images the module declared (see tingle module docs)",
+    "    --help          Print this help and exit",
 ]
 
 
