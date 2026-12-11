@@ -276,9 +276,7 @@ def test_a_record_that_is_a_symlink_is_corrupt(check, module, tingle_env):
 
 def test_remedy_of_a_path_origin_names_the_dir(check, module):
     made = module("hello", source="path")
-    (made.folder / RECORD_NAME).write_text(
-        json.dumps({"format": 2, "source": "path", "files": []})
-    )
+    (made.folder / RECORD_NAME).write_text(json.dumps({"format": 2, "source": "path", "files": []}))
 
     assert lines(check()) == [
         "hello: corrupt integrity record",
@@ -380,9 +378,7 @@ def test_invalid_name(check, module, name):
 
     assert result.code == 1
     assert lines(result) == []
-    assert result.stderr.splitlines() == [
-        f"tingle module check: invalid module name '{name}'"
-    ]
+    assert result.stderr.splitlines() == [f"tingle module check: invalid module name '{name}'"]
 
 
 def test_invalid_name_does_not_stop_the_others(check, module):
