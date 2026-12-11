@@ -19,7 +19,8 @@ and workflow, is described in [tingle-php-complexity-image.md](tingle-php-comple
   no build on regular commits. A `v`-prefixed tag triggers no release
   (silently ignored by the CircleCI tag filter). Each published tag is one
   multi-platform manifest covering `linux/amd64` and `linux/arm64`. No
-  per-architecture tags (e.g. `1.0.0-arm64`) are published.
+  per-architecture tags (e.g. `1.0.0-arm64`) are published. A published tag
+  is never re-pushed (see the re-push guard bullet below).
 - **Source**: `shell/linux/Dockerfile` — a non-root `ubuntu` base (the
   image ends with `USER tingle`, uid 1000, with
   `ENTRYPOINT ["/usr/local/bin/tingle-entrypoint"]` and `CMD ["bash"]`; see
@@ -171,6 +172,32 @@ and workflow, is described in [tingle-php-complexity-image.md](tingle-php-comple
   `build`, `smoke-test`, `scan` and `publish` keep the build-needed early
   exit.
   `build` and `publish` also keep the version-pin check.
+  After both, the re-push guard (bullet below) runs.
+- **Re-push guard** (#409): `build`, `smoke-test`, `scan` and `publish`
+  never overwrite a published tag. Before doing any work, each one asks the
+  registry (`docker buildx imagetools inspect <image>:<tag>`, function
+  `already_published`) whether the tag is already there with every platform in
+  `$PLATFORMS`. It runs for all four selectors (`linux`, `rubycritic`,
+  `js_complexity`, `php_complexity`). `setup-builder` and `update-description`
+  are not guarded. Order inside each guarded subcommand: the linux
+  build-needed check, then the version-pin check (`build`, `publish`), then
+  the guard, then the work. Outcomes:
+  - published with every platform: prints
+    `<image>:<tag> is already published — refusing to re-push, skipping <subcommand>`
+    on stdout and exits 0, so a re-run of the CircleCI job passes without
+    touching the tag;
+  - published but missing one or more platforms: prints
+    `Warning: <image>:<tag> is published but missing platform(s): <list> — re-publishing to repair`
+    on stderr and goes on, so a half-pushed tag can be repaired;
+  - not found in the registry: goes on silently (first release of the tag);
+  - any other lookup failure (network, auth, registry down): prints
+    `Could not determine whether <image>:<tag> is already published: <error>`
+    on stderr and exits 1, so nothing is pushed (fail closed).
+
+  There is no flag or env var to override the guard, and
+  `.circleci/config.yml` is unchanged. This backs the promise in the module
+  spec that a published `darthjee/*:<tag>` is never re-pushed (see
+  [Core images](specs/module/README.md#core-images)).
 - **Platforms**: the `PLATFORMS` env var (space-separated, default
   `linux/amd64 linux/arm64`) picks the platforms that `setup-builder`,
   `build`, `smoke-test`, `scan` and `publish` handle. Override it to build

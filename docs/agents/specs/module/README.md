@@ -1028,8 +1028,11 @@ the installed tingle. The same rule covers using a core image as a base
   [`scripts/release_image.sh`](../../../../scripts/release_image.sh) publishes
   only `<image>:<tingle version>`, with no `latest`. Which tags the promise
   covers is set under [Backward compatibility](#backward-compatibility).
-  Enforcing it in the release script is
-  [#409](https://github.com/darthjee/tingle/issues/409).
+  The release script enforces the no-re-push half
+  ([#409](https://github.com/darthjee/tingle/issues/409)): it refuses to
+  re-push a tag already published with every platform, with no override. See
+  the **Re-push guard** bullet in [tingle-linux-image.md](../../tingle-linux-image.md).
+  Removing a tag is a Docker Hub action the script cannot prevent.
 - **tingle does not promise** the contents of the next release's image (tool set,
   user, entrypoint, hardening). Moving to a newer tag is the module author's
   call. The contents of each tag stay documented in the `tingle-*-image.md`
@@ -3091,8 +3094,9 @@ documents them as stable.
   ([#375](https://github.com/darthjee/tingle/issues/375)).
 - The promise that a published `darthjee/*:<tag>` is never re-pushed or removed
   covers every tag published from the first release that ships the module system
-  onward. Older tags are kept in practice but not promised. Enforcing the promise
-  belongs to [#409](https://github.com/darthjee/tingle/issues/409).
+  onward. Older tags are kept in practice but not promised. The release script
+  enforces the no-re-push half
+  ([#409](https://github.com/darthjee/tingle/issues/409)).
 - The wording of the [trust notices](#trust-notices) is settled before the module
   system ships. After that, the stderr lines are stable in meaning, but their
   exact text is not a machine-readable contract.

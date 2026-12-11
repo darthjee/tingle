@@ -596,9 +596,17 @@ The `php_complexity` selector and its settings are described in
   `shell/linux/VERSION`. In CI, `verify_version_pin` fails the job before
   building if `shell/linux/VERSION` differs from `$CIRCLE_TAG`.
 - **No change detection**: for `js_complexity`, `build`, `smoke-test`, `scan`
-  and `publish` never skip, even when `docker/js_complexity/` did not change
+  and `publish` never skip because of change detection, even when
+  `docker/js_complexity/` did not change
   since the previous tag. Skipping would leave `tingle_js_complexity:X.Y.Z`
   missing while CLI `X.Y.Z` points at it.
+- **Re-push guard** (#409): these subcommands still skip when
+  `darthjee/tingle_js_complexity:<tag>` is already published with every
+  platform (exit 0), so
+  `X.Y.Z` always exists and is never overwritten. A tag missing a platform is
+  re-published to repair it, and a registry that cannot be checked fails the
+  job. There is no override. Details:
+  the **Re-push guard** bullet in [tingle-linux-image.md](tingle-linux-image.md).
 - **Platforms**: the `PLATFORMS` env var (default `linux/amd64 linux/arm64`),
   as for the other images. The `fta` stage compiles Rust, so the emulated
   platform builds much more slowly under QEMU than the native one; that is
