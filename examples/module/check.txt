@@ -1,0 +1,97 @@
+tingle module check - example
+=============================
+
+This walkthrough installs a module, checks that its files are untouched,
+then shows what "check" reports when a file changes, and how to fix it.
+Every name below is fictional; replace it with your own values.
+
+Setup used in this example:
+  module    my-module, installed from the local folder
+            /home/you/src/my-module   (commands: hello)
+  files     main.sh and lib/greet.sh  (the files the module shipped with)
+
+Lines starting with "$" are commands you type. The other lines are what
+tingle prints.
+
+
+0. What "check" does
+--------------------
+  When a module is installed, tingle records a fingerprint of each of its
+  files. "tingle module check" re-reads the installed files and compares
+  them with that record. It is read-only: it never changes, fetches or
+  removes anything, and it does not need the network.
+
+
+1. Install the module
+---------------------
+  $ tingle module install --path /home/you/src/my-module
+  (a trust notice about the folder is printed first, on stderr)
+  Installed my-module from path (commands: hello)
+
+
+2. Check it: everything matches
+-------------------------------
+  $ tingle module check
+  my-module: ok
+
+  The exit status is 0. With no argument, every installed module is
+  checked. To check only some, pass their names:
+
+  $ tingle module check my-module
+  my-module: ok
+
+  With nothing installed, "tingle module check" prints
+  "no modules installed" and also exits 0.
+
+
+3. Change a file and add one at run time
+----------------------------------------
+  Suppose someone edits main.sh inside the installed module, and the module
+  itself writes a new file, cache.db, while it runs.
+
+  $ tingle module check
+  my-module: drifted
+    changed: main.sh
+    extra (info): cache.db
+
+  How to read it:
+    changed:       a file from the record whose content is different now.
+    missing:       a file from the record that is gone (none here).
+    extra (info):  a file that is not in the record. This is information
+                   only: modules may write files at run time, so an extra
+                   file alone is not drift.
+
+  The exit status is now 1. If cache.db were the only difference, the
+  report would be "my-module: ok" followed by the "extra (info)" line, and
+  the exit status would stay 0.
+
+
+4. Fix it
+---------
+  Install the module again over the changed copy. "--replace" swaps the
+  installed copy, and "--force" is needed because tingle refuses to
+  replace a copy that no longer matches its record.
+
+  $ tingle module install --replace --force --path /home/you/src/my-module
+  (a trust notice about the folder is printed first, on stderr)
+  Installed my-module from path (commands: hello)
+
+  Any change you made inside the installed copy is lost. Keep your edits
+  in the source folder (/home/you/src/my-module), not in the installed
+  copy.
+
+  $ tingle module check
+  my-module: ok
+
+
+5. Other findings
+-----------------
+  A module whose record is missing or unreadable is reported on its own,
+  with the command that repairs it (the same install --replace --force
+  shown above, with --path <dir> when the module came from a folder).
+
+  A name that is not installed prints "<name>: not installed" and the
+  exit status is 1. A name that is not a valid module name is an error on
+  stderr, also with exit status 1.
+
+  Run "tingle module check --help" for the usage.
