@@ -46,8 +46,9 @@
 #
 # build loads one local image per platform, tagged <image>:<tag>-<arch>
 # (never pushed). publish pushes a single multi-platform <image>:<tag>
-# through the same builder (reusing its cache) and fails unless `docker
-# buildx imagetools inspect` lists every platform in $PLATFORMS.
+# through the same builder (reusing its cache), only when the re-push guard
+# below allows it, and fails unless `docker buildx imagetools inspect` lists
+# every platform in $PLATFORMS.
 #
 # Smoke test (linux): runs every check against each local image — GNU sed,
 # a non-root user, and every tool in the smoke-check table (one container per
@@ -69,16 +70,30 @@
 # vulnerability report. It is report-only: findings, and Trivy failures such
 # as a DB download error, only print a warning — scan never fails the build.
 #
+# Re-push guard (all images): build, smoke-test, scan and publish first check,
+# with `docker buildx imagetools inspect`, whether <image>:<tag> is already
+# published (see already_published()). It runs after change detection and the
+# version-pin check and before any work. If the tag is published with every
+# platform in $PLATFORMS, the subcommand prints a refusal and exits 0: a
+# published tag is never re-pushed, and there is no override. If some platforms
+# are missing, it warns on stderr and goes on, so a rerun repairs a partial
+# publish. If the tag doesn't exist, it goes on. Any other lookup failure
+# prints an error and exits 1 without pushing (fail closed).
+#
 # Change detection (linux only): build, smoke-test, scan and publish are safe
 # no-ops (exit 0) when shell/linux/ hasn't changed since the previous X.Y.Z
 # tag — see changed_since_previous(). The rubycritic image has NO change
-# detection: its build, smoke-test, scan and publish never skip, so
-# darthjee/tingle_rubycritic:X.Y.Z always exists for tingle X.Y.Z. The
-# js_complexity image has NO change detection either: its build, smoke-test,
-# scan and publish never skip, so darthjee/tingle_js_complexity:X.Y.Z always
-# exists for tingle X.Y.Z. The php_complexity image has NO change detection
-# either: its build, smoke-test, scan and publish never skip, so
-# darthjee/tingle_php_complexity:X.Y.Z always exists for tingle X.Y.Z.
+# detection: its build, smoke-test, scan and publish never skip because of
+# change detection (they still skip when the tag is already published, see the
+# re-push guard), so darthjee/tingle_rubycritic:X.Y.Z always exists for tingle
+# X.Y.Z. The js_complexity image has NO change detection either: its build,
+# smoke-test, scan and publish never skip because of change detection (they
+# still skip when the tag is already published), so
+# darthjee/tingle_js_complexity:X.Y.Z always exists for tingle X.Y.Z. The
+# php_complexity image has NO change detection either: its build, smoke-test, scan and publish never skip because of change
+# detection (they still skip when the tag is already published, see the
+# re-push guard), so darthjee/tingle_php_complexity:X.Y.Z always exists for
+# tingle X.Y.Z.
 #
 # Descriptions: update-description sends the image's one-line summary
 # (trimmed, 1-100 characters) as the Docker Hub "description" and its
