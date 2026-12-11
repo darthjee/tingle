@@ -1156,21 +1156,70 @@ cmd_scan() {
   done
 }
 
+# Prints, space-separated, every platform in $PLATFORMS that the given
+# `imagetools inspect` manifest doesn't list.
+missing_platforms() {
+  local manifest="$1"
+  local missing=""
+  local platform
+  for platform in $PLATFORMS; do
+    if ! grep -Eq "Platform:[[:space:]]+${platform}\$" <<< "$manifest"; then
+      missing="${missing:+$missing }$platform"
+    fi
+  done
+  echo "$missing"
+}
+
 verify_published_platforms() {
   local image="$1"
 
   local manifest
   manifest=$(docker buildx imagetools inspect "$image")
 
-  local platform
-  for platform in $PLATFORMS; do
-    if ! grep -Eq "Platform:[[:space:]]+${platform}\$" <<< "$manifest"; then
-      echo "Published $image is missing platform $platform" >&2
-      exit 1
-    fi
-  done
+  local missing
+  missing=$(missing_platforms "$manifest")
+
+  if [ -n "$missing" ]; then
+    echo "Published $image is missing platform ${missing%% *}" >&2
+    exit 1
+  fi
 
   echo "Published $image for: $(platforms_csv)"
+}
+
+# Registry guard: tells whether <image>:<tag> is already published.
+# Returns 0 when it is published with every platform in $PLATFORMS (the caller
+# must skip), and 1 when it is absent or incomplete (the caller proceeds; the
+# incomplete case also warns on stderr). Any other `imagetools inspect`
+# failure prints an error and exits 1, so nothing is pushed (fail closed).
+already_published() {
+  local image="$1"
+
+  local manifest error_file status=0
+  error_file=$(mktemp)
+  manifest=$(docker buildx imagetools inspect "$image" 2>"$error_file") || status=$?
+
+  local error
+  error=$(cat "$error_file")
+  rm -f "$error_file"
+
+  if [ "$status" -ne 0 ]; then
+    if grep -qi "not found" <<< "$error"; then
+      return 1
+    fi
+    echo "Could not determine whether $image is already published: $error" >&2
+    exit 1
+  fi
+
+  local missing
+  missing=$(missing_platforms "$manifest")
+
+  if [ -n "$missing" ]; then
+    echo "Warning: $image is published but missing platform(s): ${missing// /, } — re-publishing to repair" >&2
+    return 1
+  fi
+
+  return 0
 }
 
 cmd_publish() {
