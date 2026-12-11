@@ -90,7 +90,8 @@
 # smoke-test, scan and publish never skip because of change detection (they
 # still skip when the tag is already published), so
 # darthjee/tingle_js_complexity:X.Y.Z always exists for tingle X.Y.Z. The
-# php_complexity image has NO change detection either: its build, smoke-test, scan and publish never skip because of change
+# php_complexity image has NO change detection either: its build, smoke-test,
+# scan and publish never skip because of change
 # detection (they still skip when the tag is already published, see the
 # re-push guard), so darthjee/tingle_php_complexity:X.Y.Z always exists for
 # tingle X.Y.Z.
