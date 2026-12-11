@@ -154,8 +154,9 @@ loader cost, and the release zip gets smaller.
 
 `tingle module check` and `tingle module show` have no spec file of their own:
 they are specified in [The `tingle module` surface](#the-tingle-module-surface),
-and implemented by [#414](https://github.com/darthjee/tingle/issues/414) and
-[#415](https://github.com/darthjee/tingle/issues/415).
+and implemented by [#414](https://github.com/darthjee/tingle/issues/414)
+(`check`, implemented) and [#415](https://github.com/darthjee/tingle/issues/415)
+(`show`).
 
 ## Merge order
 
@@ -2218,8 +2219,9 @@ tingle module check [<name>...]
 ```
 
 The explicit integrity check of the [integrity record](#integrity-record).
-Implementation: [#414](https://github.com/darthjee/tingle/issues/414). It has no
-feature spec file of its own: this section is its spec.
+Implementation: [#414](https://github.com/darthjee/tingle/issues/414)
+(implemented in `shell/module/check.sh`). It has no feature spec file of its
+own: this section is its spec.
 
 - No argument: every module that has both a map and a folder. Orphans stay
   [`list`](module-list.md) findings. With names: only those. A named orphan
@@ -2251,6 +2253,23 @@ feature spec file of its own: this section is its spec.
   an in-flight state while a writer holds the lock; the findings go away once
   the writer finishes.
 - `list` keeps its promise never to re-hash.
+
+Implementation notes (#414):
+
+- `shell/module/main.sh` parses the call (only `--help`/`-h` and `--` are
+  accepted options; any other option is a usage error, status 2) and `exec`s
+  `executor.sh check [<name>...]` with the raw names. `executor.sh` dispatches
+  to `shell/module/check.sh`, which validates each name and calls
+  `module_rehash` per module. Completion offers the installed module names.
+- A module with only extra files has no drift: it prints `<name>: ok` followed
+  by its `extra (info): <f>` lines, and counts as a match (exit 0).
+- Without names, modules are checked in `LC_ALL=C` order; with names, in
+  argument order, each once.
+- An invalid name prints `tingle module check: invalid module name '<name>'` on
+  stderr (status 1). Every name and file name is passed through
+  `module_sanitize` before it is printed.
+- Short summary shown by `tingle module --help`: "Check installed modules
+  against their integrity record".
 
 Output (stdout):
 

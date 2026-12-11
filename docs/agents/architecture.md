@@ -28,10 +28,11 @@ host integration (git, ssh, kube and aws config, the SSH agent, and
 
 `shell/module/` holds `tingle module`, the core command that manages modules
 (see [Command registries](#command-registries) and
-[Module trust model](#module-trust-model)). The `install`, `list`, `remove`
-and `source` subcommands exist (`tingle module install [--check] [--replace
-[--force]] --path <dir>`, `tingle module source list|add|remove`, ...);
-`check`, `show` and `refresh` are unknown subcommands (usage error, status 2)
+[Module trust model](#module-trust-model)). The `install`, `list`, `remove`,
+`check` and `source` subcommands exist (`tingle module install [--check]
+[--replace [--force]] --path <dir>`, `tingle module check [<name>...]`,
+`tingle module source list|add|remove`, ...);
+`show` and `refresh` are unknown subcommands (usage error, status 2)
 until their own issues add them, with no stubs. `source` runs the
 `sources_*_main` bodies of `install/sources.sh` through
 `shell/module/executor.sh` (see [`install/`](#install)).
@@ -52,9 +53,17 @@ until their own issues add them, with no stubs. `source` runs the
   sources `install/module.sh`, sets `MODULE_DRY_RUN`, `MODULE_REPLACE`,
   `MODULE_FORCE` and `MODULE_ORIGIN=path`, and calls `module_install_main`,
   which runs the guard chain and the write procedure, prints the `--path`
-  trust notice, and exits 0 or 1.
+  trust notice, and exits 0 or 1. `executor.sh check [<name>...]` (raw names)
+  sources `install/module.sh` and runs `shell/module/check.sh`.
+- `shell/module/check.sh`: the read-only `tingle module check`. It validates
+  each name, calls `module_rehash` per module (which returns and never exits, so
+  the check continues across modules) and prints `ok` / `drifted` /
+  no-record / corrupt-record reports with their remedies, sanitizing every
+  printed name. It exits 0 when every module matches, 1 otherwise. See
+  [the module spec](specs/module/README.md#tingle-module-check).
 - `shell/module/completion.sh`: called as `main.sh complete <words...>
-  <cur>`. It offers `install` at the subcommand level, then `install`'s flags
+  <cur>`. It offers the subcommands at the subcommand level, the installed module
+  names after `check`, then `install`'s flags
   (`--force` only once `--replace` is committed, no flag twice) and
   `__tingle_files__` after `--path`. It inspects only committed words, never
   runs module code, and always exits 0.
