@@ -17,6 +17,8 @@
 # Request globals, declared empty here; callers set them AFTER sourcing:
 #   MODULE_REPLACE         "1" or empty: --replace
 #   MODULE_FORCE           "1" or empty: --force (only with --replace)
+#   MODULE_PRUNE_IMAGES    "1" or empty: --prune-images (remove, or install with
+#                          --replace)
 #   MODULE_DRY_RUN         "1" or empty: --check (write nothing, take no lock)
 #   MODULE_ORIGIN          "path", "default" or a source name
 #   MODULE_ORIGIN_VERSION  the catalog entry's version (install by name)
@@ -96,6 +98,16 @@
 #     "ok" then name, path, short_help, long_help per command; nothing at
 #     all for a file that is not a valid command map.
 #
+#   module_read_images <module_json>, module_plan_prune <install_root> <name>
+#   <declared...> -- [<keep_refs...>], module_prune_images
+#     The image pruning of --prune-images (module-remove.md): read the
+#     "images" key of a module.json (status 0 absent or valid, 2 malformed, 1
+#     unreadable), decide which declared images to remove (docker preflight,
+#     then the keep rules: not present, core image, still declared by the new
+#     version, used by another module, in use by a container; nothing is
+#     deleted) into MODULE_PRUNE_REFS, and delete them with `docker image rm`.
+#     They use the docker CLI, and only when there is a candidate image.
+#
 #   module_name_is_valid <name>, command_name_is_valid <name>,
 #   command_path_is_safe <module> <path>
 #     The name and path checks (README "Naming", "The `path` rule").
@@ -109,12 +121,18 @@
 # The request (see the header). Plain shell globals, never exported.
 MODULE_REPLACE=""
 MODULE_FORCE=""
+MODULE_PRUNE_IMAGES=""
 MODULE_DRY_RUN=""
 MODULE_ORIGIN=""
 MODULE_ORIGIN_VERSION=""
 MODULE_ORIGIN_SHA256=""
 MODULE_EXPECTED_NAME=""
 MODULE_CLEANUP_PATHS=()
+
+# Seconds the `docker info` preflight of --prune-images may take.
+MODULE_DOCKER_TIMEOUT=10
+# The image references module_plan_prune chose to remove.
+MODULE_PRUNE_REFS=()
 
 # The subcommand named in every message prefix ("install" or "remove").
 MODULE_VERB="install"
@@ -1443,6 +1461,252 @@ module_take_lock() {
             ;;
     esac
     return 1
+}
+
+# --- Image pruning (--prune-images) ------------------------------------------
+# Selection algorithm of docs/agents/specs/module/module-remove.md: these
+# functions only read and decide; module_prune_images is the only one that
+# deletes, and only what module_plan_prune left in MODULE_PRUNE_REFS.
+
+# module_read_images <module_json>
+# Prints the entries of the "images" key of <module_json>, NUL-terminated, from
+# one jq call. Status 0: the key is absent (nothing printed) or a valid list
+# of non-empty strings; 2: the key is malformed (not an array, or an entry
+# that is not a non-empty string, or one that holds a NUL), nothing printed;
+# 1: the file is not a regular file (a symlink is never read), cannot be read,
+# is not valid JSON or is not an object: treat it as "no images".
+module_read_images() {
+    local file="$1" out status=0
+    if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        return 1
+    fi
+    if ! out="$(mktemp "${TMPDIR:-/tmp}/tingle-images.XXXXXX")" || [ -z "$out" ]; then
+        return 1
+    fi
+    # halt_error codes: 3 not an object, 4 malformed key. A jq failure (a
+    # file that is not JSON, for one) exits with 2 or 5, so no clash.
+    jq -j '
+        if type != "object" then (null | halt_error(3))
+        elif has("images") | not then empty
+        elif (.images | type) != "array"
+            or (any(.images[]; (type != "string") or (. == "")
+                or (index("\u0000") != null)))
+        then (null | halt_error(4))
+        else .images[] + "\u0000" end' "$file" > "$out" 2>/dev/null || status=$?
+    case "$status" in
+        0) cat -- "$out" ;;
+        4) status=2 ;;
+        *) status=1 ;;
+    esac
+    rm -f -- "$out"
+    return "$status"
+}
+
+# module_docker_preflight
+# Succeeds when the docker CLI is installed and `docker info` answers within
+# MODULE_DOCKER_TIMEOUT seconds (10). macOS has no timeout(1): `docker info`
+# runs in the background under a watchdog that kills it. Otherwise refuses
+# (the "not installed" or "not running" message) and returns 1; nothing has
+# been deleted at that point.
+module_docker_preflight() {
+    local pid ticks=0 limit=$((MODULE_DOCKER_TIMEOUT * 10)) status=0
+    if ! command -v docker >/dev/null 2>&1; then
+        module_refuse "--prune-images needs Docker, which is not installed; retry without --prune-images"
+        return 1
+    fi
+    docker info >/dev/null 2>&1 < /dev/null &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$ticks" -ge "$limit" ]; then
+            kill "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            status=1
+            break
+        fi
+        sleep 0.1
+        ticks=$((ticks + 1))
+    done
+    if [ "$status" -eq 0 ]; then
+        wait "$pid" 2>/dev/null || status=$?
+    fi
+    if [ "$status" -ne 0 ]; then
+        module_refuse "--prune-images needs Docker, which is not running; start it or retry without --prune-images"
+        return 1
+    fi
+    return 0
+}
+
+# module_image_id <ref>
+# Prints the ID of the local image <ref> (the reference goes after `--`), or
+# returns 1 when there is none.
+module_image_id() {
+    local id
+    id="$(docker image inspect --format '{{.Id}}' -- "$1" 2>/dev/null < /dev/null)" || return 1
+    id="${id%%$'\n'*}"
+    [ -n "$id" ] || return 1
+    printf '%s\n' "$id"
+}
+
+# module_core_image_ids
+# Prints, one per line, the IDs of the local images of a core repository
+# (darthjee/tingle or darthjee/tingle_*, with or without a docker.io/ prefix),
+# from one `docker image ls`.
+module_core_image_ids() {
+    local repo id
+    while IFS=$'\t' read -r repo id; do
+        repo="${repo#docker.io/}"
+        case "$repo" in
+            darthjee/tingle|darthjee/tingle_*)
+                [ -n "$id" ] && printf '%s\n' "$id"
+                ;;
+        esac
+    done < <(docker image ls --no-trunc --format '{{.Repository}}\t{{.ID}}' 2>/dev/null < /dev/null)
+    return 0
+}
+
+# module_other_image_ids <install_root> <name>
+# For every vendor/<other>/ with a valid name other than <name> (a
+# dot-prefixed folder, such as a staging one, and a symlink are never read),
+# prints "<id>\t<other>" for each image its module.json declares that
+# resolves to a local image. A module.json that cannot be read or is
+# malformed declares nothing here; an entry starting with "-" is ignored.
+module_other_image_ids() {
+    local root="$1" name="$2" dir other ref id
+    for dir in "$root"/vendor/*; do
+        [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+        other="${dir##*/}"
+        [ "$other" != "$name" ] || continue
+        module_name_is_valid "$other" || continue
+        while IFS= read -r -d '' ref; do
+            case "$ref" in -*) continue ;; esac
+            if id="$(module_image_id "$ref")"; then
+                printf '%s\t%s\n' "$id" "$other"
+            fi
+        done < <(module_read_images "$dir/module.json" 2>/dev/null)
+    done
+    return 0
+}
+
+# module_container_uses <id>
+# Succeeds when a container (running or not) was created from image <id>.
+module_container_uses() {
+    local out
+    out="$(docker ps -a -q --filter "ancestor=$1" 2>/dev/null < /dev/null)" || return 1
+    [ -n "$out" ]
+}
+
+# module_ids_have <newline-separated ids> <id>
+# Succeeds when <id> is one of the lines.
+module_ids_have() {
+    case $'\n'"$1"$'\n' in
+        *$'\n'"$2"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+
+# module_plan_prune <install_root> <name> <declared...> -- [<keep_refs...>]
+# Decides which of the declared image references to remove, by steps 3a to 3e
+# of the selection algorithm, and leaves them in MODULE_PRUNE_REFS (an array,
+# reset here). An entry starting with "-" is skipped with a warning; the same
+# reference twice counts once. The separator `--` is always required (the last
+# one splits the words, so a declared "--" is just a skipped entry);
+# <keep_refs> are the images the new version declares, on an update: an image
+# whose ID is theirs is kept. With at least one candidate, runs
+# module_docker_preflight first and returns 1 when it fails. Warns
+# "kept image <ref> (<reason>)" for each image it keeps. Deletes nothing.
+module_plan_prune() {
+    local root="$1" name="$2" i sep=-1 ref id cid other kept
+    local candidates=() keep_refs=() core="" keep="" others="" line
+    shift 2
+    MODULE_PRUNE_REFS=()
+    i=0
+    for ref in "$@"; do
+        i=$((i + 1))
+        [ "$ref" = "--" ] && sep=$i
+    done
+    i=0
+    for ref in "$@"; do
+        i=$((i + 1))
+        if [ "$sep" -lt 0 ] || [ "$i" -lt "$sep" ]; then
+            case "$ref" in
+                -*)
+                    module_warn "skipped image entry '$ref': it starts with '-'"
+                    continue
+                    ;;
+            esac
+            kept=""
+            for id in ${candidates[@]+"${candidates[@]}"}; do
+                [ "$id" = "$ref" ] && kept=1
+            done
+            [ -n "$kept" ] || candidates+=("$ref")
+        elif [ "$i" -gt "$sep" ]; then
+            case "$ref" in -*) continue ;; esac
+            keep_refs+=("$ref")
+        fi
+    done
+    [ "${#candidates[@]}" -gt 0 ] || return 0
+
+    module_docker_preflight || return 1
+    core="$(module_core_image_ids)"
+    for ref in ${keep_refs[@]+"${keep_refs[@]}"}; do
+        if id="$(module_image_id "$ref")"; then
+            keep="$keep$id"$'\n'
+        fi
+    done
+    others="$(module_other_image_ids "$root" "$name")"
+
+    for ref in "${candidates[@]}"; do
+        if ! id="$(module_image_id "$ref")"; then
+            module_warn "kept image $ref (not present)"
+            continue
+        fi
+        if module_ids_have "$core" "$id"; then
+            module_warn "kept image $ref (core image)"
+            continue
+        fi
+        if module_ids_have "$keep" "$id"; then
+            module_warn "kept image $ref (still declared by the new version)"
+            continue
+        fi
+        other=""
+        while IFS=$'\t' read -r cid line; do
+            if [ "$cid" = "$id" ]; then
+                other="$line"
+                break
+            fi
+        done < <(printf '%s\n' "$others")
+        if [ -n "$other" ]; then
+            module_warn "kept image $ref (used by module $other)"
+            continue
+        fi
+        if module_container_uses "$id"; then
+            module_warn "kept image $ref (in use by a container)"
+            continue
+        fi
+        MODULE_PRUNE_REFS+=("$ref")
+    done
+    return 0
+}
+
+# module_prune_images
+# Removes every image left in MODULE_PRUNE_REFS with `docker image rm -- <ref>`
+# (never -f, never prune) and prints "Removed image <ref>"; with
+# MODULE_DRY_RUN it deletes nothing and prints "Would remove image <ref>".
+# A failed removal warns "could not remove image <ref>; ..." and the function
+# returns 1 at the end, after trying the others.
+module_prune_images() {
+    local ref status=0
+    for ref in ${MODULE_PRUNE_REFS[@]+"${MODULE_PRUNE_REFS[@]}"}; do
+        if [ -n "$MODULE_DRY_RUN" ]; then
+            module_sanitize "Would remove image $ref"
+        elif docker image rm -- "$ref" >/dev/null 2>&1 < /dev/null; then
+            module_sanitize "Removed image $ref"
+        else
+            module_warn "could not remove image $ref; remove it with 'docker image rm $ref'"
+            status=1
+        fi
+    done
+    return "$status"
 }
 
 # module_on_exit
