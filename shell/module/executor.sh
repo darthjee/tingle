@@ -8,6 +8,7 @@
 # check, no write and no message of its own.
 #
 # Usage (called only by main.sh, never by the user):
+#   executor.sh check [<name>...]
 #   executor.sh install <check> <replace> <force> <prune> path <dir>
 #   executor.sh install <check> <replace> <force> <prune> name <source> <name>
 #   executor.sh list
@@ -53,6 +54,10 @@
 # fetches every source's index (or <source>'s) into sources/cache/ and
 # returns 0, or 1 when any source failed. It takes no lock.
 #
+# `check` runs check.sh (same directory) with the raw names, which validates
+# them itself, re-hashes the modules and prints the report on stdout. It takes
+# no lock and writes nothing.
+#
 # `list` takes no further argument and runs list.sh (same directory), which
 # prints the report on stdout.
 #
@@ -60,7 +65,8 @@
 # sources_add_main or sources_remove_main with the install root; they print
 # their own output and messages, take no lock and return 0 or 1.
 #
-# Exit status: module_install_main's (0 or 1) for install;
+# Exit status: check.sh's (0 when every module matches, else 1) for check;
+# module_install_main's (0 or 1) for install;
 # catalog_refresh's (0 or 1) for refresh;
 # module_remove_main's (0 or 1) for remove; the sources_*_main function's
 # (0 or 1) for source; list.sh's (0, or
@@ -68,7 +74,8 @@
 # arguments, which is a programming error that cannot come from the CLI.
 #
 # Dependencies: <tingle root>/install/module.sh (and what it sources);
-# <tingle root>/install/sources.sh; list.sh in the same directory.
+# <tingle root>/install/sources.sh; list.sh and check.sh in the same
+# directory.
 #
 # No `set -euo pipefail` here, on purpose: install/module.sh is written to
 # run with the caller's shell options unset (it checks every status itself,
@@ -77,6 +84,11 @@
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+
+if [ "$1" = "check" ]; then
+    shift
+    exec "$SCRIPT_DIR/check.sh" "$@"
+fi
 
 if [ "$#" -eq 1 ] && [ "$1" = "list" ]; then
     exec "$SCRIPT_DIR/list.sh"

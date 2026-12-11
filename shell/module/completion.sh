@@ -15,6 +15,8 @@
 #     <name> or <source>/<name> positional is never completed: catalog
 #     names are deferred, since completion never reads sources/ or the
 #     cache;
+#   - after `check`: the module names of `remove` (see below), minus the ones
+#     already committed; no flag. Nothing after `--`;
 #   - after `remove`: `--check`, `--force` and `--prune-images`, each not repeated, then the
 #     module names: the file names of <root>/commands/vendor/*.json (without
 #     `.json`) and the folder names of <root>/vendor/*/, orphan halves
@@ -39,7 +41,7 @@
 set -euo pipefail
 
 # Must match the subcommands main.sh knows (its run_module case statement).
-SUBCOMMANDS="install list refresh remove source"
+SUBCOMMANDS="check install list refresh remove source"
 # Must match the verbs main.sh knows (its run_source case statement).
 SOURCE_VERBS="list add remove"
 FILES_SENTINEL="__tingle_files__"
@@ -146,7 +148,29 @@ complete_remove() {
     return 0
 }
 
+# complete_check <committed words after `check`...>
+# The installed module names that are not already committed. Nothing after
+# `--`; any other committed word starting with "-" is ignored.
+complete_check() {
+    local word name offer="" seen
+    for word in "$@"; do
+        [ "$word" = "--" ] && return 0
+    done
+    while IFS= read -r name; do
+        seen=""
+        for word in "$@"; do
+            [ "$word" = "$name" ] && seen=1
+        done
+        [ -n "$seen" ] || offer="$offer $name"
+    done < <(module_names)
+    [ -z "$offer" ] || echo "${offer# }"
+    return 0
+}
+
 case "${committed[0]}" in
+    check)
+        complete_check "${committed[@]:1}"
+        ;;
     install)
         complete_install "${committed[@]:1}"
         ;;

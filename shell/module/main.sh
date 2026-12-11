@@ -10,6 +10,7 @@
 #   main.sh complete [<words...>] <current-word>
 #
 #   tingle module --help
+#   tingle module check [<name>...]
 #   tingle module install [--check] [--replace [--force] [--prune-images]] --path <dir>
 #   tingle module install [--check] [--replace [--force] [--prune-images]] <name>
 #   tingle module install [--check] [--replace [--force] [--prune-images]] <source>/<name>
@@ -22,6 +23,12 @@
 #   tingle module source [<verb>] --help
 #
 # Subcommands:
+#   check     Check installed modules against their integrity record. Takes
+#             any number of module names (none: every installed module);
+#             `--` ends the options and any other option is a usage error
+#             (2). The names are not validated here: check.sh refuses an
+#             invalid one (1). On a valid call, runs
+#             `executor.sh check [<name>...]`.
 #   install   Install a module from a local directory (--path) or by name
 #             from the catalog (docs/agents/specs/module/catalog.md). On a
 #             valid call, runs
@@ -98,6 +105,7 @@ module_usage() {
     echo "usage: tingle module <subcommand> [<args>]"
     echo ""
     echo "Subcommands:"
+    echo "    check      Check installed modules against their integrity record"
     echo "    install    Install a module (extra commands) by name or from a local directory"
     echo "    list       List installed modules and report inconsistencies"
     echo "    refresh    Fetch the module index of every source, or of one"
@@ -127,6 +135,20 @@ install_help() {
     echo "    --force         With --replace: go ahead over local edits to the module"
     echo "    --prune-images  With --replace: also remove the images the old version declared and the new one does not"
     echo "    --help          Print this help and exit"
+}
+
+check_usage() {
+    echo "usage: tingle module check [<name>...]"
+}
+
+check_help() {
+    check_usage
+    echo ""
+    echo "Arguments:"
+    echo "    <name>  A module to check; with none, every installed module"
+    echo ""
+    echo "Options:"
+    echo "    --help  Print this help and exit"
 }
 
 list_usage() {
@@ -183,6 +205,15 @@ module_error() {
 install_error() {
     sanitize "tingle module install: $1" >&2
     install_usage >&2
+    exit 2
+}
+
+# check_error <message>
+# Prints "tingle module check: <message>" and the check usage line on stderr,
+# then exits 2.
+check_error() {
+    sanitize "tingle module check: $1" >&2
+    check_usage >&2
     exit 2
 }
 
@@ -350,6 +381,43 @@ install_by_name() {
 install_invalid_name() {
     sanitize "tingle module install: invalid module name '$1'" >&2
     exit 1
+}
+
+# --- check ---------------------------------------------------------------------
+
+# run_check [args...]
+# As for install, --help (or -h) anywhere before `--` wins. Then `--` ends the
+# options and any other word starting with "-" before `--` is an unknown
+# option. The positional names go to check.sh raw: it refuses an invalid
+# one (status 1), as an invalid name is not a usage error.
+run_check() {
+    local arg options=1
+    local -a positionals=()
+
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && break
+        if [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; then
+            check_help
+            exit 0
+        fi
+    done
+
+    for arg in "$@"; do
+        if [ "$options" -eq 1 ]; then
+            case "$arg" in
+                --)
+                    options=0
+                    continue
+                    ;;
+                -?*)
+                    check_error "unknown option '$arg'"
+                    ;;
+            esac
+        fi
+        positionals+=("$arg")
+    done
+
+    exec "$SCRIPT_DIR/executor.sh" check ${positionals[@]+"${positionals[@]}"}
 }
 
 # --- list ----------------------------------------------------------------------
@@ -570,6 +638,9 @@ run_module() {
         --help)
             module_usage
             exit 0
+            ;;
+        check)
+            run_check "$@"
             ;;
         install)
             run_install "$@"
