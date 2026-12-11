@@ -62,6 +62,7 @@ MODULE_USAGE = [
     "    list       List installed modules and report inconsistencies",
     "    refresh    Fetch the module index of every source, or of one",
     "    remove     Remove an installed module, or the leftovers of one",
+    "    show       Show what tingle knows about one module",
     "    source     Manage the sources modules are installed from",
     "",
     "Run tingle module <subcommand> --help for its options.",
