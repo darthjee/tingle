@@ -18,8 +18,8 @@ first `tingle module` subcommand to merge, so it also adds the command.
 
 ```
 tingle module list
-tingle module install [--check] [--replace [--force]] (--path <dir> | <name> | <source>/<name> | <name>@<version>)
-tingle module remove  [--check] [--force] <name>
+tingle module install [--check] [--replace [--force] [--prune-images]] (--path <dir> | <name> | <source>/<name> | <name>@<version>)
+tingle module remove  [--check] [--force] [--prune-images] <name>
 tingle module check [<name>...]
 tingle module show <name> | <source>/<name>
 tingle module refresh [<source>]          # catalog.md, #401
@@ -43,6 +43,11 @@ The forms that install a module by name are described in
 - The tree follows the entrypoint convention of
   [`architecture.md`](../../architecture.md#command-entrypoint-convention):
   `<language>/<command>/main.<extension>`, with the `run` and `complete` verbs.
+- `main.sh` passes the parsed flags to `executor.sh` as positional `0|1`
+  values, in the order check, replace, force, prune
+  ([#410](https://github.com/darthjee/tingle/issues/410) adds `prune`, after
+  `force`), and `install/module.sh` reads the matching request globals. This is
+  internal, not a user-facing contract.
 - It is written in shell, so that the guard chain has exactly one
   implementation, in `install/module.sh`, in the same language as the installer
   that can source it.
@@ -62,16 +67,17 @@ completion row.
 ## Usage
 
 ```
-tingle module install [--check] [--replace [--force]] --path <dir>          # local directory
-tingle module install [--check] [--replace [--force]] <name>                # by name: added by catalog.md
-tingle module install [--check] [--replace [--force]] <source>/<name>       # by name: added by catalog.md
-tingle module install [--check] [--replace [--force]] <name>@<version>      # by name: added by catalog.md
+tingle module install [--check] [--replace [--force] [--prune-images]] --path <dir>          # local directory
+tingle module install [--check] [--replace [--force] [--prune-images]] <name>                # by name: added by catalog.md
+tingle module install [--check] [--replace [--force] [--prune-images]] <source>/<name>       # by name: added by catalog.md
+tingle module install [--check] [--replace [--force] [--prune-images]] <name>@<version>      # by name: added by catalog.md
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--replace` | Replace the installed module of the same name (see [Replacement](#replacement)). |
 | `--force` | Replace over local changes found by the drift guard. Only with `--replace`. |
+| `--prune-images` | With `--replace`: also remove the Docker images the old version declared in `module.json` and the new one does not (see [Pruning images on replacement](install-guard.md#pruning-images-on-replacement)). Only with `--replace`. |
 | `--check` | Dry run: run every check, print what would happen, write nothing (see [install-guard.md](install-guard.md#dry-run)). |
 
 Flags follow the [flag syntax](README.md#flag-syntax): they may come before or
@@ -95,6 +101,7 @@ exit 2 (see [Usage errors and help](README.md#usage-errors-and-help)):
 | `--path` with no value | `missing <dir>` |
 | a second positional argument, or `--path <dir>` together with a name | `unexpected argument '<x>'` |
 | `--force` without `--replace` | `--force requires --replace` |
+| `--prune-images` without `--replace` | `--prune-images requires --replace` |
 | an unknown option | `unknown option '<x>'` |
 | a bare name, in this first version | `install by name is not supported yet` |
 
@@ -295,6 +302,7 @@ Refusals (stderr):
 |---|---|
 | already installed | `tingle module install: <name> is already installed; use --replace to replace it` |
 | `--force` without `--replace` (a usage error: status 2, with the `install` usage lines after the message) | `tingle module install: --force requires --replace` |
+| `--prune-images` without `--replace` (a usage error: status 2, with the `install` usage lines after the message) | `tingle module install: --prune-images requires --replace` |
 | reserved name (a core command name or a hub verb) | `tingle module install: module name '<name>' is reserved` |
 | command collision | `tingle module install: command '<cmd>' is already provided by <owner>` (`<owner>` is a module name or `core`). When `<owner>` is a module, the text continues `; <owner> may be skipped by the loader, see tingle module list; to free the name use tingle module remove <owner>` ([#390](https://github.com/darthjee/tingle/issues/390), [check 5](install-guard.md#check-details): every installed map counts, skipped or not) |
 | drift guard | `tingle module install: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to replace it anyway` |
@@ -383,6 +391,7 @@ step.
 | Any guard check fails (0 to 11 and 2a) | 1, nothing written |
 | Refused by the drift guard (no `--force`) | 1, nothing written |
 | `--force` without `--replace` | 2 (usage error, detected by `main.sh`), nothing written |
+| `--prune-images` without `--replace` | 2 (usage error, detected by `main.sh`), nothing written |
 | Missing argument, unexpected argument, unknown option, install by name in the first version | 2 (usage error), nothing written |
 | `--check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing written |
 | A write step fails | 1, rolled back, nothing written |

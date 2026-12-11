@@ -83,6 +83,7 @@ the only implementation of the write paths.
   |---|---|
   | `MODULE_REPLACE` | `1` or empty: the replacement request |
   | `MODULE_FORCE` | `1` or empty: force. `module_remove_main` reads it too. |
+  | `MODULE_PRUNE_IMAGES` | `1` or empty: [`--prune-images`](#pruning-images-on-replacement) ([#410](https://github.com/darthjee/tingle/issues/410)). `module_remove_main` reads it too. |
   | `MODULE_DRY_RUN` | `1` or empty: the dry run. `module_remove_main` reads it too, for [`remove --check`](module-remove.md#dry-run). |
   | `MODULE_ORIGIN` | `path`, `default` or `<source name>` |
   | `MODULE_ORIGIN_VERSION` | the catalog entry's `version`, for an install by name |
@@ -97,8 +98,8 @@ the only implementation of the write paths.
   [fetch step](catalog.md#fetch-step-contract) after sourcing and before setting
   the globals. It passes the chosen tree as `<source_tree>`, with the origin
   globals set from the catalog entry.
-- `main.sh` refuses `--force` without `--replace` before calling, with the
-  message set under [Inputs](#inputs). `module_install_main` refuses that
+- `main.sh` refuses `--force` without `--replace`, and `--prune-images` without
+  `--replace`, before calling, with the messages set under [Inputs](#inputs). `module_install_main` refuses that
   combination too, as a fail-closed guard against a caller bug (status 1, since
   the orchestrator never exits 2).
 - **The `--path` trust notice** is printed by `module_install_main`, not by
@@ -241,6 +242,7 @@ release zip contains `install/module.sh`, which `shell/module/main.sh` needs.
 | install root | the tingle folder being installed into |
 | replacement request | `--replace`: an installed module, or an orphan half, of the same name may be replaced. On a module that is not installed it is a plain install. |
 | force | `--force`: proceed over drift found by the [drift guard](#replacement-and-the-drift-guard). Only with `--replace` |
+| prune images | `--prune-images`: with `--replace`, also remove the Docker images the old version declared and the new one does not (see [Pruning images on replacement](#pruning-images-on-replacement)). Only with `--replace` |
 | dry run | `--check`: run every check, write nothing (see [Dry run](#dry-run)) |
 | origin | `path`, or, for an install by name, `default` or `<source name>` with the catalog entry's `version` and `sha256`, all stored in the [integrity record](README.md#integrity-record) |
 
@@ -281,7 +283,9 @@ The flags are set by [The `tingle module` surface](README.md#the-tingle-module-s
 ([#381](https://github.com/darthjee/tingle/issues/381)). `--force` without
 `--replace` is refused before the chain runs, with
 `tingle module install: --force requires --replace`, and nothing is written.
-The flags and the origin reach `install/module.sh` in the
+`--prune-images` without `--replace` is refused the same way, with
+`tingle module install: --prune-images requires --replace` (status 2, nothing
+written, see [#410](https://github.com/darthjee/tingle/issues/410)). The flags and the origin reach `install/module.sh` in the
 [request globals](#installmodulesh-interface)
 ([#387](https://github.com/darthjee/tingle/issues/387)).
 
@@ -781,6 +785,50 @@ Over an orphan half, the same rules as
   unknown-`format` record:** treated as drift, so it is refused unless
   `--force` is given.
 
+### Pruning images on replacement
+
+([#410](https://github.com/darthjee/tingle/issues/410).) `install --replace
+--prune-images` also deletes the Docker images that the **old** version
+declared in `images` (see [Module metadata](README.md#module-metadata)) and the
+new version does not. Without the flag, a replacement leaves every image in the
+cache, as before. The flag is opt-in and only with `--replace`. On a module that
+is not installed, `--replace` is a plain install and `--prune-images` has
+nothing to prune: it prints `<name> declares no images; no image was removed`
+and goes on.
+
+- **What is read, and when.** The installed `vendor/<name>/module.json` (or the
+  one in `.tingle-old` under a simulated recovery) gives the old list, and the
+  new tree's `module.json` (in the snapshot) gives the new list. Both are read
+  after the [drift guard](#replacement-and-the-drift-guard) passes and before
+  anything is staged or written. A refused replacement reads neither and calls
+  no Docker command. Both lists use the validation of
+  [`remove`](module-remove.md#pruning-images): a malformed old list is ignored
+  with a warning, a malformed new list counts as an empty one, and a `-` entry
+  is skipped.
+- **Docker preflight before the write.** When there is at least one candidate,
+  `command -v docker` and `docker info` (10 s timeout) run before the write
+  procedure. If Docker is missing or not running, the replacement is refused
+  with status 1, **nothing is written**, and the old version stays. It also runs
+  under `--check`.
+- **Selection.** The selection of
+  [`remove`](module-remove.md#pruning-images) applies, with the extra step 3c:
+  a candidate is also kept, as `still declared by the new version`, when its
+  image ID equals the ID of an image the new version declares. The comparison is
+  by image ID, so a retag of the same image is still the same image. The new
+  version's own images are never inspected for anything else, and tingle never
+  pulls them.
+- **Order.** The images are removed after the write procedure ends
+  successfully, so the new version is in place first. If the write fails and is
+  rolled back, no image is removed.
+- **Output and failure** are the ones of `remove`: `Removed image <ref>` on
+  stdout (`Would remove image <ref>` under `--check`), `kept image <ref>
+  (<reason>)` on stderr with the prefix `tingle module install: `, and a failed
+  `docker image rm` is reported, with exit 1 at the end while the module stays
+  replaced.
+- The same-version reinstall (`--replace` with the same version and zip hash)
+  prunes by the same rule. Both lists then match, so every image is kept as
+  `still declared by the new version`, and nothing is removed.
+
 ### Dry run
 
 With `--check`, the chain runs to completion, including the
@@ -805,6 +853,9 @@ drift guard when `--replace` is given, but the
 - A stale lock is neither cleared nor reported under `--check`: only a lock
   held by a live process is a refusal.
 - [Check 10](#check-details) runs the same writability tests as a real run.
+- With `--prune-images`, the Docker preflight and the selection run too, using
+  only the read-only Docker commands, and print `Would remove image <ref>` and
+  the `kept image …` lines. `docker image rm` is never called.
 - The catalog is not refreshed.
 - The trust notice is printed exactly as in a real run.
 - The exit status equals the real run's: 0 when it would succeed, 1 when it
@@ -825,9 +876,13 @@ The minimum tingle version now has a guard: [check 2a](#check-details)
 ([#376](https://github.com/darthjee/tingle/issues/376)).
 
 No guard exists for [Docker images](README.md#docker-images) either, and this is
-settled ([#375](https://github.com/darthjee/tingle/issues/375)): tingle ignores
-them. A check on declared image references was rejected, because a declaration
-does not bind what the entry point runs.
+settled ([#375](https://github.com/darthjee/tingle/issues/375)): tingle never
+checks them at install. A check on declared image references was rejected,
+because a declaration does not bind what the entry point runs. The optional
+`images` key is read only by the opt-in
+[`--prune-images`](#pruning-images-on-replacement)
+([#410](https://github.com/darthjee/tingle/issues/410)), and a malformed value
+never refuses an install.
 
 ## Lock
 
@@ -1327,6 +1382,17 @@ These tests run in the [shell test harness](README.md#test-harness).
 - A recorded path that is a symlink or a folder: reported as changed, never
   followed.
 - `--force` without `--replace`: refused, nothing written.
+- `--prune-images` ([#410](https://github.com/darthjee/tingle/issues/410)), with
+  `docker` faked: without `--replace`, a usage error (exit 2) with the exact
+  text, nothing written; with `--replace`, the old version's image that the new
+  one does not declare is removed after the write, with `Removed image …`; an
+  image the new version still declares (also under a retag, by ID) is kept as
+  `still declared by the new version`; core, shared-with-another-module,
+  in-use and absent images are kept with their reasons; Docker missing or down
+  refuses with exit 1 and writes nothing; a refused drift guard calls no Docker
+  command; a rolled-back write removes no image; `--check` prints `Would remove
+  image …` and never calls `docker image rm`; a malformed `images` in either
+  version never refuses the install.
 - `--replace` with the same version and zip hash: reinstalled.
 - `--check`: exits with the same status as the real run; the install root is
   byte-identical afterwards; the temp dir is removed; the catalog is not

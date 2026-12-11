@@ -443,6 +443,7 @@ and [`show`](#tingle-module-show)).
 | `version` | no | string | any string, with no pattern (informational: the [recorded version](#version-visibility) is authoritative) | [#391](https://github.com/darthjee/tingle/issues/391) |
 | `min_tingle_version` | no | string | `^[0-9]+\.[0-9]+\.[0-9]+$` | [#376](https://github.com/darthjee/tingle/issues/376) |
 | `description` | no | string | one line of free text; an empty string means "no description" | [#391](https://github.com/darthjee/tingle/issues/391) |
+| `images` | no | array of strings | each entry a non-empty Docker image reference (`<repo>[:<tag>]` or `<repo>@<digest>`). Read **only** by `--prune-images` (and displayed by `show`, [#415](https://github.com/darthjee/tingle/issues/415)). Never checked at install, `list`, load or run time. See [Docker images](#docker-images). | [#410](https://github.com/darthjee/tingle/issues/410) |
 
 Rules:
 
@@ -454,6 +455,10 @@ Rules:
   `homepage`, `license`, `authors` or `requires`, which tingle does not define
   in the first version. A key that nothing reads only adds surface. Each one can
   be added later as an optional key without breaking any module.
+- **A malformed `images` never fails anything.** A value that is not an array,
+  or any entry that is not a non-empty string, never makes `install`, `list` or
+  `check` fail, and is not a guard-chain check. Pruning ignores the whole key and
+  warns; `show` displays nothing for it.
 - **"Present" means the key exists.** A `null` value is present, and of the
   wrong type.
 - **Duplicate keys: the last one wins** (`jq` behaviour), with no special rule.
@@ -467,7 +472,8 @@ Who reads it:
 |---|---|
 | [Install guard chain](install-guard.md#guard-chain) | Check 2 (an object with a string `name`), check 2a (`min_tingle_version`) and check 2b (`version` and `description` are strings when present). Refuses on a violation. |
 | [`tingle module list`](module-list.md#metadata) | Reads it only for its findings (`Invalid module.json` and the compatibility findings). It displays **no** `module.json` metadata. |
-| [`tingle module show`](#tingle-module-show) | Displays `description`, the declared `version` and `min_tingle_version`. Prints only known keys. |
+| [`tingle module show`](#tingle-module-show) | Displays `description`, the declared `version`, `min_tingle_version` and `images` (as declared by the module author, one per line, with nothing shown when the key is absent or malformed). Prints only known keys. [#415](https://github.com/darthjee/tingle/issues/415) implements `show`, and its implementation follows this spec. |
+| [`remove --prune-images`](module-remove.md#pruning-images) and [`install --replace --prune-images`](install-guard.md#pruning-images-on-replacement) | Read `images`, and only when the flag is given. They validate it as the table above says, and never refuse because of it. |
 | The loader | Never. It reads only the maps, so command dispatch and completion are unaffected. |
 
 Backward compatibility: new optional keys can be added later, and an older
@@ -962,19 +968,27 @@ route.
 
 #### What tingle does
 
-tingle ignores Docker images. At install, `list`, update, `remove` and run time,
-tingle neither knows nor checks which images a module uses. The module's entry
-point owns its Docker preflight, pull and run, and tingle never runs the
-container.
+tingle never pulls or runs a module's images, and never checks them. At
+install, `list`, update, `remove` and run time, tingle does not verify which
+images a module uses. The module's entry point owns its Docker preflight, pull
+and run, and tingle never runs the container.
 
-- A module does not declare its images in the first version. An informational
-  declaration is deferred with the rest of
-  [#374](https://github.com/darthjee/tingle/issues/374) (runtime dependencies in
-  general). `module.json` is required only with a string `name`
+- A module **may** declare its images in the optional `images` key of
+  `module.json` ([#410](https://github.com/darthjee/tingle/issues/410), see
+  [Module metadata](#module-metadata)). tingle reads the list **only** for the
+  opt-in `--prune-images` flag of `remove` and `install --replace` (see
+  [Images left in the cache](#images-left-in-the-cache)), and `show` displays
+  it. It is never checked: no install, `list`, load or run time step looks at
+  it. `module.json` is required only with a string `name`
   ([#385](https://github.com/darthjee/tingle/issues/385)), and a module without
-  an image declaration is never refused for that reason.
+  an image declaration, or with a malformed one, is never refused for that
+  reason.
 - A check on declared image references was rejected, because a declaration does
-  not bind what the entry point runs.
+  not bind what the entry point runs. That is also why pruning may use an
+  unchecked list: the declaration fails safe. A module that lists too few
+  images leaves the rest in the cache, which is the default behaviour anyway.
+  The risk of listing an image the user uses elsewhere is covered under
+  [Images left in the cache](#images-left-in-the-cache).
 
 #### Namespace
 
@@ -1070,14 +1084,35 @@ Who it binds:
 
 #### Images left in the cache
 
-- [`tingle module remove`](module-remove.md) and module update never delete
-  Docker images from the local cache, just as `~/.tingle/<name>/` is left in
-  place. Several modules may pin the same image and share it in the cache, and
-  tingle does not know which images a module used.
-- Removing a module's images (for example through a declared image list and an
-  opt-in `remove` option) is deferred to
-  [#410](https://github.com/darthjee/tingle/issues/410). If it comes, it must be
-  opt-in, never the default behaviour of `tingle module remove`.
+- **By default** [`tingle module remove`](module-remove.md) and module update
+  never delete Docker images from the local cache, just as `~/.tingle/<name>/`
+  is left in place. Several modules may pin the same image and share it in the
+  cache.
+- **With `--prune-images`**
+  ([#410](https://github.com/darthjee/tingle/issues/410)), `remove` and
+  `install --replace` delete the images the module declared in `images` (on an
+  update, the images the old version declared and the new one does not). The
+  flag is opt-in, never the default. The rules are normative:
+  - **Selection.** Each declared image is a candidate. A candidate is kept
+    (printed on stderr with its reason, never an error) when it is not present
+    locally; when its image ID belongs to a [core image](#core-images)
+    repository (`darthjee/tingle` or `darthjee/tingle_*`, with or without a
+    `docker.io/` prefix); on update, when the new version declares an image with
+    the same ID; when another installed module declares an image with the same
+    ID; or when a container, running or stopped, uses it. Every other candidate
+    is removed with plain `docker image rm`, never `-f`, never `prune`. The
+    full algorithm is in [module-remove.md](module-remove.md#pruning-images).
+  - **Docker preflight.** If Docker is missing or its daemon is not running, the
+    command refuses with status 1 before anything is deleted, the module
+    included.
+  - **Order.** The module is removed (or replaced) first, then its images.
+  - **Core images** are never removed this way, whatever a module declares.
+    Pruning the old core image tags is tracked in
+    [#473](https://github.com/darthjee/tingle/issues/473).
+  - **Accepted risk.** A module can declare an image the user also uses outside
+    tingle, with no container attached to it. The flag is opt-in, `--check`
+    previews the result, and every removed reference is printed, so the user can
+    pull the image again.
 
 #### Docker environment
 
@@ -1128,6 +1163,9 @@ The alternatives considered for declaring
   `module.json`, shown by `list` and never checked). **Deferred:** the first
   version needs none, because each module's guide documents its dependencies,
   and it can be added later as optional metadata without breaking any module.
+  An `images` list was later adopted for pruning only
+  ([#410](https://github.com/darthjee/tingle/issues/410)); `requires` stays
+  deferred.
 - **An optional field that tingle never reads.** **Rejected:** the module's
   guide already serves human readers, and a field nothing reads only adds
   surface to the [`module.json` schema](#module-metadata).
@@ -1313,7 +1351,7 @@ The alternatives considered for the schema of `module.json` and its validation
   the block taller, and it mixes values that the author declared into a view
   that otherwise shows only what tingle recorded, plus help text. `show` is the
   detailed view.
-- **Chosen:** a JSON object with four known keys, every other key ignored;
+- **Chosen:** a JSON object with five known keys (`images` added by #410), every other key ignored;
   check 2b refuses a non-string `version` or `description`; `list` flags an
   invalid file and displays no metadata; `show` displays the description.
 
@@ -1897,6 +1935,11 @@ Statuses of `tingle module` and the install guard chain
 | `tingle module remove`: unknown name (no half and no leftover) or invalid name | 1, nothing deleted |
 | `tingle module remove`: refused by the drift guard (no `--force`) | 1, nothing deleted |
 | `tingle module remove --check` | the status the real run would have had (0, 1, or 2 for a usage error), nothing deleted |
+| `tingle module remove --prune-images`, `install --replace --prune-images`: done, every image removed or kept for a listed reason | 0 |
+| same, Docker missing or its daemon not running | 1, nothing deleted (the module included) |
+| same, a `docker image rm` failed for another reason | 1 (the module is already removed or replaced) |
+| `--check` with `--prune-images` | the status the real run would have had, nothing deleted |
+| `tingle module install --prune-images` without `--replace` | 2 |
 | `tingle module check`: every checked module matches its record, or nothing installed | 0 |
 | `tingle module check`: drift, a missing or corrupt record, or an unknown or invalid name | 1 |
 | `tingle module show`: module installed or in the local catalog | 0 |
@@ -1923,8 +1966,8 @@ one name: there are no aliases.
 
 ```
 tingle module list
-tingle module install [--check] [--replace [--force]] (--path <dir> | <name> | <source>/<name> | <name>@<version>)
-tingle module remove  [--check] [--force] <name>
+tingle module install [--check] [--replace [--force] [--prune-images]] (--path <dir> | <name> | <source>/<name> | <name>@<version>)
+tingle module remove  [--check] [--force] [--prune-images] <name>
 tingle module check [<name>...]
 tingle module show <name> | <source>/<name>
 tingle module refresh [<source>]          # catalog.md, #401
@@ -1970,6 +2013,7 @@ All parsing and usage text live in `shell/module/main.sh`, which already owns
 | Missing required argument (`remove`, `show`, `install` with neither `--path` nor a name, `--path` with no value) | `tingle module <sub>: missing <what>`, then `<sub>`'s usage lines, on stderr | 2 |
 | Unexpected extra positional (`list x`, `remove a b`, `show a b`, `install a b`, `install --path d a`) | `tingle module <sub>: unexpected argument '<x>'`, then `<sub>`'s usage lines, on stderr | 2 |
 | Invalid flag combination (`install --force` without `--replace`) | `tingle module install: --force requires --replace`, then usage, on stderr | 2 |
+| Invalid flag combination (`install --prune-images` without `--replace`) | `tingle module install: --prune-images requires --replace`, then usage, on stderr | 2 |
 | First version: `install <name>` before catalog support | `install by name is not supported yet` on stderr | 2 |
 | `tingle module --help` | Full usage block, one line per subcommand with a short description, on stdout | 0 |
 | `tingle module <sub> --help` | `<sub>`'s usage lines and one line per flag, on stdout | 0 |
@@ -2015,9 +2059,9 @@ words are inspected, there is no strict parsing, and the exit status is always
 | Position | Suggestions |
 |---|---|
 | No committed word | the subcommands: `list install remove check show refresh source` |
-| `install` | `--check`, `--replace`, `--path`, and `--force` only once `--replace` is committed. A flag already committed is not offered again. No module names. |
+| `install` | `--check`, `--replace`, `--path`, and `--force` and `--prune-images` only once `--replace` is committed. A flag already committed is not offered again. No module names. |
 | `install ... --path` | `__tingle_files__` (native file and folder completion) |
-| `remove` | `--check`, `--force` (not repeated), and installed module names |
+| `remove` | `--check`, `--force` and `--prune-images` (not repeated), and installed module names |
 | `check` | installed module names, minus those already committed |
 | `show` | installed module names |
 | `source` | `list add remove` |
@@ -2352,6 +2396,11 @@ feature spec file of its own: this section is its spec. It replaces `show` in
   a non-empty string `description`, it prints
   `description: <value> (module.json, set by the module author)`, with the value
   sanitized. An empty or non-string `description` is not printed.
+- **Images** ([#410](https://github.com/darthjee/tingle/issues/410)): when
+  `module.json` has an `images` array of non-empty strings, it prints
+  `images (module.json, set by the module author):` followed by one entry per
+  line, each sanitized. It prints nothing when the key is absent or malformed,
+  and a malformed `images` is not a finding. It never checks Docker.
 - It prints only the known keys of `module.json`; an unknown key is never
   displayed.
 - An invalid `module.json` prints `! invalid module.json: <reason>`, the same
@@ -2377,6 +2426,8 @@ Tests:
 - A non-empty `description` is printed, labelled as set by the module author,
   and sanitized (control characters replaced with `?`).
 - An empty or non-string `description` is not printed.
+- A declared `images` list is printed one entry per line, sanitized; an absent
+  or malformed `images` prints nothing.
 - Unknown keys (`source` included) are never printed.
 - An invalid `module.json` (not JSON, not an object, a non-string `version` or
   `description`) is reported with the fixed reason, never with the value.
@@ -3443,7 +3494,7 @@ the sub-issue that owns each change.
 |---|---|
 | `docs/agents/folder-structure.md` | `commands/` and `install/` (missing today), the two vendor folders, and `sources/`. |
 | `docs/agents/architecture.md` | The core and vendor registries, precedence by loop order, the `path` rule, the trust model, the frozen `run` and `complete` contract, and completion asking the hub. The trust model includes the [curation](#curation) promise (with no assurance vocabulary), the absence of revocation, the [trust notices](#trust-notices) and the origin shown by `list`. |
-| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It describes how to [switch a module off today](module-remove.md#switching-a-module-off), since enabling and disabling are [deferred](#enable-and-disable). It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache), and to run `docker image rm` or `docker image prune` themselves. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). For module authors, it also covers calling other commands ([Inter-module calls](#inter-module-calls), [#379](https://github.com/darthjee/tingle/issues/379)): the `tingle resolve <cmd>` preflight with a message on stderr that names the missing command and the module; calling `tingle` from `PATH`; never running another module's entry point directly; never removing or replacing a module (itself included) from a running module command; and the cost of a nested call, which runs the loader again. For module authors, it also covers the [interpreter version](#interpreter-version) preflight ([#403](https://github.com/darthjee/tingle/issues/403)): tingle never checks interpreter or bundled-library versions; the entry point checks its own interpreter first thing, before importing or requiring any bundled library (`sys.version_info` in a Python entry file that uses no f-strings or walrus operator, `process.versions.node` in plain CommonJS), prints a message on stderr that names the module, the interpreter, the version found and the version needed, and exits non-zero; a module that needs a specific binary names it and checks it with `command -v`; with a copyable snippet for Python and Node, written by #403. For module authors, it also covers [core helpers](#core-helpers) ([#408](https://github.com/darthjee/tingle/issues/408)): core helpers are internal and unsupported, so a module copies what it needs into `vendor/<name>/`, pins any image reference in the copy and notes its origin, written by #408. |
+| `docs/guides/module.md` | New user guide for `tingle module`, indexed by `docs/guides/README.md`, with the trust warning and the downgrade behaviour. It describes how to [switch a module off today](module-remove.md#switching-a-module-off), since enabling and disabling are [deferred](#enable-and-disable). It explains how to bundle libraries (`pip install --target lib`, a bundled `node_modules/`) and that run-time state belongs in `~/.tingle/<name>/` (see [Runtime dependencies](#runtime-dependencies)). The catalog adds install by name, `refresh`, `--path` and the source trust warning. It states the [curation](#curation) promise in its normative wording (with no assurance vocabulary), that tingle has no revocation channel for installed copies, the [trust notices](#trust-notices) and the origin shown by `list`. Its trust section covers [Docker images](#docker-images): a module from an added source or `--path` may pull and run images from any registry, while default-source modules use only `darthjee/*` images; if the user can run `docker`, a module can do anything Docker can, and on Linux membership of the `docker` group is root-equivalent. Its guidance for module authors covers the [hardening profile](#hardening-profile); a Docker preflight as core does it (`command -v docker`, then `docker info` with a timeout), with a clear message on stderr when Docker is missing or its daemon is not running (`install` and `list` do not check it); a host-tool preflight for any other tool the module needs (`git`, `kubectl`, …), checked lazily right before the code path that uses it (`command -v` in shell, `shutil.which` in Python), with a message on stderr that names the tool and the module and a non-zero exit, while the module's own guide lists the tools it needs ([#374](https://github.com/darthjee/tingle/issues/374)); handling a missing image or a failed pull (offline, a Docker Hub rate limit, a private registry that needs `docker login`) with an explicit pull, progress on stderr, then `docker run --pull never`, so that stdout stays clean, where registry login is the user's business and tingle never handles registry credentials; publishing multi-platform images (`linux/amd64` and `linux/arm64`, as core does); pinning third-party registry images by digest when reproducibility matters, since the [never re-pushed or removed promise](#core-images) does not cover them; and `--user <uid>:<gid>` with read-only mounts, unless the module needs to write, so that files written by the container do not end up owned by root on the host. It tells users that `remove` and module update [leave images in the cache](#images-left-in-the-cache) by default, that `--prune-images` ([#410](https://github.com/darthjee/tingle/issues/410)) removes the images a module declared in `images` (never core images, images another module declares or images a container uses), and that otherwise they run `docker image rm` or `docker image prune` themselves. For module authors, it documents the optional `images` key of `module.json`. It covers [the `tingle module` surface](#the-tingle-module-surface): `check`, `show`, replacement with `--replace` and the `--force` drift guard, and the `--check` dry run, stating that `install --check` (a dry run) and `tingle module check` (the integrity check) share a word but not a meaning. For module authors, it documents the optional `min_tingle_version` key of `module.json` ([Compatibility](#compatibility), [#376](https://github.com/darthjee/tingle/issues/376)): its `X.Y.Z` format, that it is a minimum only, the first release that honours it, the install refusal and the `Requires newer tingle` finding of `list` (written by [#424](https://github.com/darthjee/tingle/issues/424), or by #398 if the guide is not written yet). For module authors, it also covers calling other commands ([Inter-module calls](#inter-module-calls), [#379](https://github.com/darthjee/tingle/issues/379)): the `tingle resolve <cmd>` preflight with a message on stderr that names the missing command and the module; calling `tingle` from `PATH`; never running another module's entry point directly; never removing or replacing a module (itself included) from a running module command; and the cost of a nested call, which runs the loader again. For module authors, it also covers the [interpreter version](#interpreter-version) preflight ([#403](https://github.com/darthjee/tingle/issues/403)): tingle never checks interpreter or bundled-library versions; the entry point checks its own interpreter first thing, before importing or requiring any bundled library (`sys.version_info` in a Python entry file that uses no f-strings or walrus operator, `process.versions.node` in plain CommonJS), prints a message on stderr that names the module, the interpreter, the version found and the version needed, and exits non-zero; a module that needs a specific binary names it and checks it with `command -v`; with a copyable snippet for Python and Node, written by #403. For module authors, it also covers [core helpers](#core-helpers) ([#408](https://github.com/darthjee/tingle/issues/408)): core helpers are internal and unsupported, so a module copies what it needs into `vendor/<name>/`, pins any image reference in the copy and notes its origin, written by #408. |
 | `docs/guides/install.md` and `README.md` | The minimum `jq` version: [`jq` 1.6](#minimum-jq-version) or newer. |
 | `README.md` | How a module declares its command map, and that the reserved module names are the core command set. |
 | `AGENTS.md` | `sources/` in the list of allowed non-code folders. The `shell` agent's scope gains it too. |
@@ -3528,7 +3579,7 @@ There are no open questions at the moment.
 | Core helpers | Core helpers and core files are not public API: using one is unsupported (default-source modules must not), a module vendors what it needs into `vendor/<name>/`, and a declared public subset is deferred. See [Core helpers](#core-helpers). | [#408](https://github.com/darthjee/tingle/issues/408) |
 | Version enforcement | tingle checks no interpreter or bundled-library version, at install, `list`, load or run time; the module's entry point checks its own interpreter version first thing and exits non-zero with a message on stderr; no new `module.json` key. See [Interpreter version](#interpreter-version). | [#403](https://github.com/darthjee/tingle/issues/403) |
 | Release guard | `scripts/release_cli.sh build` refuses any packaged path under the root-anchored, case-sensitive `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`, checked against the git-tracked file list right after the sensitive-files guard: it prints the paths on stderr, exits 1 and produces no zip, `.sha256` or `MANIFEST`. Nested `vendor` directories are not refused. Additive; implemented by [#452](https://github.com/darthjee/tingle/issues/452). See [Release guard](#release-guard). | [#392](https://github.com/darthjee/tingle/issues/392) |
-| Metadata | `module.json` is a JSON object with four known keys (`name`, `version`, `min_tingle_version`, `description`) and every other key ignored; check 2b refuses a non-string `version` or `description`; `list` flags an invalid file (`Invalid module.json`) and displays no metadata; `show` displays the description. See [Module metadata](#module-metadata). | [#391](https://github.com/darthjee/tingle/issues/391) |
+| Metadata | `module.json` is a JSON object with five known keys (`name`, `version`, `min_tingle_version`, `description`, `images`) and every other key ignored; check 2b refuses a non-string `version` or `description`; `list` flags an invalid file (`Invalid module.json`) and displays no metadata; `show` displays the description. See [Module metadata](#module-metadata). | [#391](https://github.com/darthjee/tingle/issues/391) |
 | Distribution | apt-like sources and a local catalog; see [catalog.md](catalog.md). | [#369](https://github.com/darthjee/tingle/issues/369) |
 | Runtime dependencies | Self-contained modules; tingle never runs a package manager. See [Runtime dependencies](#runtime-dependencies). | [#373](https://github.com/darthjee/tingle/issues/373) |
 | Curation | Only the default source (the tingle repository, author-only) is curated; other sources and `--path` are the user's trust decision. See [Curation](#curation). | [#371](https://github.com/darthjee/tingle/issues/371) |
