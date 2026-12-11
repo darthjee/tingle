@@ -29,11 +29,12 @@ host integration (git, ssh, kube and aws config, the SSH agent, and
 `shell/module/` holds `tingle module`, the core command that manages modules
 (see [Command registries](#command-registries) and
 [Module trust model](#module-trust-model)). The `install`, `list`, `remove`,
-`check` and `source` subcommands exist (`tingle module install [--check]
+`check`, `show` and `source` subcommands exist (`tingle module install [--check]
 [--replace [--force]] --path <dir>`, `tingle module check [<name>...]`,
+`tingle module show <name> | <source>/<name>`,
 `tingle module source list|add|remove`, ...);
-`show` and `refresh` are unknown subcommands (usage error, status 2)
-until their own issues add them, with no stubs. `source` runs the
+`refresh` is an unknown subcommand (usage error, status 2)
+until its own issue adds it, with no stub. `source` runs the
 `sources_*_main` bodies of `install/sources.sh` through
 `shell/module/executor.sh` (see [`install/`](#install)).
 
@@ -55,15 +56,29 @@ until their own issues add them, with no stubs. `source` runs the
   which runs the guard chain and the write procedure, prints the `--path`
   trust notice, and exits 0 or 1. `executor.sh check [<name>...]` (raw names)
   sources `install/module.sh` and runs `shell/module/check.sh`.
+  `executor.sh show <arg>` (the raw argument) sources `install/module.sh` and
+  `install/sources.sh` and runs `shell/module/show.sh`.
 - `shell/module/check.sh`: the read-only `tingle module check`. It validates
   each name, calls `module_rehash` per module (which returns and never exits, so
   the check continues across modules) and prints `ok` / `drifted` /
   no-record / corrupt-record reports with their remedies, sanitizing every
   printed name. It exits 0 when every module matches, 1 otherwise. See
   [the module spec](specs/module/README.md#tingle-module-check).
+- `shell/module/show.sh`: the read-only `tingle module show`. It validates the
+  name (`<name>` or `<source>/<name>`), prints the integrity record, the
+  commands, the `module.json` metadata, the same findings as `list` and the
+  matching local catalog entries, or `installed: no` plus the catalog entry for
+  a module that is not installed. It reads the catalog with `catalog_read` and
+  `sources_resolve` (never `catalog_lookup`), never hashes, fetches or locks, and
+  exits 0 when a report is printed, 1 on a refusal. See
+  [the module spec](specs/module/README.md#tingle-module-show).
+- `shell/module/report.sh`: the per-module report library sourced by `list.sh`
+  and `show.sh` (loader status reader, `read_record`, `check_module_json`, the
+  compatibility findings and the finding and remedy logic), so the two commands
+  never disagree about a module.
 - `shell/module/completion.sh`: called as `main.sh complete <words...>
   <cur>`. It offers the subcommands at the subcommand level, the installed module
-  names after `check`, then `install`'s flags
+  names after `check` and `show`, then `install`'s flags
   (`--force` only once `--replace` is committed, no flag twice) and
   `__tingle_files__` after `--path`. It inspects only committed words, never
   runs module code, and always exits 0.

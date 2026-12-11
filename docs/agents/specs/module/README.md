@@ -156,7 +156,7 @@ loader cost, and the release zip gets smaller.
 they are specified in [The `tingle module` surface](#the-tingle-module-surface),
 and implemented by [#414](https://github.com/darthjee/tingle/issues/414)
 (`check`, implemented) and [#415](https://github.com/darthjee/tingle/issues/415)
-(`show`).
+(`show`, implemented).
 
 ## Merge order
 
@@ -194,9 +194,9 @@ not need them.
 [`tingle module install`](module-install.md)
 ([#395](https://github.com/darthjee/tingle/issues/395)), which introduces the
 shared re-hash routine. [`tingle module show`](#tingle-module-show)
-([#415](https://github.com/darthjee/tingle/issues/415)) merges after #395 and
-after the sources and catalog implementations (#401). Both stand outside the
-numbered chain.
+([#415](https://github.com/darthjee/tingle/issues/415), implemented) merges
+after #395 and after the sources and catalog implementations (#401). Both stand
+outside the numbered chain.
 
 The compatibility sub-issue
 ([#424](https://github.com/darthjee/tingle/issues/424), see
@@ -204,8 +204,9 @@ The compatibility sub-issue
 [`tingle module list`](module-list.md)
 ([#396](https://github.com/darthjee/tingle/issues/396)), and after
 [`tingle module show`](#tingle-module-show)
-([#415](https://github.com/darthjee/tingle/issues/415)) for its `show` part. It
-stands outside the numbered chain and blocks no other sub-issue. Like the rest
+([#415](https://github.com/darthjee/tingle/issues/415)) for its `show` part,
+which #415 already covers (it prints `min_tingle_version` and the compatibility
+findings), so #424 has no `show` work left. It stands outside the numbered chain and blocks no other sub-issue. Like the rest
 of the epic, it merges before the module system is released, so the first
 module-capable release has the check.
 
@@ -271,7 +272,7 @@ test list runs in it; the harness sub-issue depends only on
 | Catalog (#401) | #395; #421; the sources implementation (#467) |
 | `tingle module check` (#414) | #395; #421; #381; CLI surface details (#389) |
 | `tingle module show` (#415) | #395; #401; #421; #381; #378; Metadata (#391); the sources implementation (#467); CLI surface details (#389) |
-| Compatibility (#424) | #394; #396; #421; Metadata (#391, the schema must accept the key); #415 for its `show` part |
+| Compatibility (#424) | #394; #396; #421; Metadata (#391, the schema must accept the key); #415 for its `show` part (covered by #415, implemented) |
 | Release guard (#452) | #421 |
 | Cleanup (#398) | sub-issues 1 to 5 (#393 to #397); the sources implementation (#467); the catalog implementation (#401); #414; #415; #424; #452 |
 
@@ -473,7 +474,7 @@ Who reads it:
 |---|---|
 | [Install guard chain](install-guard.md#guard-chain) | Check 2 (an object with a string `name`), check 2a (`min_tingle_version`) and check 2b (`version` and `description` are strings when present). Refuses on a violation. |
 | [`tingle module list`](module-list.md#metadata) | Reads it only for its findings (`Invalid module.json` and the compatibility findings). It displays **no** `module.json` metadata. |
-| [`tingle module show`](#tingle-module-show) | Displays `description`, the declared `version`, `min_tingle_version` and `images` (as declared by the module author, one per line, with nothing shown when the key is absent or malformed). Prints only known keys. [#415](https://github.com/darthjee/tingle/issues/415) implements `show`, and its implementation follows this spec. |
+| [`tingle module show`](#tingle-module-show) | Displays `description`, the declared `version`, `min_tingle_version` and `images` (as declared by the module author, one per line, with nothing shown when the key is absent or malformed). Prints only known keys. [#415](https://github.com/darthjee/tingle/issues/415) implemented `show` (`shell/module/show.sh`), following this spec. |
 | [`remove --prune-images`](module-remove.md#pruning-images) and [`install --replace --prune-images`](install-guard.md#pruning-images-on-replacement) | Read `images`, and only when the flag is given. They validate it as the table above says, and never refuse because of it. |
 | The loader | Never. It reads only the maps, so command dispatch and completion are unaffected. |
 
@@ -2382,74 +2383,192 @@ protocol, the stale-lock rule and the rejected alternatives are in
 tingle module show <name> | <source>/<name>
 ```
 
-Implementation: [#415](https://github.com/darthjee/tingle/issues/415). It has no
-feature spec file of its own: this section is its spec. It replaces `show` in
-[catalog.md → Future work](catalog.md#future-work).
+The read-only detail view of one module. Implementation:
+[#415](https://github.com/darthjee/tingle/issues/415) (implemented in
+`shell/module/show.sh`). It has no feature spec file of its own: this section is
+its spec. It replaces `show` in [catalog.md → Future work](catalog.md#future-work).
 
-- **Installed module:** its origin (from the integrity record, `unknown` if the
-  record is missing or corrupt), recorded version and zip hash, registered
-  commands, `module.json` metadata when present, and the catalog entry for that
-  name when one exists.
-  - Origin is a source: it shows that source's catalog entry.
-  - Origin is `path`: it shows the catalog entries for the name under the
-    [ambiguity rule](sources.md#ambiguous-names),
-    labelled as not the installed origin.
-- **Not installed but in the local catalog:** the catalog entry only.
+- **Installed module** ("installed" means `commands/vendor/<name>.json` **or**
+  `vendor/<name>/` exists, either half): its origin (from the integrity record,
+  `unknown` if the record is missing or corrupt, or if `vendor/<name>` is a
+  symlink), recorded version and zip hash, registered commands (read from the
+  loader as [`list`](module-list.md) does), `module.json` metadata when present,
+  the same findings as `list`, and the catalog block(s) described below.
+- **Not installed but in the local catalog:** the heading, `installed: no`, then
+  the catalog block. No record, commands, metadata or findings lines.
 - **Neither:** refused, status 1. `<source>/<name>` narrows the catalog lookup.
-- A missing name, or a second positional argument, is a usage error (status 2,
-  see [Usage errors and help](#usage-errors-and-help)). Completion offers the
-  installed module names (see [Completion](#completion)).
-- It never re-hashes, and never fetches or refreshes the catalog.
-- It shows the module's declared minimum tingle version (`min_tingle_version`
-  in `module.json`, see [Compatibility](#compatibility)) when there is one,
-  printed only after it is pattern-validated.
+- A missing name, a second positional argument or an unknown option is a usage
+  error (status 2, see [Usage errors and help](#usage-errors-and-help)).
+  `--help`/`-h` before `--` prints the help (status 0). Completion offers all the
+  installed module names, not filtered by committed words, since `show` takes
+  one name (see [Completion](#completion)).
+- It never re-hashes, never fetches or refreshes the catalog, never calls
+  `curl`, takes no lock, writes nothing, never reads through a symlink and never
+  executes a module file. A concurrent `install` or `remove` may show a
+  half-written state, as documented for `list`.
 - **Version** ([Version visibility](#version-visibility)): it prints
-  `version: <recorded>`, or `version: -` when the recorded version is `null` or
-  the record is missing or corrupt. When `module.json` has a string `version`,
-  it also prints
+  `version: <recorded>`, or `version: -` when the recorded version is `null` (a
+  `path` install) or the record is missing or corrupt. When `module.json` has a
+  string `version`, it also prints
   `declared version: <value> (module.json, set by the module author)`, with the
   value sanitized (see
   [Untrusted text on the terminal](#untrusted-text-on-the-terminal)). A
   mismatch between the two is not a finding.
+- **Zip hash:** `zip sha256: <hash>` from the record, or `-`.
+- **Commands:** `commands: <a, b>` in `LC_ALL=C` order, or `-`.
 - **Description** ([Module metadata](#module-metadata)): when `module.json` has
   a non-empty string `description`, it prints
   `description: <value> (module.json, set by the module author)`, with the value
   sanitized. An empty or non-string `description` is not printed.
+- **Minimum tingle version** ([Compatibility](#compatibility)): when
+  `module.json` has a `min_tingle_version` matching `^[0-9]+\.[0-9]+\.[0-9]+$`,
+  it prints
+  `min tingle version: <X.Y.Z> (module.json, set by the module author)`. The
+  value is shown only, never compared. A value that does not match is not
+  printed (the `Invalid min_tingle_version` finding covers it).
 - **Images** ([#410](https://github.com/darthjee/tingle/issues/410)): when
   `module.json` has an `images` array of non-empty strings, it prints
   `images (module.json, set by the module author):` followed by one entry per
   line, each sanitized. It prints nothing when the key is absent or malformed,
   and a malformed `images` is not a finding. It never checks Docker.
-- It prints only the known keys of `module.json`; an unknown key is never
-  displayed.
-- An invalid `module.json` prints `! invalid module.json: <reason>`, the same
-  line as [`list`](module-list.md#findings), with the fixed reasons
-  `not valid JSON`, `not an object`, `version is not a string` and
-  `description is not a string`. The value is never echoed.
+- It prints only the known keys of `module.json`; an unknown key (`source`
+  included) is never displayed.
+- **Findings:** the same `!` findings and `→` remedies that
+  [`list`](module-list.md#findings) prints for that module, with the same texts:
+  a missing map or folder half, skipped maps, symlinks, a missing or corrupt
+  integrity record, an invalid `module.json` (the fixed reasons, never the
+  value), `Requires newer tingle` and `Invalid min_tingle_version`. Drift is not
+  a finding here (that is [`check`](#tingle-module-check)). `show` and `list`
+  share the same reader and finding code (`shell/module/report.sh`), so they
+  never disagree about a module.
 
-Tests:
+#### Catalog blocks
 
-- Installed with a source origin: the record and that source's catalog entry.
-- Installed with a `path` origin: the catalog entries, labelled as not the
-  installed origin.
-- Catalog-only module; neither installed nor in the catalog (refused, with the
-  exact text); `<source>/<name>`.
-- Never re-hashes, never fetches.
-- The recorded and the declared version are both printed, each labelled.
+An index entry has only `name`, `version`, `url` and `sha256`. Each block prints
+the entry's `version`, `url` and `sha256`, sanitized. An index `description` is
+not printed: it stays an unknown field until `search` defines it. Catalog lines
+are information, not `!` findings. The catalog is read with `catalog_read` and
+`sources_resolve`, never `catalog_lookup` (which refreshes when there is no
+catalog).
+
+| Case | Catalog part |
+|---|---|
+| Installed, origin is source `S` | `catalog (S):` with `S`'s entry. `catalog: not in the local catalog` when `S` is gone from the source list or has no entry for the name. |
+| Installed, origin `path` or `unknown` | Every source's entry for the name, each `catalog (<source>, not the installed origin):`. Never refused, even when several sources match: the [ambiguity rule](sources.md#ambiguous-names) only refuses lookups that would choose a source. |
+| Installed, `<source>/<name>` given | Narrowed to `<source>`, labelled `not the installed origin` when it differs from the origin. |
+| Installed, no local catalog | `catalog: no local catalog; run tingle module refresh to fetch it` |
+| Not installed, bare name in one source | That entry. |
+| Not installed, bare name in several sources | Refused, status 1, with the ambiguity text (see [Output and message conventions](#output-and-message-conventions)). |
+| Not installed, `<source>/<name>` not in that source (or unknown source), or no local catalog | Refused with the not-found text, status 1. |
+| Corrupt or unreadable cache file | `catalog_read`'s existing warning on stderr. That source is ignored. |
+
+#### Output layout
+
+Fixed order, two-space indent, everything on stdout. Every untrusted string
+(record fields, `module.json` values, catalog fields, image refs) is sanitized:
+each control character (C0, DEL, C1) becomes `?`. The `declared version`,
+`description`, `min tingle version` and `images` lines appear only when valid
+and present.
+
+```
+foo
+  origin: default
+  version: 1.2.0
+  declared version: 1.3.0 (module.json, set by the module author)
+  zip sha256: <64 hex>
+  commands: foo-a, foo-b
+  description: <text> (module.json, set by the module author)
+  min tingle version: 0.9.0 (module.json, set by the module author)
+  images (module.json, set by the module author):
+    repo/img:1.0
+  ! <finding, as in list>
+  → <remedy, as in list>
+  catalog (default):
+    version: 1.2.0
+    url: https://…
+    sha256: <64 hex>
+```
+
+A module that is not installed:
+
+```
+foo
+  installed: no
+  catalog (default):
+    version: 1.2.0
+    url: https://…
+    sha256: <64 hex>
+```
+
+#### Arguments and exit status
+
+- `<name>`, and `<source>` in `<source>/<name>`, must pass
+  `module_name_is_valid` before any path is built. Otherwise
+  `tingle module show: invalid module name '<arg>'`, status 1, no usage lines.
+  `a/b/c` is also invalid.
+- Exit status: 0 whenever a report is printed (findings included), 1 on a
+  refusal, 2 on a usage error.
+- Short summary shown by `tingle module --help`: "Install, list, show, check and
+  remove modules ...".
+
+Implementation notes (#415):
+
+- `shell/module/main.sh` parses the call (`run_show`, following `run_check`:
+  `--help` before `--` wins, `--` ends options, any other `-...` word is an
+  unknown option) and `exec`s `executor.sh show <raw arg>`. `executor.sh`
+  dispatches to `shell/module/show.sh`, which validates the name like `check.sh`
+  does.
+- `shell/module/report.sh` is the shared per-module library, sourced by
+  `list.sh` and `show.sh`: the loader status reader, `read_record` (which also
+  returns `zip_sha256`), `check_module_json` and its `jq` program, the
+  compatibility findings and the per-module finding and remedy logic. `list`'s
+  behaviour and output are unchanged by the extraction.
+- A `show` row in `shell/module/completion.sh` offers the installed module names.
+
+Tests (in both bash lanes of the harness):
+
+- Installed with a source origin: the record and that source's catalog entry;
+  `catalog: not in the local catalog` when the source is gone or has no entry.
+- Installed with a `path` or `unknown` origin: every source's entry, each
+  labelled as not the installed origin, never refused even when several sources
+  match.
+- Installed with `<source>/<name>`: narrowed, labelled when it differs from the
+  origin.
+- Installed with no local catalog: the information line, and `curl` is never
+  called.
+- Catalog-only module (`installed: no`); a bare name in several sources
+  (ambiguity refusal, with the candidate lines); neither installed nor in the
+  catalog, an unknown source and no local catalog (refused, with the exact text).
+- A corrupt cache file prints `catalog_read`'s warning and that source is
+  ignored.
+- Findings parity: one test per `list` finding kind prints the same `!` and `→`
+  lines as `list`.
+- Orphan halves: a map without a folder, and a folder without a map, are
+  installed and reported with their findings. A symlinked `vendor/<name>` has
+  origin `unknown` and is never read through.
+- Never re-hashes (edit an installed file after install: no drift is printed
+  and the fake `sha256sum`/`shasum` is never called), never fetches (the fake
+  `curl` fails the test if called, including with no catalog), and never calls
+  `catalog_lookup`.
+- The recorded and the declared version are both printed, each labelled, with no
+  finding when they differ.
 - `version: -` for a `path` install, and for a missing or corrupt record.
-- No declared line without `module.json`, or without a `version` key in it.
-- A declared version that is not a string is not printed.
-- A declared version with control characters is printed with `?` in place of
-  each one.
-- Different recorded and declared versions: both are printed, with no finding.
-- A non-empty `description` is printed, labelled as set by the module author,
-  and sanitized (control characters replaced with `?`).
-- An empty or non-string `description` is not printed.
-- A declared `images` list is printed one entry per line, sanitized; an absent
-  or malformed `images` prints nothing.
+- No declared line without `module.json`, or without a `version` key in it. A
+  declared version that is not a string is not printed.
+- Control characters in a declared version, a `description`, an `images` entry,
+  a record field or a catalog `url` are printed as `?`.
+- A non-empty `description` is printed, labelled as set by the module author.
+  An empty or non-string `description` is not printed.
+- A valid `min_tingle_version` is printed; an invalid one is not printed and is
+  an `Invalid min_tingle_version` finding.
+- A declared `images` list is printed one entry per line; an absent or malformed
+  `images` prints nothing.
 - Unknown keys (`source` included) are never printed.
 - An invalid `module.json` (not JSON, not an object, a non-string `version` or
   `description`) is reported with the fixed reason, never with the value.
+- Arguments: `--help`/`-h`, `--`, an unknown option, a missing name and a second
+  positional (usage errors, status 2); an invalid name, `a/b/c` and an invalid
+  `<source>` (status 1). A completion row for `show`.
 
 ### Output and message conventions
 
@@ -2480,7 +2599,8 @@ subcommands:
 |---|---|
 | drift guard | `tingle module <install\|remove>: <name> has local changes:`, then indented `changed: <file>` / `missing: <file>` lines, then `use --force to <replace\|remove> it anyway` |
 | invalid name | `tingle module <subcommand>: invalid module name '<name>'` |
-| `show`, not found | `tingle module show: <name> is neither installed nor in the catalog; run tingle module refresh to update the catalog` |
+| `show`, not found | `tingle module show: <arg> is neither installed nor in the catalog; run tingle module refresh to update the catalog` |
+| `show`, ambiguous (not installed, bare name, several sources) | `tingle module show: <name> is offered by several sources; use <source>/<name>:`, then one `  <source>/<name> <version>` line per candidate, `LC_ALL=C` sorted (same shape as `install`'s) |
 
 Other refusals (guard chain steps, the fetch step, the catalog) use the same
 prefix and the `<what>; <what to do>` shape. Their wording is set in the feature
