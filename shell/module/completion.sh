@@ -10,12 +10,12 @@
 #   - the `__tingle_files__` sentinel after `install ... --path`, so the
 #     completion hub falls back to native file/folder completion;
 #   - after `install` otherwise: `--check`, `--replace`, `--path`, and
-#     `--force` only once `--replace` is committed; a flag already committed
+#     `--force` and `--prune-images` only once `--replace` is committed; a flag already committed
 #     is not offered again, and nothing is offered after `--`. The
 #     <name> or <source>/<name> positional is never completed: catalog
 #     names are deferred, since completion never reads sources/ or the
 #     cache;
-#   - after `remove`: `--check` and `--force`, each not repeated, then the
+#   - after `remove`: `--check`, `--force` and `--prune-images`, each not repeated, then the
 #     module names: the file names of <root>/commands/vendor/*.json (without
 #     `.json`) and the folder names of <root>/vendor/*/, orphan halves
 #     included, kept only when they pass module_name_is_valid (so `.tingle-*`
@@ -68,7 +68,7 @@ fi
 
 # complete_install <committed words after `install`...>
 complete_install() {
-    local word last="" check="" replace="" path="" force="" offer=""
+    local word last="" check="" replace="" path="" force="" prune="" offer=""
     for word in "$@"; do
         [ "$word" = "--" ] && return 0
         case "$word" in
@@ -76,6 +76,7 @@ complete_install() {
             --replace) replace=1 ;;
             --path) path=1 ;;
             --force) force=1 ;;
+            --prune-images) prune=1 ;;
         esac
         last="$word"
     done
@@ -88,6 +89,9 @@ complete_install() {
     [ -n "$path" ] || offer="$offer --path"
     if [ -n "$replace" ] && [ -z "$force" ]; then
         offer="$offer --force"
+    fi
+    if [ -n "$replace" ] && [ -z "$prune" ]; then
+        offer="$offer --prune-images"
     fi
     [ -z "$offer" ] || echo "${offer# }"
     return 0
@@ -121,18 +125,20 @@ module_names() {
 
 # complete_remove <committed words after `remove`...>
 complete_remove() {
-    local word check="" force="" offer="" name
+    local word check="" force="" prune="" offer="" name
     for word in "$@"; do
         case "$word" in
             --) return 0 ;;
             --check) check=1 ;;
             --force) force=1 ;;
+            --prune-images) prune=1 ;;
             -*) ;;
             *) return 0 ;;
         esac
     done
     [ -n "$check" ] || offer="$offer --check"
     [ -n "$force" ] || offer="$offer --force"
+    [ -n "$prune" ] || offer="$offer --prune-images"
     while IFS= read -r name; do
         offer="$offer $name"
     done < <(module_names)

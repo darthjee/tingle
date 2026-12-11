@@ -8,11 +8,11 @@
 # check, no write and no message of its own.
 #
 # Usage (called only by main.sh, never by the user):
-#   executor.sh install <check> <replace> <force> path <dir>
-#   executor.sh install <check> <replace> <force> name <source> <name>
+#   executor.sh install <check> <replace> <force> <prune> path <dir>
+#   executor.sh install <check> <replace> <force> <prune> name <source> <name>
 #   executor.sh list
 #   executor.sh refresh [<source>]
-#   executor.sh remove <check> <force> <name>
+#   executor.sh remove <check> <force> <prune> <name>
 #   executor.sh source list
 #   executor.sh source add <name> <url>
 #   executor.sh source remove <name>
@@ -22,6 +22,8 @@
 #   <replace>  - "1" for --replace, "0" otherwise.
 #   <force>    - "1" for --force, "0" otherwise (for install, main.sh only
 #                passes "1" together with <replace> "1").
+#   <prune>    - "1" for --prune-images, "0" otherwise (for install, main.sh
+#                only passes "1" together with <replace> "1").
 #   <dir>      - The raw --path value. It may be empty or start with "-":
 #                module_resolve and check 0 handle both.
 #   <source>   - For install by name: the source part of <source>/<name>,
@@ -113,7 +115,7 @@ if [ "$1" = "refresh" ]; then
     exit $?
 fi
 
-if [ "$#" -eq 4 ] && [ "$1" = "remove" ]; then
+if [ "$#" -eq 5 ] && [ "$1" = "remove" ]; then
     # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
     . "$INSTALL_ROOT/install/module.sh"
 
@@ -124,15 +126,17 @@ if [ "$#" -eq 4 ] && [ "$1" = "remove" ]; then
     {
         MODULE_DRY_RUN=""
         MODULE_FORCE=""
+        MODULE_PRUNE_IMAGES=""
         [ "$2" = "1" ] && MODULE_DRY_RUN=1
         [ "$3" = "1" ] && MODULE_FORCE=1
+        [ "$4" = "1" ] && MODULE_PRUNE_IMAGES=1
     }
 
-    module_remove_main "$INSTALL_ROOT" "$4"
+    module_remove_main "$INSTALL_ROOT" "$5"
 fi
 
-case "${1:-}:${5:-}:$#" in
-    install:path:6|install:name:7) ;;
+case "${1:-}:${6:-}:$#" in
+    install:path:7|install:name:8) ;;
     *)
         echo "tingle module: internal error" >&2
         exit 2
@@ -142,7 +146,8 @@ esac
 check="$2"
 replace="$3"
 force="$4"
-mode="$5"
+prune="$5"
+mode="$6"
 
 # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
 . "$INSTALL_ROOT/install/module.sh"
@@ -161,15 +166,17 @@ fi
     MODULE_DRY_RUN=""
     MODULE_REPLACE=""
     MODULE_FORCE=""
+    MODULE_PRUNE_IMAGES=""
     [ "$check" = "1" ] && MODULE_DRY_RUN=1
     [ "$replace" = "1" ] && MODULE_REPLACE=1
     [ "$force" = "1" ] && MODULE_FORCE=1
+    [ "$prune" = "1" ] && MODULE_PRUNE_IMAGES=1
 }
 
 if [ "$mode" = "name" ]; then
     MODULE_ORIGIN=""
-    catalog_install "$INSTALL_ROOT" "$6" "$7"
+    catalog_install "$INSTALL_ROOT" "$7" "$8"
     exit $?
 fi
 
-module_install_main "$INSTALL_ROOT" "$6"
+module_install_main "$INSTALL_ROOT" "$7"

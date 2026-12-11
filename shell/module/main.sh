@@ -10,12 +10,12 @@
 #   main.sh complete [<words...>] <current-word>
 #
 #   tingle module --help
-#   tingle module install [--check] [--replace [--force]] --path <dir>
-#   tingle module install [--check] [--replace [--force]] <name>
-#   tingle module install [--check] [--replace [--force]] <source>/<name>
+#   tingle module install [--check] [--replace [--force] [--prune-images]] --path <dir>
+#   tingle module install [--check] [--replace [--force] [--prune-images]] <name>
+#   tingle module install [--check] [--replace [--force] [--prune-images]] <source>/<name>
 #   tingle module list
 #   tingle module refresh [<source>]
-#   tingle module remove [--check] [--force] <name>
+#   tingle module remove [--check] [--force] [--prune-images] <name>
 #   tingle module source list
 #   tingle module source add <name> <url>
 #   tingle module source remove <name>
@@ -25,9 +25,10 @@
 #   install   Install a module from a local directory (--path) or by name
 #             from the catalog (docs/agents/specs/module/catalog.md). On a
 #             valid call, runs
-#               `executor.sh install <check> <replace> <force> path <dir>` or
-#               `executor.sh install <check> <replace> <force> name <source> <name>`,
-#             where <check>, <replace> and <force> are 0 or 1, <dir> is the
+#               `executor.sh install <check> <replace> <force> <prune> path <dir>` or
+#               `executor.sh install <check> <replace> <force> <prune> name <source> <name>`,
+#             where <check>, <replace>, <force> and <prune> are 0 or 1
+#             (--prune-images without --replace is a usage error, 2), <dir> is the
 #             raw --path value, <source> is the source part of
 #             <source>/<name> (empty for a bare <name>) and <name> the module
 #             name. A URL argument and a pinned <name>@<version> are usage
@@ -44,8 +45,9 @@
 #             `executor.sh refresh [<source>]`.
 #   remove    Remove an installed module, an orphan half, or the leftovers
 #             of one. On a valid call, runs
-#             `executor.sh remove <check> <force> <name>`, where <check> and
-#             <force> are 0 or 1 and <name> is the raw positional argument
+#             `executor.sh remove <check> <force> <prune> <name>`, where
+#             <check>, <force> and <prune> are 0 or 1 and <name> is the raw
+#             positional argument
 #             (validated by module_remove_main, so `remove -- --x` exits 1).
 #   source    Manage the sources modules are installed from
 #             (docs/agents/specs/module/sources.md). <verb> is list (no
@@ -106,9 +108,9 @@ module_usage() {
 }
 
 install_usage() {
-    echo "usage: tingle module install [--check] [--replace [--force]] <name>"
-    echo "       tingle module install [--check] [--replace [--force]] <source>/<name>"
-    echo "       tingle module install [--check] [--replace [--force]] --path <dir>"
+    echo "usage: tingle module install [--check] [--replace [--force] [--prune-images]] <name>"
+    echo "       tingle module install [--check] [--replace [--force] [--prune-images]] <source>/<name>"
+    echo "       tingle module install [--check] [--replace [--force] [--prune-images]] --path <dir>"
 }
 
 install_help() {
@@ -119,11 +121,12 @@ install_help() {
     echo "    <source>/<name>  Install <name> from the catalog of <source> only"
     echo ""
     echo "Options:"
-    echo "    --path <dir>     Install the module from the local directory <dir>"
-    echo "    --check          Dry run: print what would happen, write nothing"
-    echo "    --replace        Replace an installed module of the same name"
-    echo "    --force          With --replace: go ahead over local edits to the module"
-    echo "    --help           Print this help and exit"
+    echo "    --path <dir>    Install the module from the local directory <dir>"
+    echo "    --check         Dry run: print what would happen, write nothing"
+    echo "    --replace       Replace an installed module of the same name"
+    echo "    --force         With --replace: go ahead over local edits to the module"
+    echo "    --prune-images  With --replace: also remove the images the old version declared and the new one does not"
+    echo "    --help          Print this help and exit"
 }
 
 list_usage() {
@@ -135,16 +138,17 @@ refresh_usage() {
 }
 
 remove_usage() {
-    echo "usage: tingle module remove [--check] [--force] <name>"
+    echo "usage: tingle module remove [--check] [--force] [--prune-images] <name>"
 }
 
 remove_help() {
     remove_usage
     echo ""
     echo "Options:"
-    echo "    --check       Dry run: print what would be removed, delete nothing"
-    echo "    --force       Remove even when the module's files were edited locally"
-    echo "    --help        Print this help and exit"
+    echo "    --check         Dry run: print what would be removed, delete nothing"
+    echo "    --force         Remove even when the module's files were edited locally"
+    echo "    --prune-images  Also remove the Docker images the module declared (see tingle module docs)"
+    echo "    --help          Print this help and exit"
 }
 
 # The usage of `source`: one line per verb.
@@ -226,7 +230,7 @@ source_error() {
 # --- install -------------------------------------------------------------------
 
 run_install() {
-    local arg check=0 replace=0 force=0 have_path=0 dir="" options=1
+    local arg check=0 replace=0 force=0 prune=0 have_path=0 dir="" options=1
     local -a positionals=()
 
     # First pass: --help anywhere before `--` wins over everything else.
@@ -258,6 +262,10 @@ run_install() {
                     ;;
                 --force)
                     force=1
+                    continue
+                    ;;
+                --prune-images)
+                    prune=1
                     continue
                     ;;
                 --path)
@@ -292,20 +300,23 @@ run_install() {
     if [ "$force" -eq 1 ] && [ "$replace" -eq 0 ]; then
         install_error "--force requires --replace"
     fi
+    if [ "$prune" -eq 1 ] && [ "$replace" -eq 0 ]; then
+        install_error "--prune-images requires --replace"
+    fi
 
     if [ "$have_path" -eq 1 ]; then
-        exec "$SCRIPT_DIR/executor.sh" install "$check" "$replace" "$force" path "$dir"
+        exec "$SCRIPT_DIR/executor.sh" install "$check" "$replace" "$force" "$prune" path "$dir"
     fi
-    install_by_name "$check" "$replace" "$force" "${positionals[0]}"
+    install_by_name "$check" "$replace" "$force" "$prune" "${positionals[0]}"
 }
 
-# install_by_name <check> <replace> <force> <target>
+# install_by_name <check> <replace> <force> <prune> <target>
 # Checks the install target, in this order: a URL (https://, http://, git@,
 # or any <scheme>://) and a pin (any "@") are usage errors; anything that is
 # neither <name> nor <source>/<name> under the name pattern is refused
 # (status 1, no usage lines). Then runs the executor in name mode.
 install_by_name() {
-    local target="$4" src="" name
+    local target="$5" src="" name
     case "$target" in
         https://*|http://*|git@*|*://*)
             install_error "direct URLs are not supported; add a source with 'tingle module source add <name> <url>', then install by name"
@@ -330,7 +341,7 @@ install_by_name() {
     esac
     module_name_is_valid "$name" || install_invalid_name "$target"
 
-    exec "$SCRIPT_DIR/executor.sh" install "$1" "$2" "$3" name "$src" "$name"
+    exec "$SCRIPT_DIR/executor.sh" install "$1" "$2" "$3" "$4" name "$src" "$name"
 }
 
 # install_invalid_name <target>
@@ -426,12 +437,12 @@ run_refresh() {
 # --- remove --------------------------------------------------------------------
 
 # run_remove [args...]
-# As for install, --help anywhere before `--` wins. Then --check and --force
-# set their flags (a repeat is harmless), `--` ends the options, any other
+# As for install, --help anywhere before `--` wins. Then --check, --force
+# and --prune-images set their flags (a repeat is harmless), `--` ends the options, any other
 # word starting with "-" before `--` is an unknown option, and exactly one
 # positional <name> is required.
 run_remove() {
-    local arg check=0 force=0 options=1
+    local arg check=0 force=0 prune=0 options=1
     local -a positionals=()
 
     for arg in "$@"; do
@@ -457,6 +468,10 @@ run_remove() {
                     force=1
                     continue
                     ;;
+                --prune-images)
+                    prune=1
+                    continue
+                    ;;
                 -?*)
                     remove_error "unknown option '$arg'"
                     ;;
@@ -470,7 +485,7 @@ run_remove() {
         remove_error "unexpected argument '${positionals[1]}'"
     fi
 
-    exec "$SCRIPT_DIR/executor.sh" remove "$check" "$force" "${positionals[0]}"
+    exec "$SCRIPT_DIR/executor.sh" remove "$check" "$force" "$prune" "${positionals[0]}"
 }
 
 # --- source --------------------------------------------------------------------
