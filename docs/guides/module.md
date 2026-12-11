@@ -1,6 +1,6 @@
 # `tingle module`
 
-Install, list, check and remove modules (extra commands) of tingle, and manage the
+Install, list, show, check and remove modules (extra commands) of tingle, and manage the
 sources modules are published from.
 
 ## What it does
@@ -17,7 +17,7 @@ ones: you run them as `tingle <command>`, they are listed in `tingle --help`
 under `Modules:`, and they complete with TAB (if you enabled bash completion
 with `tingle install`). No other step is needed.
 
-`tingle module` has six subcommands:
+`tingle module` has seven subcommands:
 
 - [`tingle module check`](#tingle-module-check) compares the files of the
   installed modules with what tingle recorded when it installed them, and
@@ -31,6 +31,8 @@ with `tingle install`). No other step is needed.
   your sources into the local catalog, which install by name reads;
 - [`tingle module remove`](#tingle-module-remove) removes an installed
   module, or cleans up what an interrupted install or removal left behind;
+- [`tingle module show`](#tingle-module-show) shows everything tingle knows
+  about one module, installed or only in the catalog. It changes nothing;
 - [`tingle module source`](#tingle-module-source) lists, adds and removes
   the sources modules are published from.
 
@@ -42,6 +44,7 @@ with `tingle install`). No other step is needed.
     list       List installed modules and report inconsistencies
     refresh    Fetch the module index of every source, or of one
     remove     Remove an installed module, or the leftovers of one
+    show       Show what tingle knows about one module
     source     Manage the sources modules are installed from
 ```
 
@@ -698,6 +701,185 @@ About the suggested fixes:
   ```
 
   An option prints `tingle module list: unknown option '--bogus'` instead.
+
+## `tingle module show`
+
+### Usage
+
+```
+tingle module show <name>
+tingle module show <source>/<name>
+```
+
+`show` takes exactly one module. `<name>` is a module name; `<source>/<name>`
+names a module in one source of your catalog. `tingle module show --help`
+prints the usage. It takes no other option: any option except `--help` and
+`--` is a usage error.
+
+### What it shows
+
+`tingle module show` is the detail view of one module. Where
+[`tingle module list`](#tingle-module-list) gives one short block per module,
+`show` prints everything tingle knows about a single one. The lines come in a
+fixed order, indented by two spaces. A module counts as **installed** when
+its command map (`commands/vendor/<name>.json`) or its folder
+(`vendor/<name>/`) exists, even if only one of the two is left.
+
+For an installed module:
+
+- `origin`: `default`, the name of the source it came from, `path`
+  (installed from a local folder) or `unknown` (tingle has no sound record
+  of where it came from, or `vendor/<name>` is a symlink);
+- `version`: the version tingle recorded when it installed the module, or `-`
+  (a module installed from a folder has none, and neither has one whose
+  integrity record is missing or corrupt);
+- `declared version`: the `version` written in the module's own `module.json`,
+  when it is a string. It can differ from the recorded version; that is not a
+  problem, and it is not reported as one;
+- `zip sha256`: the hash of the zip the module was installed from, or `-`;
+- `commands`: the commands the module registers, separated by commas and in
+  `LC_ALL=C` order, or `-`;
+- from `module.json`, when present and valid: `description`,
+  `min tingle version` and the `images` the module declares, one per line.
+  Each of these is labelled `(module.json, set by the module author)`: the
+  text is the author's, tingle does not vouch for it. Anything absent,
+  empty or malformed is left out, and keys tingle does not know are never
+  printed;
+- the same findings `list` prints for that module, with the same texts and
+  suggested fixes: a `!` line for the problem and a `→` line for the fix. See
+  [Findings](#findings) for the table. Local changes to the files are not a
+  finding here: that is what [`tingle module check`](#tingle-module-check)
+  reports;
+- what the local catalog offers for the module, see [The catalog
+  part](#the-catalog-part).
+
+For a module that is **not installed** but is in the local catalog, `show`
+prints the name, `installed: no`, and the catalog entry.
+
+If it is neither, `show` is refused (see [When show is refused](#when-show-is-refused)).
+
+### Example output
+
+```
+foo
+  origin: default
+  version: 1.2.0
+  declared version: 1.3.0 (module.json, set by the module author)
+  zip sha256: 4f2c0d9a7b1e5c3a8d6f0b2e4a9c7d1f3b5e8a0c2d4f6b8a1c3e5d7f9b0a2c4e
+  commands: foo-a, foo-b
+  description: Lint and run things. (module.json, set by the module author)
+  min tingle version: 0.9.0 (module.json, set by the module author)
+  images (module.json, set by the module author):
+    repo/foo-img:1.0
+  catalog (default):
+    version: 1.2.0
+    url: https://example.com/modules/foo-1.2.0.zip
+    sha256: 9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9
+```
+
+Here `foo` was installed from the default source at version 1.2.0 while its
+`module.json` says 1.3.0, and the catalog entry matches what was installed.
+A module with a problem shows it in the same place `list` does:
+
+```
+bar
+  origin: path
+  version: -
+  zip sha256: -
+  commands: bar
+  ! missing file: vendor/bar/bar/main.sh
+    → tingle module install --replace --force --path <dir>
+  catalog (default, not the installed origin):
+    version: 2.0.0
+    url: https://example.com/modules/bar-2.0.0.zip
+    sha256: 1111111111111111111111111111111111111111111111111111111111111111
+```
+
+A module that is not installed:
+
+```
+baz
+  installed: no
+  catalog (default):
+    version: 0.4.0
+    url: https://example.com/modules/baz-0.4.0.zip
+    sha256: 2222222222222222222222222222222222222222222222222222222222222222
+```
+
+### The catalog part
+
+The catalog is what [`tingle module refresh`](#tingle-module-refresh)
+fetched. `show` only reads it: it never fetches or refreshes it. Each catalog
+entry shows the `version`, `url` and `sha256` the source's index lists for
+the module. Catalog lines are information, not findings.
+
+| Case | What `show` prints |
+|---|---|
+| Installed, origin is a source `S` | `catalog (S):` with `S`'s entry, or `catalog: not in the local catalog` when `S` is no longer a source or has no entry for the module. |
+| Installed, origin `path` or `unknown` | Every source's entry for the name, each under `catalog (<source>, not the installed origin):`. It is never refused, even when several sources offer the name. |
+| Installed, and you gave `<source>/<name>` | Only that source's entry. It is labelled `not the installed origin` when it is not the module's origin. |
+| Installed, but no local catalog | `catalog: no local catalog; run tingle module refresh to fetch it` |
+| Not installed, bare name offered by one source | That entry. |
+| Not installed, bare name offered by several sources | Refused: use `<source>/<name>`. |
+| Not installed, and not in that source, or no local catalog | Refused: not found. |
+
+If a cache file of a source is corrupt or unreadable, `show` warns about it
+on stderr and ignores that source.
+
+### When show is refused
+
+A refusal prints one message on stderr, nothing on stdout, and exits 1.
+
+- **Not found**: the module is neither installed nor in the catalog (or the
+  `<source>/<name>` you gave is not there):
+
+  ```
+  tingle module show: foo is neither installed nor in the catalog; run tingle module refresh to update the catalog
+  ```
+
+  Run `tingle module refresh` and try again, or check the spelling.
+
+- **Ambiguous**: the module is not installed and several sources offer the
+  bare name. The message lists the candidates; run `show` again with one of
+  them:
+
+  ```
+  tingle module show: foo is offered by several sources; use <source>/<name>:
+    default/foo 1.2.0
+    team/foo 1.3.0
+  ```
+
+- **Invalid name**: `<name>`, or the `<source>` of `<source>/<name>`, is not
+  a valid module name (`a/b/c` is not either):
+
+  ```
+  tingle module show: invalid module name 'Bad Name'
+  ```
+
+### Guarantees
+
+`show` is **read-only**. It never hashes the installed files, never fetches
+or refreshes the catalog, never uses the network, takes no lock, writes
+nothing, never follows a symlink and never runs a file of the module. Run
+while another `tingle module` command is writing, it may briefly show a
+half-finished state; run it again once that command ends. Every string that
+comes from a record, a `module.json` or the catalog is printed with its
+control characters replaced by `?`, so a hostile value cannot disturb your
+terminal.
+
+### Exit status
+
+- `0` — a report was printed, with or without findings.
+- `1` — `show` was refused: not found, ambiguous or an invalid name.
+- `2` — usage error: no name, a second name or an unknown option. The message
+  goes to stderr, followed by the usage lines:
+
+  ```
+  tingle module show: missing module name
+  ```
+
+  An unknown option prints `tingle module show: unknown option '--bogus'`, and
+  a second name `tingle module show: unexpected argument 'x'`.
 
 ## `tingle module check`
 
@@ -1502,6 +1684,12 @@ tingle module install --replace --force --path ~/src/my-module
 
 # List the installed modules and check them for problems.
 tingle module list
+
+# Show everything tingle knows about one module, installed or in the catalog.
+tingle module show foo
+
+# Show the catalog entry of one source for a module.
+tingle module show team/foo
 
 # Compare every installed module with its integrity record (read-only).
 tingle module check
