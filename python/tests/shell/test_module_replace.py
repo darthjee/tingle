@@ -13,7 +13,7 @@ import subprocess
 import pytest
 
 from tests.shell.support.install import LOCK, installed_line, msg, notice
-from tests.shell.support.modules import RECORD_NAME, tree_state, write_record
+from tests.shell.support.modules import RECORD_NAME, set_version, tree_state, write_record
 
 NAME = "hello"
 FILES = ("commands.json", "data.txt", "hello/main.sh", "lib/x.txt", "module.json")
@@ -511,6 +511,30 @@ def test_refused_replacement_releases_the_lock(old, new_source, refused):
     (old / "data.txt").write_text("edited\n")
 
     refused(new_source, *drift("changed: data.txt"), replace=True)
+
+
+@pytest.mark.parametrize("check", [False, True], ids=["real", "check"])
+def test_replace_refused_by_the_minimum_keeps_the_old_module(
+    tingle_env, root, old, make_source, refused, check
+):
+    """A ``min_tingle_version`` above the installed one refuses ``--replace``.
+
+    ``refused`` asserts the old module is untouched and the lock is as before.
+    ``1.10.0`` is above ``1.2.3`` only when compared as integers.
+    """
+    set_version(root, "1.2.3")
+    source = make_source(
+        NAME,
+        module_json={"name": NAME, "min_tingle_version": "1.10.0"},
+        location=tingle_env.tmp / "new",
+    )
+
+    refused(
+        source,
+        msg("hello requires tingle >= 1.10.0; this is tingle 1.2.3. Run 'tingle update' first."),
+        replace=True,
+        check=check,
+    )
 
 
 # --- the dry run ------------------------------------------------------------------------------

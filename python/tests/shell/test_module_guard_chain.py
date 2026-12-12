@@ -13,7 +13,7 @@ import os
 import pytest
 
 from tests.shell.support.install import CONTROL_RE, LOCK, installed_line, msg, notice
-from tests.shell.support.modules import tree_state, write_record
+from tests.shell.support.modules import set_version, tree_state, write_record
 from tests.shell.test_loader_map_reading import CONTROLS, RAW_NUL_PROBES, WRONG_TYPES
 
 
@@ -389,13 +389,6 @@ def test_invalid_or_hub_verb_command_name_is_refused(make_source, refused, comma
 
 
 # --- check 2a: compatibility (#376) ----------------------------------------------------
-
-
-def set_version(root, version):
-    """Write ``<root>/tingle.json`` with ``version`` (raw text for a ``str`` starting ``{``)."""
-    path = root / "tingle.json"
-    path.write_text(json.dumps({"version": version, "repo": "x/y", "manifest": []}))
-    return path
 
 
 @pytest.mark.parametrize(

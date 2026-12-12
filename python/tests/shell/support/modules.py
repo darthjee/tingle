@@ -17,6 +17,7 @@ Maps and module trees are generated from Python data inside a tingle root
   entry points, laid out as they will sit under ``vendor/<name>/``.
 - ``module_driver(...)`` writes a script that sources ``install/module.sh`` and
   then sets the request globals, for ``call_fn``.
+- ``set_version(root, version)`` writes ``<root>/tingle.json`` with ``version``.
 - ``tree_state(path)`` lists a tree with the hash or target of every entry, to
   assert that a refusal wrote nothing.
 """
@@ -145,6 +146,13 @@ def make_module(
         text = integrity if isinstance(integrity, str) else json.dumps(integrity) + "\n"
         (folder / ".tingle-integrity.json").write_text(text)
     return Module(name=name, root=root, map=map_file, folder=folder, commands=entries)
+
+
+def set_version(root: Path, version) -> Path:
+    """Write ``<root>/tingle.json`` with the installed ``version`` and return its path."""
+    path = Path(root) / "tingle.json"
+    path.write_text(json.dumps({"version": version, "repo": "x/y", "manifest": []}))
+    return path
 
 
 def core_maps(root: Path) -> dict[str, dict]:

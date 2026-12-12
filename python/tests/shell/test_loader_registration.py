@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.shell.support.modules import core_command_names, core_maps, map_path
+from tests.shell.support.modules import core_command_names, core_maps, map_path, set_version
 
 HUB_VERBS = ("help", "resolve", "commands")
 UTF8 = {"LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
@@ -389,3 +389,22 @@ def test_staged_and_nested_files_are_not_loaded(run_tingle, make_module, tingle_
     assert result.code == 0
     assert result.stderr == ""
     assert listed(result) == [*core, "hello"]
+
+
+@pytest.mark.parametrize("minimum", ["9.9.9", "v1"], ids=["above-installed", "invalid"])
+def test_loader_ignores_min_tingle_version(run_tingle, make_module, tingle_env, minimum):
+    """The loader never reads ``module.json``: the module runs, with no warning or extra line."""
+    set_version(tingle_env.root, "1.0.0")
+    make_module("hello", module_json={"name": "hello"})
+    listings = (["commands"], ["help"])
+    without_key = [run_tingle(args) for args in listings]
+    make_module("hello", module_json={"name": "hello", "min_tingle_version": minimum})
+
+    result = run_tingle(["hello", "x"])
+
+    assert (result.code, result.stdout, result.stderr) == (0, "arg:run\narg:x\n", "")
+    for args, before in zip(listings, without_key):
+        after = run_tingle(args)
+        assert (after.code, after.stderr) == (0, ""), args
+        assert after.stdout == before.stdout, args
+        assert "hello" in after.stdout, args

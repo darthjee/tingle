@@ -21,7 +21,7 @@ import pytest
 
 from tests.shell.support.catalog import entry, write_catalog, write_source
 from tests.shell.support.install import CONTROL_RE, LOCK
-from tests.shell.support.modules import RECORD_NAME, tree_state, write_record
+from tests.shell.support.modules import RECORD_NAME, set_version, tree_state, write_record
 
 NOTE = "(module.json, set by the module author)"
 REPLACE = "tingle module install --replace --force"
@@ -142,13 +142,6 @@ def module(make_module):
         return made
 
     return _module
-
-
-def set_version(root, version):
-    """Write ``<root>/tingle.json`` with ``version``."""
-    (root / "tingle.json").write_text(
-        json.dumps({"version": version, "repo": "x/y", "manifest": []})
-    )
 
 
 # --- An installed module ---------------------------------------------------------------------------
