@@ -13,6 +13,7 @@
 #     command or a hub verb, and every path must stay inside vendor/<module>/.
 #
 # Hub verbs: no argument, `help` or `--help` (general help), `--help <cmd>`,
+# `--version` (installed version, answered before any map is loaded),
 # `resolve <cmd>`, and the internal `commands` / `commands --status` (absent
 # from --help; used by bash completion and `tingle module list`). Anything
 # else is dispatched as `exec <root>/<path> run "$@"`.
@@ -73,6 +74,52 @@ command_name_is_valid() {
     esac
     return 0
 }
+
+# Installed version reader. install/module.sh holds the original of these two
+# functions; these are byte-identical copies.
+module_installed_version() {
+    local json="$1/tingle.json" version
+    if [ ! -f "$json" ] || [ -L "$json" ]; then
+        return 0
+    fi
+    version="$(jq -j 'if type == "object" and (.version | type) == "string"
+        then .version else empty end' "$json" 2>/dev/null)" || return 0
+    if module_version_is_plain "$version"; then
+        printf '%s' "$version"
+    fi
+    return 0
+}
+
+module_version_is_plain() {
+    local LC_ALL=C rest="$1" part i
+    for i in 1 2 3; do
+        if [ "$i" -lt 3 ]; then
+            case "$rest" in
+                *.*) part="${rest%%.*}"; rest="${rest#*.}" ;;
+                *) return 1 ;;
+            esac
+        else
+            part="$rest"
+        fi
+        case "$part" in
+            ''|*[!0123456789]*) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+# Hub verb: --version prints the installed version (tingle.json), or
+# "unknown". Matched before any command map is loaded, so it works with a
+# broken core map and prints no loader warnings.
+if [ "${1:-}" = "--version" ]; then
+    if [ $# -gt 1 ]; then
+        echo "Error: --version takes no arguments." >&2
+        exit 1
+    fi
+    version="$(module_installed_version "$TINGLE_FOLDER")"
+    echo "tingle ${version:-unknown}"
+    exit 0
+fi
 
 # The `path` rule for vendor commands (README, "The `path` rule").
 command_path_is_safe() {
