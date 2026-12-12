@@ -45,12 +45,14 @@
 #   5. Download the .sig. A .sig that can't be downloaded aborts ("could not
 #      download the signature <url> (HTTP <status>); nothing was changed")
 #      unless TINGLE_ALLOW_UNSIGNED=1, which installs unverified and pins no
-#      key. Verify the zip (ssh-keygen -Y verify, namespace tingle-release)
-#      before unzipping; a failure aborts ("signature verification failed
-#      for tingle-<version>.zip; nothing was changed"). Then unzip and, when
-#      the zip was verified, require its VERSION to equal the requested
-#      version (an unsigned zip installed under TINGLE_ALLOW_UNSIGNED=1 is
-#      not checked).
+#      key. On an HTTP 404 the message ends with a hint that releases made
+#      before signing have no .sig and that TINGLE_ALLOW_UNSIGNED=1 installs
+#      one unverified. Verify the zip (ssh-keygen -Y verify, namespace
+#      tingle-release) before unzipping; a failure aborts ("signature
+#      verification failed for tingle-<version>.zip; nothing was changed").
+#      Then unzip and, when the zip was verified, require its VERSION to equal
+#      the requested version (an unsigned zip installed under
+#      TINGLE_ALLOW_UNSIGNED=1 is not checked).
 #   6. exec install/installer.sh with TINGLE_REPO, TINGLE_VERSION and, when
 #      verified, TINGLE_VERIFIED_RELEASE_KEY (the key line used).
 #
@@ -84,7 +86,7 @@ set -euo pipefail
 REPO="${TINGLE_REPO:-darthjee/tingle}"
 VERSION="${TINGLE_VERSION:-0.10.0}"
 # The release public key: the same line as install/release_key.pub.
-RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG4tiSkRA3cIOKBJaMpyHiBdyAo8MMEDnUnaEbxpIo3/ tingle-release-placeholder"
+RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG4tiSkRA3cIOKBJaMpyHiBdyAo8MMEDnUnaEbxpIo3/ tingle-release"
 NAMESPACE="tingle-release"
 
 for tool in curl unzip bash ssh-keygen; do
@@ -216,8 +218,13 @@ SIG_STATUS="$(fetch_status "$URL.sig" "$SIG")"
 VERIFIED_KEY=""
 if [ "$SIG_STATUS" != "200" ]; then
     if [ "${TINGLE_ALLOW_UNSIGNED:-}" != "1" ]; then
+        HINT=""
+        if [ "$SIG_STATUS" = "404" ]; then
+            HINT=" (releases made before signing have no .sig: set"
+            HINT="$HINT TINGLE_ALLOW_UNSIGNED=1 to install one unverified)"
+        fi
         echo "bootstrap.sh: could not download the signature $URL.sig (HTTP" \
-            "$SIG_STATUS); nothing was changed" >&2
+            "$SIG_STATUS); nothing was changed$HINT" >&2
         exit 1
     fi
     echo "bootstrap.sh: warning: no signature for $ZIP_NAME (HTTP" \
