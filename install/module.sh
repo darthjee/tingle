@@ -223,6 +223,7 @@ command_path_is_safe() {
 # Map reading contract (README, "Map reading contract"): one jq process per
 # map, NUL-terminated fields: "ok", then name, path, short_help, long_help
 # for each command. No output at all for a file that is not a valid map.
+# shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
 JQ_MAP_PROGRAM='
   def isctl: . < 32 or (. >= 127 and . < 160);
   def hasctl: explode | any(.[]; isctl);
@@ -507,6 +508,7 @@ module_check_map() {
 # valid, compact JSON when not), "above" or "" (the minimum against $inst,
 # compared per component as integers), the type of version, the type of
 # description. Nothing at all when the file is not a single JSON object.
+# shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
 MODULE_JSON_PROGRAM='
   def plain: explode | map(if . == 0 then 63 else . end) | implode;
   def digits: length > 0 and (explode | all(.[]; . >= 48 and . <= 57));
@@ -765,6 +767,7 @@ module_check_collisions() {
         fi
         {
             if IFS= read -r -d '' header && [ "$header" = "ok" ]; then
+                # shellcheck disable=SC2034  # the read consumes the unused fourth field to keep the NUL stream in step
                 while IFS= read -r -d '' name \
                     && IFS= read -r -d '' path \
                     && IFS= read -r -d '' short_help \

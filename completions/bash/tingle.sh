@@ -24,5 +24,6 @@ _tingle_complete_command_names() {
         return 0
     fi
 
+    # shellcheck disable=SC2207  # compgen emits one word per line; bash 3.2 has no mapfile
     COMPREPLY=($(compgen -W "$names" -- "$cur"))
 }

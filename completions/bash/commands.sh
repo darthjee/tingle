@@ -18,6 +18,7 @@ _TINGLE_FILES_SENTINEL="__tingle_files__"
 
 # Native file/folder completion for the current word.
 _tingle_complete_files() {
+    # shellcheck disable=SC2207  # compgen emits one word per line; bash 3.2 has no mapfile
     COMPREPLY=($(compgen -f -- "$1"))
     compopt -o filenames 2>/dev/null || true
 }
@@ -46,6 +47,7 @@ _tingle_complete_command_args() {
         if [ "$trimmed" = "$_TINGLE_FILES_SENTINEL" ]; then
             _tingle_complete_files "$cur"
         else
+            # shellcheck disable=SC2207  # compgen emits one word per line; bash 3.2 has no mapfile
             COMPREPLY=($(compgen -W "$out" -- "$cur"))
         fi
     else
