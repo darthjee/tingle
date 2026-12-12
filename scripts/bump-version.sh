@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 #
-# bump-version.sh — bump the repo's release version across the three places
+# bump-version.sh — bump the repo's release version across the two places
 # that must stay in sync:
 #   - README.md               (Current Version / Next Release lines)
-#   - install/bootstrap.sh    (pinned TINGLE_VERSION default)
 #   - shell/linux/VERSION     (Docker image tag pin)
+#
+# It does not move the web installer's pin: the version bootstrap installs by
+# default moves with "scripts/release_cli.sh pin-bootstrap", after the release
+# is published.
 #
 # Usage:
 #   scripts/bump-version.sh [X.Y.Z]
 #
 # With no argument, the new version defaults to README's current
 # "Next Release" value. Plain semver only (X.Y.Z, no "v" prefix, no
-# pre-release suffix), matching install/bootstrap.sh's documented contract.
+# pre-release suffix), matching bootstrap's documented version contract.
 #
 # This script only edits files — it does not git add/commit/tag anything.
 #
@@ -21,7 +24,6 @@ set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
 README="$ROOT/README.md"
-BOOTSTRAP="$ROOT/install/bootstrap.sh"
 VERSION_FILE="$ROOT/shell/linux/VERSION"
 
 # Extract current Next Release version from README
@@ -55,11 +57,6 @@ sed -i '' \
 sed -i '' \
   "s|\*\*Next Release:\*\* \[[0-9.]*\](https://github.com/darthjee/tingle/compare/[0-9.]*\.\.\.main)|\*\*Next Release:\*\* [${next_release}](https://github.com/darthjee/tingle/compare/${new_version}...main)|" \
   "$README"
-
-# Update install/bootstrap.sh pinned default
-sed -i '' \
-  "s|VERSION=\"\${TINGLE_VERSION:-[0-9.]*}\"|VERSION=\"\${TINGLE_VERSION:-${new_version}}\"|" \
-  "$BOOTSTRAP"
 
 # Update shell/linux/VERSION
 printf '%s\n' "$new_version" > "$VERSION_FILE"

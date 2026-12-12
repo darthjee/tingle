@@ -199,7 +199,20 @@ does not match is never accepted, not even with `TINGLE_ALLOW_UNSIGNED`
 (see [Installing an unsigned release](#installing-an-unsigned-release)).
 
 If the release has no signature, or the signature can't be downloaded, the
-installer stops as well:
+installer stops as well. When the signature download returns HTTP 404, it
+prints:
+
+```
+bootstrap.sh: could not download the signature <url>.sig (HTTP 404); nothing was changed (releases made before signing have no .sig: set TINGLE_ALLOW_UNSIGNED=1 to install one unverified)
+```
+
+A 404 means there is no `.sig` file at that address, which usually means the
+release was made before tingle started signing. You can pick a signed release
+instead. If you need that particular release, see
+[Installing an unsigned release](#installing-an-unsigned-release): it is
+installed without any signature check.
+
+For any other status, the installer prints:
 
 ```
 bootstrap.sh: could not download the signature <url>.sig (HTTP <status>); nothing was changed

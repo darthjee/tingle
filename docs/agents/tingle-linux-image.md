@@ -433,12 +433,16 @@ Nothing bumps the pins automatically. To refresh the image by hand:
 5. Bump the release version with `scripts/bump-version.sh X.Y.Z` and
    release as usual (push git tag `X.Y.Z`).
 
-The release version lives in three places that must stay in sync: the
-README "Current Version" / "Next Release" lines, the `TINGLE_VERSION`
-default in `install/bootstrap.sh`, and `shell/linux/VERSION`.
-`scripts/bump-version.sh` updates all three, so don't hand-edit `VERSION`
-alone. #235 did that (`0.0.3`), which left the three out of sync and
-`0.0.3` never tagged; #236 resynced them at `0.1.0`. A git tag `X.Y.Z`
+The release version lives in three places: the README "Current Version" /
+"Next Release" lines, `shell/linux/VERSION`, and the `TINGLE_VERSION`
+default in `install/bootstrap.sh`. The first two must stay in sync and move
+together with `scripts/bump-version.sh`, so don't hand-edit `VERSION` alone.
+Bootstrap's pin moves later, with `scripts/release_cli.sh pin-bootstrap`,
+after the release is published (see
+[tingle-release-zip.md](tingle-release-zip.md#pinning-bootstrap)), so it
+stays on the previous release until then. #235 hand-edited `VERSION`
+(`0.0.3`), which left the version references out of sync and `0.0.3` never
+tagged; #236 resynced them at `0.1.0`. A git tag `X.Y.Z`
 triggers the linux image release (`build-and-publish-linux-image`,
 `update-description`), the rubycritic image release
 (`build-and-publish-rubycritic-image`, `update-rubycritic-description`; see

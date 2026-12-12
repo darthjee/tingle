@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 #
 # release_cli.sh — build, sign and publish the tingle release zip
-# (dist/tingle-<tag>.zip + .zip.sha256 + .zip.sig) to a GitHub Release.
+# (dist/tingle-<tag>.zip + .zip.sha256 + .zip.sig) to a GitHub Release, then
+# move install/bootstrap.sh's pin to the published release.
 #
 # Usage:
 #   scripts/release_cli.sh build [<tag>]
 #   TINGLE_SIGNING_KEY=<private key> scripts/release_cli.sh sign [<tag>]
 #   scripts/release_cli.sh publish [--dry-run] [<tag>]
+#   scripts/release_cli.sh pin-bootstrap [<tag>]
 #
 # Release flow: the maintainer runs build, sign and publish locally, in that
-# order. The private key never reaches CI, and the zip is not
-# byte-reproducible, so a zip built elsewhere cannot be signed afterwards.
+# order, and pin-bootstrap last, committing the pin it writes in its own PR.
+# The private key never reaches CI, and the zip is not byte-reproducible, so a
+# zip built elsewhere cannot be signed afterwards.
 #
 # Tag resolution: $CIRCLE_TAG when set (CI), else a positional <tag> argument
 # (local dev). Plain semver X.Y.Z (X.Y.Z-<suffix> allowed, the suffix made
-# of letters, digits, "." and "-"), no "v" prefix. build refuses any other
-# tag (exit 1) before it writes anything: the tag is placed in a URL.
+# of letters, digits, "." and "-"), no "v" prefix. build and pin-bootstrap
+# refuse any other tag (exit 1) before they write anything: the tag is placed
+# in a URL.
 #
 # Zip content: the INCLUDES allowlist (bin commands completions examples
 # install shell sources python node README.md LICENSE) tracked by git, minus
@@ -68,8 +72,17 @@
 # in --dry-run too. --dry-run (or RELEASE_DRY_RUN=1) prints the planned API
 # calls without making any network call.
 #
+# pin-bootstrap, run from the repository root once the release is published,
+# downloads tingle-<tag>.zip and tingle-<tag>.zip.sig from the GitHub Release
+# and verifies the signature against the release public key. Only then does it
+# rewrite the VERSION="${TINGLE_VERSION:-...}" line of install/bootstrap.sh to
+# <tag> (nothing else; already pinned to <tag> leaves the file as it is). A
+# missing asset or a bad signature exits 1 with install/bootstrap.sh
+# unchanged. The downloaded files are always removed. It neither commits nor
+# pushes.
+#
 # Dependencies: git, zip, unzip, sha256sum or shasum, curl, ssh-keygen
-# (OpenSSH 8.0 or later; sign and publish only).
+# (OpenSSH 8.0 or later; sign, publish and pin-bootstrap only).
 # Env vars: CIRCLE_TAG (CI tag), GITHUB_RELEASE_TOKEN (fine-grained PAT with
 # Contents: RW on darthjee/tingle, required by publish unless --dry-run),
 # TINGLE_SIGNING_KEY (private key path, sign only), TINGLE_SIGNING_PUBLIC_KEY
@@ -89,6 +102,8 @@ DEFAULT_INDEX_URL_PREFIX="https://raw.githubusercontent.com/darthjee/tingle"
 TAG_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 SIGN_NAMESPACE="tingle-release"
 DEFAULT_PUBLIC_KEY="install/release_key.pub"
+BOOTSTRAP_SCRIPT="install/bootstrap.sh"
+DEFAULT_RELEASE_BASE_URL="https://github.com/darthjee/tingle/releases/download"
 
 resolve_tag() {
   if [ -n "${CIRCLE_TAG:-}" ]; then
@@ -539,6 +554,80 @@ for asset in assets:
   assert_2xx "upload asset $name"
 }
 
+download_asset() {
+  # download_asset URL OUT — downloads a release asset, or exits 1. file://
+  # (test hook) reports no HTTP status, so a successful curl is a 200 and a
+  # failed one a 404; any other failed curl is a 000.
+  local url="$1" out="$2" status
+  if status=$(curl -sS -L -o "$out" -w '%{http_code}' "$url"); then
+    [ "$status" = "000" ] && status=200
+  else
+    case "$url" in
+      file://*) status=404 ;;
+      *) status=000 ;;
+    esac
+  fi
+  if [ "$status" != "200" ]; then
+    echo "release_cli.sh: could not download $url (HTTP $status);" \
+      "$BOOTSTRAP_SCRIPT was not changed" >&2
+    exit 1
+  fi
+}
+
+cmd_pin_bootstrap() {
+  local tag zip_name url work zip_path sig_path pinned line count
+  tag=$(resolve_tag "${1:-}")
+  guard_tag "$tag"
+  zip_name="tingle-${tag}.zip"
+  url="${TINGLE_RELEASE_BASE_URL:-$DEFAULT_RELEASE_BASE_URL}/$tag/$zip_name"
+
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "release_cli.sh: curl is required to download the release" >&2
+    exit 1
+  fi
+  require_ssh_keygen
+  public_key_line >/dev/null || exit 1
+  if [ ! -f "$BOOTSTRAP_SCRIPT" ]; then
+    echo "release_cli.sh: $BOOTSTRAP_SCRIPT not found — run from the" \
+      "repository root" >&2
+    exit 1
+  fi
+
+  work=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+  zip_path="$work/$zip_name"
+  sig_path="${zip_path}.sig"
+  download_asset "$url" "$zip_path"
+  download_asset "${url}.sig" "$sig_path"
+
+  if ! verify_signature "$zip_path" "$sig_path"; then
+    echo "release_cli.sh: the signature of $zip_name does not verify against" \
+      "${TINGLE_SIGNING_PUBLIC_KEY:-$DEFAULT_PUBLIC_KEY};" \
+      "$BOOTSTRAP_SCRIPT was not changed" >&2
+    exit 1
+  fi
+
+  # No "sed -i" (BSD and GNU differ): rewrite into a copy, which keeps the
+  # file mode, and move it over the original once checked.
+  pinned="$work/bootstrap.sh"
+  line="VERSION=\"\${TINGLE_VERSION:-${tag}}\""
+  cp -p "$BOOTSTRAP_SCRIPT" "$pinned"
+  sed "s|^VERSION=\"\\\${TINGLE_VERSION:-[^}]*}\"\$|${line}|" \
+    "$BOOTSTRAP_SCRIPT" > "$pinned"
+  count=$(grep -cxF "$line" "$pinned" || true)
+  if [ "$count" != "1" ]; then
+    echo "release_cli.sh: expected exactly one TINGLE_VERSION pin line in" \
+      "$BOOTSTRAP_SCRIPT, found $count; it was not changed" >&2
+    exit 1
+  fi
+  if ! cmp -s "$pinned" "$BOOTSTRAP_SCRIPT"; then
+    mv "$pinned" "$BOOTSTRAP_SCRIPT"
+  fi
+
+  echo "release_cli.sh: $BOOTSTRAP_SCRIPT now pins $tag"
+}
+
 main() {
   local subcommand="${1:-}"
   [ $# -gt 0 ] && shift || true
@@ -553,8 +642,11 @@ main() {
     publish)
       cmd_publish "$@"
       ;;
+    pin-bootstrap)
+      cmd_pin_bootstrap "$@"
+      ;;
     *)
-      echo "Usage: $0 {build|sign|publish} [options]" >&2
+      echo "Usage: $0 {build|sign|publish|pin-bootstrap} [options]" >&2
       exit 1
       ;;
   esac
