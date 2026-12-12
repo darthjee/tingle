@@ -42,7 +42,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck source=./docker_run.sh
+# shellcheck source=SCRIPTDIR/docker_run.sh
 source "$SCRIPT_DIR/docker_run.sh"
 
 # Main tools in the image, shown in the shell banner. Keep in sync with

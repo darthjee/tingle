@@ -171,6 +171,7 @@ SOURCES_JQ_SOURCE_PROGRAM="$SOURCES_JQ_DEFS"'
 # Reads a slurped index: "=<normalised index>" when valid, "!<reason>"
 # otherwise. Entries are checked in order (the first invalid one is
 # reported), then duplicate names.
+# shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
 SOURCES_JQ_INDEX_PROGRAM="$SOURCES_JQ_DEFS"'
   def problem:
     if type != "object" then "not an object"
