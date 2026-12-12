@@ -23,6 +23,10 @@ READER_AND_CHECKS = (
     "read_command_map",
 )
 
+# The installed-version reader behind ``tingle --version``, copied from
+# install/module.sh.
+VERSION_READER = ("module_installed_version", "module_version_is_plain")
+
 
 def _function(text: str, name: str) -> str:
     """Return the definition of the top-level function ``name`` in ``text``."""

@@ -534,7 +534,8 @@ MODULE_JSON_PROGRAM='
 
 # module_installed_version <install_root>
 # Prints the installed tingle version (<root>/tingle.json "version") when it
-# is a plain X.Y.Z string; prints nothing when it is unknown.
+# is a plain X.Y.Z string; prints nothing when it is unknown. bin/tingle holds
+# a byte-identical copy.
 module_installed_version() {
     local json="$1/tingle.json" version
     if [ ! -f "$json" ] || [ -L "$json" ]; then

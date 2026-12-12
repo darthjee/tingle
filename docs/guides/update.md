@@ -76,7 +76,9 @@ version, it is refused (see [No silent downgrades](#no-silent-downgrades)).
 If `tingle.json` records the installed version as `unknown` (for example when
 tingle was installed by running the installer from a checkout without setting
 `TINGLE_VERSION`), the install is always treated as out of date, and the
-versions line reads `unknown → 0.5.0`.
+versions line reads `unknown → 0.5.0`. To check which version is installed,
+run [`tingle --version`](README.md#checking-your-version), which prints
+`tingle unknown` in this case.
 
 On a git checkout, the same command pulls the current branch instead; see
 [Updating a git checkout](#updating-a-git-checkout).

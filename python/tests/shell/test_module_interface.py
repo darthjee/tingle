@@ -8,6 +8,8 @@
 - The fail-closed guard: ``--force`` without ``--replace`` is refused.
 - The copies of the reader and the name checks are byte-identical to the
   hub's, and the reader behaves the same on the shared refusals.
+- The hub's copy of the installed-version reader is byte-identical to the
+  library's.
 """
 
 import json
@@ -206,6 +208,15 @@ def test_force_without_replace_is_refused_under_check(tingle_env, make_source, i
 @pytest.mark.parametrize("name", hub.READER_AND_CHECKS)
 def test_copies_are_byte_identical(tingle_env, name):
     """The hub's and ``install/module.sh``'s copy of ``name`` are the same text."""
+    hub_text = (tingle_env.root / "bin" / "tingle").read_text()
+    module_text = (tingle_env.root / "install" / "module.sh").read_text()
+
+    assert hub.definition(module_text, name) == hub.definition(hub_text, name)
+
+
+@pytest.mark.parametrize("name", hub.VERSION_READER)
+def test_version_reader_copies_are_byte_identical(tingle_env, name):
+    """The hub's copy of the installed-version reader ``name`` is ``install/module.sh``'s."""
     hub_text = (tingle_env.root / "bin" / "tingle").read_text()
     module_text = (tingle_env.root / "install" / "module.sh").read_text()
 
