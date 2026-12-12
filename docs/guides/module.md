@@ -152,7 +152,10 @@ The folder given to `--path` must hold, at its root:
   an executable file in the module;
 - `module.json`, a JSON object with a string `name`: the module name, made of
   lowercase letters, digits and `-`, starting with a letter. It may also hold
-  a `version` and a `description` (both strings), and a list of `images` (see
+  a `version` and a `description` (both strings), a `min_tingle_version`, the
+  lowest tingle version the module works with, as a string `X.Y.Z` (see
+  [Declaring a minimum tingle version](#declaring-a-minimum-tingle-version)),
+  and a list of `images` (see
   [Declaring Docker images](#declaring-docker-images)).
 
 For example, a module named `my-module` with one command, `hello`:
@@ -171,7 +174,8 @@ For example, a module named `my-module` with one command, `hello`:
 {
   "name": "my-module",
   "version": "1.0.0",
-  "description": "Say hello."
+  "description": "Say hello.",
+  "min_tingle_version": "0.10.0"
 }
 ```
 
@@ -193,6 +197,41 @@ the user's arguments) or `complete` as its first argument.
 The folder is copied **as is** into `vendor/<name>/`, with no wrapper folder,
 and `commands.json` is registered unchanged. The folder may not contain
 symlinks, and it may not be the tingle folder or lie inside it.
+
+### Declaring a minimum tingle version
+
+This part is for module authors. If your module needs a recent tingle, set the
+optional `min_tingle_version` key of `module.json` to the lowest version it
+works with:
+
+```json
+{
+  "name": "my-module",
+  "min_tingle_version": "0.10.0"
+}
+```
+
+- The value is a string made of three numbers, `X.Y.Z`. It is a minimum only:
+  there are no ranges, no maximum and no `v` prefix. Versions are compared
+  number by number, so `0.10.0` is newer than `0.9.0`.
+- `tingle module install`, including with `--replace` or `--check`, refuses
+  the module when tingle is older than the minimum, and tells the user to run
+  `tingle update`. It also refuses a value that is not `X.Y.Z`. A refused
+  `--replace` leaves the installed module as it was. See
+  [When an install is refused](#when-an-install-is-refused). There is no option
+  to override the check.
+- When tingle's own version is unknown (for example in a git checkout of
+  tingle), the install only warns, and goes on:
+
+  ```
+  tingle module install: cannot check min_tingle_version of my-module: tingle version unknown
+  ```
+
+- [`tingle module list`](#tingle-module-list) reports a minimum that is not met
+  or not valid (see [Findings](#findings)), and
+  [`tingle module show`](#tingle-module-show) prints the value.
+- The check is not repeated when a command runs: the commands of an installed
+  module still run whatever the value.
 
 ### Declaring Docker images
 
@@ -517,6 +556,7 @@ The main cases:
 | `<dir> is not a directory` | Check the path; for a zip, unzip it and pass the folder. |
 | `<dir> overlaps the install root <root>` | Move the module folder outside the tingle folder. |
 | `<name> requires tingle >= <version>` | The module needs a newer tingle; run `tingle update` first. |
+| `<name> has an invalid min_tingle_version <value>` | The `min_tingle_version` in the module's `module.json` is not a plain `X.Y.Z` string; fix it in the module. |
 | `commands.json …` or `module.json …` | The module folder is not valid; the message names the problem to fix in it. |
 | `<folder> is not writable` | Fix the permissions of the tingle folder. |
 | `--prune-images requires --replace` | A usage error (exit 2): add `--replace`, or drop `--prune-images`. |
