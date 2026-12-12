@@ -220,8 +220,10 @@ release until the new one is published and its signature verifies.
 `install/bootstrap.sh` to a published release, and only after that release's
 signature verifies. `bump-version.sh` never moves this pin.
 
-- **Tag.** Resolved and validated like the other subcommands: `$CIRCLE_TAG`
-  when set, else the positional argument; plain semver, otherwise exit 1.
+- **Tag.** Resolved like the other subcommands: `$CIRCLE_TAG` when set, else
+  the positional argument. Only `build` and `pin-bootstrap` also validate it
+  (`guard_tag`): `X.Y.Z` or `X.Y.Z-<suffix>`, with no `v` prefix, otherwise
+  exit 1.
 - **Downloads** `tingle-<tag>.zip` and `tingle-<tag>.zip.sig` from
   `${TINGLE_RELEASE_BASE_URL:-https://github.com/darthjee/tingle/releases/download}/<tag>/`
   (the variable and default that `bootstrap.sh` uses). It checks the
@@ -235,8 +237,10 @@ signature verifies. `bump-version.sh` never moves this pin.
 
 | Outcome | Message | Exit | `install/bootstrap.sh` |
 |---------|---------|------|------------------------|
+| `install/bootstrap.sh` is absent (run outside the repository root) | `release_cli.sh: install/bootstrap.sh not found — run from the repository root` | 1 | absent |
 | An asset can't be downloaded | `release_cli.sh: could not download <url> (HTTP <status>); install/bootstrap.sh was not changed` | 1 | unchanged |
 | The signature does not verify | `release_cli.sh: the signature of tingle-<tag>.zip does not verify against <public key file>; install/bootstrap.sh was not changed` | 1 | unchanged |
+| The rewrite does not yield exactly one pin line | `release_cli.sh: expected exactly one TINGLE_VERSION pin line in install/bootstrap.sh, found <count>; it was not changed` | 1 | unchanged |
 | Verified | `release_cli.sh: install/bootstrap.sh now pins <tag>` | 0 | pin line rewritten |
 | Verified, already pinned to `<tag>` | `release_cli.sh: install/bootstrap.sh now pins <tag>` | 0 | unchanged |
 
