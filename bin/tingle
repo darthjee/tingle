@@ -93,6 +93,7 @@ command_path_is_safe() {
 # Map reading contract (README, "Map reading contract"): one jq process per
 # map, NUL-terminated fields: "ok", then name, path, short_help, long_help
 # for each command. No output at all for a file that is not a valid map.
+# shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
 JQ_MAP_PROGRAM='
   def isctl: . < 32 or (. >= 127 and . < 160);
   def hasctl: explode | any(.[]; isctl);
@@ -248,7 +249,9 @@ done
 # Deterministic order: byte order of the file names, in every locale.
 # set -f keeps the file names from being globbed again.
 set -f
+# shellcheck disable=SC2207  # intentional newline split, guarded by set -f and IFS; bash 3.2 has no mapfile
 IFS=$'\n' core_files=($(printf '%s\n' "${core_files[@]}" | LC_ALL=C sort))
+# shellcheck disable=SC2207  # intentional newline split, guarded by set -f and IFS; bash 3.2 has no mapfile
 IFS=$'\n' vendor_files=($(printf '%s\n' ${vendor_files[@]+"${vendor_files[@]}"} | LC_ALL=C sort))
 unset IFS
 set +f
