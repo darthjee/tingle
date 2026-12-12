@@ -918,13 +918,13 @@ def test_skipped_map_of_a_source_module_names_the_module(listing, tingle_env, wr
 
 
 def test_prefix_table_covers_every_loader_reason(tingle_env):
-    """Every reason prefix of the loader's ``register_vendor_map`` is a key of list.sh's table."""
+    """Every reason prefix of the loader's ``register_vendor_map`` is a key of the table in report.sh."""
     hub = (tingle_env.root / "bin" / "tingle").read_text()
     body = hub[hub.index("register_vendor_map() {") :]
     body = body[: body.index("\n}\n")]
     loader = {re.split(r" '|\"", text)[0] for text in re.findall(r'reason="([^"]+)"', body)}
 
-    script = (tingle_env.root / "shell" / "module" / "list.sh").read_text()
+    script = (tingle_env.root / "shell" / "module" / "report.sh").read_text()
     table = script[script.index("SKIP_PREFIXES=(") :]
     table = table[: table.index(")")]
     prefixes = set(re.findall(r'"([^"]+)"', table))

@@ -24,6 +24,9 @@
 #     staging entries and invalid names are hidden), deduplicated, in
 #     LC_ALL=C order. Nothing once the name is committed, and nothing after
 #     `--`;
+#   - after `show`: every installed module name (the same list as `remove`),
+#     whatever is committed; nothing once a name is committed, and nothing
+#     after `--`;
 #   - after `source`: its verbs `list add remove`, then nothing once a verb
 #     is committed. Source names are never offered: sources/ and the cache
 #     are never read;
@@ -41,7 +44,7 @@
 set -euo pipefail
 
 # Must match the subcommands main.sh knows (its run_module case statement).
-SUBCOMMANDS="check install list refresh remove source"
+SUBCOMMANDS="check install list refresh remove show source"
 # Must match the verbs main.sh knows (its run_source case statement).
 SOURCE_VERBS="list add remove"
 FILES_SENTINEL="__tingle_files__"
@@ -167,6 +170,24 @@ complete_check() {
     return 0
 }
 
+# complete_show <committed words after `show`...>
+# The installed module names, until a name or `--` is committed (`show` takes
+# one name). Words starting with "-" are ignored.
+complete_show() {
+    local word name offer=""
+    for word in "$@"; do
+        case "$word" in
+            -*) [ "$word" = "--" ] && return 0 ;;
+            *) return 0 ;;
+        esac
+    done
+    while IFS= read -r name; do
+        offer="$offer $name"
+    done < <(module_names)
+    [ -z "$offer" ] || echo "${offer# }"
+    return 0
+}
+
 case "${committed[0]}" in
     check)
         complete_check "${committed[@]:1}"
@@ -176,6 +197,9 @@ case "${committed[0]}" in
         ;;
     remove)
         complete_remove "${committed[@]:1}"
+        ;;
+    show)
+        complete_show "${committed[@]:1}"
         ;;
     source)
         [ "${#committed[@]}" -gt 1 ] || echo "$SOURCE_VERBS"

@@ -2,11 +2,12 @@
 
 Called as ``main.sh complete <words...> <cur>``: only the committed words
 (all but the last) are inspected, and the exit status is always 0. ``check``,
-``install``, ``list``, ``refresh``, ``remove`` and ``source`` are offered: ``install`` with
+``install``, ``list``, ``refresh``, ``remove``, ``show`` and ``source`` are offered: ``install`` with
 its flags and the file fallback after ``--path`` (never a catalog name),
 nothing after ``list`` or ``refresh`` (never a source name), after ``remove``
 its flags and the valid module names of ``commands/vendor/*.json`` and
-``vendor/*/`` (orphan halves included), and after ``source`` its verbs, then
+``vendor/*/`` (orphan halves included), after ``show`` those names alone until one is
+committed, and after ``source`` its verbs, then
 nothing (source names are never offered). ``--help`` is never offered.
 """
 
@@ -39,11 +40,19 @@ def module_complete(tingle_env):
 @pytest.mark.parametrize("cur", ["", "i", "x"])
 def test_no_committed_word_offers_the_subcommands(module_complete, cur):
     """The current word is never inspected: the subcommand list is offered as is."""
-    assert module_complete(cur) == ["check", "install", "list", "refresh", "remove", "source"]
+    assert module_complete(cur) == [
+        "check",
+        "install",
+        "list",
+        "refresh",
+        "remove",
+        "show",
+        "source",
+    ]
 
 
 def test_no_word_at_all_offers_the_subcommands(module_complete):
-    assert module_complete() == ["check", "install", "list", "refresh", "remove", "source"]
+    assert module_complete() == ["check", "install", "list", "refresh", "remove", "show", "source"]
 
 
 @pytest.mark.parametrize(
@@ -264,6 +273,52 @@ def test_unreadable_vendor_folder_offers_only_the_flags(tingle_env, module_compl
         os.chmod(vendor, 0o755)
 
 
+# --- show --------------------------------------------------------------------------
+
+
+def test_show_offers_the_installed_names(tingle_env, module_complete, make_module, write_map):
+    """Every name, orphan halves included, sorted; no flag; ``.tingle-*`` and invalid names hidden."""
+    make_module("zed")
+    make_module("alpha")
+    write_map("orphan-map", {"om": {"path": "vendor/orphan-map/om/main.sh"}})
+    vendor = tingle_env.root / "vendor"
+    (vendor / "orphan-folder").mkdir()
+    for hidden in (".alpha.tingle-new", ".alpha.tingle-old", "Bad", "x_y", "9lives"):
+        (vendor / hidden).mkdir()
+
+    assert module_complete("show", "") == ["alpha", "orphan-folder", "orphan-map", "zed"]
+    assert module_complete("show", "a") == ["alpha", "orphan-folder", "orphan-map", "zed"]
+    assert module_complete("show", "--") == ["alpha", "orphan-folder", "orphan-map", "zed"]
+
+
+def test_show_offers_nothing_without_modules(module_complete):
+    assert module_complete("show", "") == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        pytest.param(["show", "hello", ""], id="after-a-name"),
+        pytest.param(["show", "--", ""], id="after-double-dash"),
+        pytest.param(["show", "--", "hello", ""], id="after-double-dash-and-a-name"),
+        pytest.param(["show", "--x", "hello", ""], id="after-a-flag-and-a-name"),
+    ],
+)
+def test_show_offers_nothing_after_the_name_or_double_dash(module_complete, make_module, words):
+    make_module("hello")
+
+    assert module_complete(*words) == []
+
+
+def test_hub_completes_the_show_names(complete, make_module):
+    make_module("hello")
+    make_module("other")
+
+    result = complete("module", "show", "h")
+
+    assert (result.code, result.words, result.stderr) == (0, ("hello",), "")
+
+
 # --- source --------------------------------------------------------------------------
 
 
@@ -327,7 +382,7 @@ def test_hub_completes_the_subcommands(complete):
 
     assert (result.code, result.words, result.stderr) == (
         0,
-        ("check", "install", "list", "refresh", "remove", "source"),
+        ("check", "install", "list", "refresh", "remove", "show", "source"),
         "",
     )
 

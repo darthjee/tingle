@@ -199,3 +199,15 @@ def write_cache(root: Path, name: str, data, url: str = "", fetched_at: str = ""
     else:
         path.write_text(data)
     return path
+
+
+def write_catalog(root: Path, source: str, *entries, url: str | None = None) -> Path:
+    """Write the source file of ``source`` and a cache file listing ``entries``.
+
+    A hand-placed catalog for the read-only commands (``show``): no fetch, no
+    ``refresh``. ``url`` is the source's index URL (``https://<source>.test/index.json``
+    by default). Returns the cache file.
+    """
+    url = url or f"https://{source}.test/index.json"
+    write_source(root, source, url)
+    return write_cache(root, source, index(*entries), url=url)
