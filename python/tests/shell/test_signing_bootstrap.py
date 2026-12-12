@@ -1,6 +1,10 @@
 """First install: ``install/bootstrap.sh`` verifies the release signature and pins the key."""
 
-from tests.shell.support.env import path_without
+import shlex
+import shutil
+
+from tests.shell.support import fakes
+from tests.shell.support.env import SYSTEM_PATH, path_without
 
 VERSION = "1.0.0"
 ZIP_NAME = f"tingle-{VERSION}.zip"
@@ -64,7 +68,7 @@ def test_wrong_namespace_is_refused(signing_kit):
 
 
 def test_missing_signature_is_refused(signing_kit):
-    """A release without ``.sig`` is refused, naming the signature URL."""
+    """A release without ``.sig`` is refused, naming its URL and the unsigned opt-out."""
     signing_kit.embed_key(signing_kit.key_a)
     signing_kit.server.publish(VERSION, ships=signing_kit.key_a, signed_by=None)
 
@@ -72,9 +76,31 @@ def test_missing_signature_is_refused(signing_kit):
 
     assert result.code == 1
     url = f"{signing_kit.server.base_url}/{VERSION}/{ZIP_NAME}.sig"
-    assert f"could not download the signature {url} (HTTP 404); nothing was changed" in (
-        result.stderr
-    )
+    assert (
+        f"bootstrap.sh: could not download the signature {url} (HTTP 404); nothing was changed"
+        " (releases made before signing have no .sig: set TINGLE_ALLOW_UNSIGNED=1 to install one"
+        " unverified)"
+    ) in result.stderr.splitlines()
+    assert_not_installed(signing_kit)
+
+
+def test_other_signature_error_has_no_hint(signing_kit):
+    """A ``.sig`` download failing with another status does not suggest the opt-out."""
+    signing_kit.embed_key(signing_kit.key_a)
+    signing_kit.server.publish(VERSION, ships=signing_kit.key_a, signed_by=signing_kit.key_a)
+    # file:// cannot answer a status, so curl is faked for the .sig alone.
+    real = shlex.quote(shutil.which("curl", path=SYSTEM_PATH))
+    body = f'case "$*" in *.sig) printf 500; exit 0 ;; esac\nexec {real} "$@"'
+    fakes.fake_command(signing_kit.layout, "curl", "replace", body=body)
+
+    result = signing_kit.bootstrap(VERSION)
+
+    assert result.code == 1
+    url = f"{signing_kit.server.base_url}/{VERSION}/{ZIP_NAME}.sig"
+    assert (
+        f"bootstrap.sh: could not download the signature {url} (HTTP 500); nothing was changed"
+    ) in result.stderr.splitlines()
+    assert "TINGLE_ALLOW_UNSIGNED" not in result.stderr
     assert_not_installed(signing_kit)
 
 

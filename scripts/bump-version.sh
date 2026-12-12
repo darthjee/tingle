@@ -5,17 +5,16 @@
 #   - README.md               (Current Version / Next Release lines)
 #   - shell/linux/VERSION     (Docker image tag pin)
 #
-# It does not touch install/bootstrap.sh: its pinned TINGLE_VERSION default
-# moves with "scripts/release_cli.sh pin-bootstrap", after the release is
-# published.
+# It does not move the web installer's pin: the version bootstrap installs by
+# default moves with "scripts/release_cli.sh pin-bootstrap", after the release
+# is published.
 #
 # Usage:
 #   scripts/bump-version.sh [X.Y.Z]
 #
 # With no argument, the new version defaults to README's current
 # "Next Release" value. Plain semver only (X.Y.Z, no "v" prefix, no
-# pre-release suffix), matching install/bootstrap.sh's documented contract
-# for TINGLE_VERSION.
+# pre-release suffix), matching bootstrap's documented version contract.
 #
 # This script only edits files — it does not git add/commit/tag anything.
 #
