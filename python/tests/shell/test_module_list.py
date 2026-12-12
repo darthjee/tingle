@@ -21,6 +21,7 @@ from tests.shell.support.install import CONTROL_RE, LOCK
 from tests.shell.support.modules import (
     RECORD_NAME,
     integrity_record,
+    set_version,
     tree_state,
     write_record,
 )
@@ -38,13 +39,6 @@ def finding(text, remedy, indent="  "):
 def other(*lines):
     """Return the ``Other findings:`` section, preceded by its blank line."""
     return ["", "Other findings:", *lines]
-
-
-def set_version(root, version):
-    """Write ``<root>/tingle.json`` with ``version``."""
-    path = root / "tingle.json"
-    path.write_text(json.dumps({"version": version, "repo": "x/y", "manifest": []}))
-    return path
 
 
 @pytest.fixture
