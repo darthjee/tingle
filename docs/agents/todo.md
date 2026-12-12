@@ -5,9 +5,10 @@ in place.
 
 ## Lint/check commands per agent
 
-No linter config exists yet. Once scripts are added, set these up and wire
-each into a `.claude/scripts/check_<agent-name>.sh`:
+Shell linting is already in place (`.shellcheckrc`,
+`.claude/scripts/check_shell.sh`, `make lint-shell`). The remaining agents
+still need their linters set up; once they are, wire each into a
+`.claude/scripts/check_<agent-name>.sh`:
 
-- `shell` — `shellcheck shell/**/*.sh`
 - `node` — `npx eslint node/`
 - `cli` — check command for `bin/` entry points (TBD once conventions are set)

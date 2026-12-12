@@ -1,0 +1,3 @@
+# ShellCheck settings for every shell file in the repository (see `make lint-shell`).
+external-sources=true
+source-path=SCRIPTDIR

@@ -5,6 +5,7 @@ workflows:
   test:
     jobs:
       - lint
+      - lint-shell
       - tests
       - tests-bash32
       - setup-builder
@@ -91,6 +92,14 @@ jobs:
       - run:
           name: Lint
           command: ruff check .
+  lint-shell:
+    machine:
+      image: ubuntu-2404:current
+    steps:
+      - checkout
+      - run:
+          name: ShellCheck
+          command: make lint-shell
   tests:
     machine:
       image: ubuntu-2404:current

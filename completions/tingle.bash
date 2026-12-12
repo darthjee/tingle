@@ -14,7 +14,9 @@
 # Dependencies: jq (also required by bin/tingle itself).
 #
 TINGLE_COMPLETIONS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/bash" && pwd)"
+# shellcheck source=bash/tingle.sh
 source "$TINGLE_COMPLETIONS_DIR/tingle.sh"
+# shellcheck source=bash/commands.sh
 source "$TINGLE_COMPLETIONS_DIR/commands.sh"
 
 _tingle_complete() {

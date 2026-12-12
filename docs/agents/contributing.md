@@ -31,9 +31,13 @@ Since Tingle spans multiple languages, apply the idiomatic style and linter for 
 
 | Language | Convention | Suggested lint/check |
 |----------|-----------|-----------------------|
-| Shell (`shell/`) | `snake_case` filenames, `set -euo pipefail` at the top of scripts | `shellcheck` |
+| Shell (all shell files: `bin/`, `install/`, `shell/`, `scripts/`) | `snake_case` filenames, `set -euo pipefail` at the top of scripts | `make lint-shell` (ShellCheck, CI-gated) |
 | Python (`python/`) | `snake_case` filenames, PEP 8 | `flake8` / `ruff` |
 | Node.js (`node/`) | `camelCase` or `kebab-case` filenames | `eslint` |
+
+ShellCheck settings live in `.shellcheckrc`. Suppressions must be line-scoped
+and carry a reason: `# shellcheck disable=SCxxxx  # <reason>`. Fixes must stay
+bash 3.2 compatible.
 
 Each script must document its own usage and dependencies in a header comment
 (see `README.md`'s "Usage" section).
