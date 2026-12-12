@@ -5,6 +5,36 @@ what the command does, how to run it, and its options, with examples.
 
 For a quick summary of any command, run `tingle --help <command>`.
 
+## Checking your version
+
+To see which tingle version you have installed, run:
+
+```
+tingle --version
+```
+
+It prints the version and exits 0:
+
+```
+tingle 0.5.0
+```
+
+`--version` takes no arguments: with anything after it, tingle prints
+`Error: --version takes no arguments.` and exits 1.
+
+It prints `tingle unknown` (and still exits 0) when tingle cannot tell its
+version from the `tingle.json` file in its folder:
+
+- a git checkout of tingle, which has no `tingle.json`;
+- an install made by running the installer from a checkout without setting
+  `TINGLE_VERSION`, where `tingle.json` records the version as `unknown`;
+- a `tingle.json` that cannot be read or is corrupt;
+- a recorded version that is not three plain numbers (`X.Y.Z`), such as a
+  pre-release like `0.5.0-rc1`.
+
+This is the version that a module's `min_tingle_version` is compared against;
+see [Declaring a minimum tingle version](module.md#declaring-a-minimum-tingle-version).
+
 ## Guides
 
 - [`install`](install.md) — Install tingle onto PATH and enable bash completion.
