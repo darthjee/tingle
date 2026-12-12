@@ -94,8 +94,9 @@ contract as its authoritative spec.
 - **`install/release_key.pub`**: the release public key, one OpenSSH
   `ssh-ed25519 ...` line, tracked in the repo and packaged in the zip under
   `install/` (already in `INCLUDES`). `install/bootstrap.sh` embeds the same
-  key as a constant. The copy in a verified zip is the source for key
-  rotation (see [Rotation](#rotation)).
+  key as a constant: the two lines are identical, comment `tingle-release`
+  included, and a test keeps them that way. The copy in a verified zip is
+  the source for key rotation (see [Rotation](#rotation)).
 - **`tingle.json`**: written by `install/installer.sh` into the install
   folder:
   `{"version": "X.Y.Z", "repo": "owner/repo", "manifest": [{"path": "...", "sha256": "<64-hex>"}]}`.
@@ -162,9 +163,10 @@ contract as its authoritative spec.
   for the image jobs any more; publishing after the images is up to the
   maintainer. `publish` authenticates with a GitHub token
   (`GITHUB_RELEASE_TOKEN`).
-- **Build/sign/publish script**: `scripts/release_cli.sh` (sibling of
-  `scripts/release_image.sh`) performs the `build`, `sign` and `publish`
-  steps.
+- **Release script**: `scripts/release_cli.sh` (sibling of
+  `scripts/release_image.sh`) performs the `build`, `sign`, `publish` and
+  `pin-bootstrap` steps. Its usage line is
+  `Usage: $0 {build|sign|publish|pin-bootstrap} [options]`.
 
 ## Signing
 
@@ -194,8 +196,49 @@ so verification needs no extra install step.
   no API call) when any of them is missing or when the `.sig` does not
   verify against the release public key, in `--dry-run` too.
 
-Release order for the maintainer: `build`, `sign`, `publish`, all run
-locally. `sign` runs before the tag is pushed.
+### Release order
+
+For the maintainer:
+
+1. **Bump PR**: `scripts/bump-version.sh X.Y.Z` updates the README version
+   lines and `shell/linux/VERSION`. It does not touch `install/bootstrap.sh`.
+2. Merge the bump PR.
+3. Tag `X.Y.Z` and push the tag.
+4. `scripts/release_cli.sh build X.Y.Z`, then
+   `TINGLE_SIGNING_KEY=<private key> scripts/release_cli.sh sign X.Y.Z`, then
+   `scripts/release_cli.sh publish X.Y.Z`.
+5. `scripts/release_cli.sh pin-bootstrap X.Y.Z`.
+6. **Pin PR**: commit the change to `install/bootstrap.sh` and merge it.
+
+The `scripts/release_cli.sh` steps all run locally. Bootstrap's pin moves
+last, so the `bootstrap.sh` on `main` keeps installing the previous pinned
+release until the new one is published and its signature verifies.
+
+### Pinning bootstrap
+
+`scripts/release_cli.sh pin-bootstrap [<tag>]` moves the default version of
+`install/bootstrap.sh` to a published release, and only after that release's
+signature verifies. `bump-version.sh` never moves this pin.
+
+- **Tag.** Resolved and validated like the other subcommands: `$CIRCLE_TAG`
+  when set, else the positional argument; plain semver, otherwise exit 1.
+- **Downloads** `tingle-<tag>.zip` and `tingle-<tag>.zip.sig` from
+  `${TINGLE_RELEASE_BASE_URL:-https://github.com/darthjee/tingle/releases/download}/<tag>/`
+  (the variable and default that `bootstrap.sh` uses). It checks the
+  published assets, not the files in `dist/`.
+- **Verifies** the `.sig` against
+  `${TINGLE_SIGNING_PUBLIC_KEY:-install/release_key.pub}` with namespace
+  `tingle-release` (the same check as `sign` and `publish`).
+- **Rewrites** only the `VERSION="${TINGLE_VERSION:-...}"` line of
+  `install/bootstrap.sh`, setting the default to `<tag>`. It does not commit.
+- **Cleanup.** In every case it leaves no downloaded files behind.
+
+| Outcome | Message | Exit | `install/bootstrap.sh` |
+|---------|---------|------|------------------------|
+| An asset can't be downloaded | `release_cli.sh: could not download <url> (HTTP <status>); install/bootstrap.sh was not changed` | 1 | unchanged |
+| The signature does not verify | `release_cli.sh: the signature of tingle-<tag>.zip does not verify against <public key file>; install/bootstrap.sh was not changed` | 1 | unchanged |
+| Verified | `release_cli.sh: install/bootstrap.sh now pins <tag>` | 0 | pin line rewritten |
+| Verified, already pinned to `<tag>` | `release_cli.sh: install/bootstrap.sh now pins <tag>` | 0 | unchanged |
 
 ### Key custody
 
@@ -296,6 +339,11 @@ A failed signature check deletes the download and changes nothing, like a
   `signature verification failed for tingle-<version>.zip; nothing was changed`
 - missing `.sig`:
   `could not download the signature <url> (HTTP <status>); nothing was changed`
+- missing `.sig` in `bootstrap.sh`, only when the download returns HTTP 404
+  and `TINGLE_ALLOW_UNSIGNED` is not `1` (any other status keeps the message
+  above):
+  `bootstrap.sh: could not download the signature <url>.sig (HTTP 404); nothing was changed (releases made before signing have no .sig: set TINGLE_ALLOW_UNSIGNED=1 to install one unverified)`
+  (`<url>` is the zip URL here)
 - missing or too old `ssh-keygen`:
   `ssh-keygen (OpenSSH 8.0 or later) is required to verify the release`
 
@@ -330,6 +378,8 @@ that executor downloads the next update. So the first signed release (the
 bridge release) is installed without verification by those installs.
 Verification starts with the update after it. Installs made with the bridge
 release's `bootstrap.sh` are verified and pinned from the start.
+
+`0.11.0` is planned as the bridge release.
 
 ### Trust on first use
 

@@ -751,8 +751,9 @@ Release zips are signed with `ssh-keygen -Y sign` (Ed25519, namespace
   recorded `"version": "unknown"`), writes the key as the pin, and copies
   the tree, so the install gets the zip's `VERSION` file. A hand-run
   installer writes no pin. The download base URL can be overridden with
-  `TINGLE_RELEASE_BASE_URL`, a test-only hook (as in `executor.sh`) that is
-  not user-facing and is not documented in the guides.
+  `TINGLE_RELEASE_BASE_URL`, a test-only hook (as in `executor.sh` and
+  `scripts/release_cli.sh pin-bootstrap`) that is not user-facing and is not
+  documented in the guides.
 - **`tingle update`, pinned install.** `executor.sh` downloads the `.sig`
   with the zip and verifies the zip against the pinned key next to the
   `.sha256` check. A missing or invalid signature, wrong key, tampered zip
@@ -809,7 +810,7 @@ Env vars:
 | `TINGLE_RELEASE_KEY_FINGERPRINT` | `bootstrap.sh`, `tingle update` | Optional `SHA256:...` fingerprint that the key about to be trusted must match. |
 | `TINGLE_ALLOW_UNSIGNED` | `bootstrap.sh`, `tingle update` | `1` opts out of signature verification for unsigned or pre-signing releases. It never skips the `.sha256` checksum. |
 | `TINGLE_SIGNING_KEY` | `scripts/release_cli.sh sign` | Path of the private signing key. Release-time only. |
-| `TINGLE_SIGNING_PUBLIC_KEY` | `scripts/release_cli.sh sign`, `publish` | Public key file the new `.sig` is checked against (default `install/release_key.pub`; the previous key for a rotation release). Release-time only. |
+| `TINGLE_SIGNING_PUBLIC_KEY` | `scripts/release_cli.sh sign`, `publish`, `pin-bootstrap` | Public key file the release `.sig` is checked against (default `install/release_key.pub`; the previous key for a rotation release). Release-time only. |
 | `TINGLE_VERIFIED_RELEASE_KEY` | `installer.sh`, `update.sh` (set by `bootstrap.sh` and by `tingle update`) | The key line to pin, vouched for by a verified signature: on a first install, the key `bootstrap.sh` verified the zip with; on `tingle update`, the first pin or the rotated key (unset keeps the old pin). Written as the `release_key` pin; must be an `ssh-ed25519` line. |
 
 ### Module trust model
