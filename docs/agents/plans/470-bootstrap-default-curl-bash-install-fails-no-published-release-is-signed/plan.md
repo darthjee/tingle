@@ -32,7 +32,7 @@ Any other status keeps the existing message, `bootstrap.sh: could not download t
 - Outcomes:
   - Missing asset: `release_cli.sh: could not download <url> (HTTP <status>); install/bootstrap.sh was not changed`, exit 1.
   - Bad signature: `release_cli.sh: the signature of tingle-<tag>.zip does not verify against <public key file>; install/bootstrap.sh was not changed`, exit 1.
-  - Success: rewrites only the `VERSION="\${TINGLE_VERSION:-…}"` line to `<tag>`, prints `release_cli.sh: install/bootstrap.sh now pins <tag>`, exit 0. Already pinned to `<tag>`: same message, file unchanged, exit 0.
+  - Success: rewrites only the `VERSION="${TINGLE_VERSION:-…}"` line to `<tag>`, prints `release_cli.sh: install/bootstrap.sh now pins <tag>`, exit 0. Already pinned to `<tag>`: same message, file unchanged, exit 0.
   - In every case it leaves no downloaded files behind.
 - Usage line: `Usage: $0 {build|sign|publish|pin-bootstrap} [options]`.
 
