@@ -630,6 +630,22 @@ are ignored. The normative text is the
     vendor map (`skipped<TAB><module><TAB><reason>`), and exits 0. It is the
     internal interface of `tingle module list`, which never re-validates a
     map or parses stderr.
+- **`--version`.** A user-facing verb, not an internal one, but likewise absent
+  from `--help`. It is matched only as the first argument.
+  - `tingle --version` (sole argument) prints `tingle X.Y.Z` on stdout, or
+    `tingle unknown`, and exits 0.
+  - With any extra argument it prints `Error: --version takes no arguments.` on
+    stderr, nothing on stdout, and exits 1.
+  - It runs after the `jq` check and before any command map is loaded, so it
+    works with a broken core map and prints no loader warnings.
+  - The version is unknown in the same cases as for
+    [`tingle module install`](specs/module/module-install.md#messages): no
+    `tingle.json` (a git checkout), a symlinked, unreadable or corrupt one, or
+    a `version` that is missing, not a string or not a plain `X.Y.Z` (including
+    `"unknown"`). Only a plain `X.Y.Z` value is ever printed.
+  - The hub reads it with `module_installed_version` and
+    `module_version_is_plain`, byte-identical copies of
+    `install/module.sh`'s; the hub does not source that file.
 - **Dispatch.** Core and vendor commands share one code path:
   `exec "<root>/<path>" run "$@"`. The hub never observes the command's
   outcome. A missing or non-executable vendor `path` fails at `exec` with
