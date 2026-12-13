@@ -264,6 +264,11 @@ images. The same rules apply to
 [`install --replace --prune-images`](install-guard.md#pruning-images-on-replacement),
 which prunes the old version's images.
 
+The Docker preflight and removal helpers live in `install/docker.sh`, shared
+with `tingle update --prune-images`
+([#473](https://github.com/darthjee/tingle/issues/473)); the behaviour here is
+unchanged.
+
 **When the list is read.** After the [drift guard](#drift-guard) passes (or is
 overridden by `--force`), and before anything is deleted. The file read is
 `vendor/<name>/module.json`, or the one in the `.tingle-old` folder when the

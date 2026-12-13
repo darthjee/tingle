@@ -282,6 +282,39 @@ never the one in the zip it verifies; `install/installer.sh` and
 `install/verify.sh`; it carries a minimal inline copy of the same verify
 call.
 
+### Handoff and image pruning
+
+After the zip is verified and confirmed, `tingle update` execs the new
+release's `install/installer.sh` in update mode, passing
+`TINGLE_UPDATE_TARGET`, `TINGLE_UPDATE_CLEANUP=1`, `TINGLE_REPO`,
+`TINGLE_VERSION`, `TINGLE_UPDATE_FORCE=1` (with `--force`),
+`TINGLE_VERIFIED_RELEASE_KEY` (first pin or rotation) and
+`TINGLE_UPDATE_PRUNE_IMAGES=1` (with `--prune-images`, unset otherwise).
+
+`tingle update --prune-images`
+([#473](https://github.com/darthjee/tingle/issues/473)) removes old core Docker
+image tags (rules in
+[architecture.md](architecture.md#core-image-pruning)):
+
+- **Order.** The Docker preflight runs before the target lookup and the
+  download. A failure exits 1 with nothing changed.
+- **Target floor.** The new release must be 1.1.0 or later, since an older
+  installer would ignore the variable. A lower target is refused with
+  `tingle update: --prune-images requires a target version 1.1.0 or later`,
+  exit 1 (before any network call when the version is pinned).
+- **After the update.** `install/update.sh` reads
+  `TINGLE_UPDATE_PRUNE_IMAGES` after `update_wire`, so images are removed only
+  once the new release is in place and wired. An update that is refused,
+  aborted or failed removes nothing.
+- **Git checkout.** After `git pull --ff-only` the executor execs
+  `shell/update/after_pull.sh` instead of `bin/tingle install`. The script
+  runs `bin/tingle install` and, when that succeeds, prunes.
+- **Nothing to hand off.** When tingle is already up to date the executor
+  prunes itself. Under `--check` it only lists (`Would remove image <ref>`)
+  and never removes.
+- **Exit status.** A failed removal makes the installer (or `after_pull.sh`)
+  exit 1; the update stays applied.
+
 ### Checksum
 
 Both `bootstrap.sh` and `tingle update` (`shell/update/executor.sh`, step 4)

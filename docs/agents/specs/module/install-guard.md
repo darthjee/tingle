@@ -42,8 +42,9 @@ treats it ([#387](https://github.com/darthjee/tingle/issues/387)).
   `command_name_is_valid` and `command_path_is_safe`, which keep the names of
   [the hub's copies](#the-map-reading-program).
 - It sources its own dependencies,
-  [`install/manifest.sh`](../../../../install/manifest.sh) and the shared
-  [lock](#lock) library [`install/lock.sh`](../../../../install/lock.sh), from
+  [`install/manifest.sh`](../../../../install/manifest.sh), the shared
+  [lock](#lock) library [`install/lock.sh`](../../../../install/lock.sh) and
+  the Docker helpers `install/docker.sh`, from
   its own folder, via `${BASH_SOURCE[0]}`. Callers
   source this one file. Sourcing a helper twice is harmless, because the helpers
   only define functions.
@@ -795,6 +796,11 @@ cache, as before. The flag is opt-in and only with `--replace`. On a module that
 is not installed, `--replace` is a plain install and `--prune-images` has
 nothing to prune: it prints `<name> declares no images; no image was removed`
 and goes on.
+
+The Docker preflight and removal helpers live in `install/docker.sh`, shared
+with `tingle update --prune-images`
+([#473](https://github.com/darthjee/tingle/issues/473)); the behaviour here is
+unchanged.
 
 - **What is read, and when.** The installed `vendor/<name>/module.json` (or the
   one in `.tingle-old` under a simulated recovery) gives the old list, and the
