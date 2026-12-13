@@ -612,8 +612,13 @@ only when it cannot read the loader status).
 
 It reads the loader status (`bin/tingle commands --status`), the entries of
 `commands/vendor/` and `vendor/`, each integrity record (never re-hashing) and
-`module.json` (for findings only). It **never reads the catalog**, so a version
-republished with a different zip hash is not reported (known gap, #484).
+`module.json` (for findings only). Only when a block has a source origin with a
+zip hash, it also reads the local catalog (`sources/default.json`,
+`sources/vendor/*.json` and `sources/cache/*.json`, through `catalog_read` and
+`sources_resolve`) to compare the recorded hash. It never fetches or refreshes.
+stderr may then carry the warnings of `catalog_read` (a corrupt cached index, a
+missing or invalid `sources/default.json`, an ignored vendor source); the exit
+status is unchanged.
 
 - One block per module that is registered and has a folder or symlink: the
   header `name  version  (origin)` and its commands with their short helps,
@@ -636,8 +641,17 @@ republished with a different zip hash is not reported (known gap, #484).
 | `skipped map: commands/vendor/<name>.json: <reason>` | depends on the reason: reinstall a fixed module or `remove`; for a command collision, `remove` this module or the owner |
 | `invalid module.json: ...` (not JSON, not an object, `version` or `description` not a string) | reinstall |
 | `missing integrity record: ...`, `corrupt integrity record: ...` | reinstall |
+| `index changed for installed version <version>: <source> lists sha256 <sha256>` (the origin source's cached index lists the installed version with another hash) | check with the source, then reinstall |
 | `requires newer tingle: <min> (installed: <v>)` | `tingle update`, or an older module version |
 | `invalid min_tingle_version: <value>` | replace the module with a fixed one |
+
+`index changed for installed version` needs a sound record whose origin is a
+source (never `path` or `unknown`) and has a zip hash, and a valid cached index
+of that same source listing the recorded version with a `sha256` that differs
+byte for byte. A different version (an upgrade), another source's entry, a
+removed origin source or no cache give nothing, and a stale cache reflects the
+last `refresh`. The remedy says to check with the source first because replacing
+installs the republished zip.
 
 "Reinstall" is `tingle module install --replace --force <name>`, or with
 `--path <dir>` when the origin is `path` or unknown; `--force` is left out for
@@ -1251,7 +1265,7 @@ Install by name records `default` or the source name as the origin, never
 | Offline with no catalog | install refused with the fetch error; no empty cache written |
 | Offline with a catalog, or a dead zip URL | refused at download, suggesting `refresh` |
 | Automatic refresh partly fails but the name is found | the install goes ahead |
-| A version republished with a new `sha256` | after `refresh` the index is the authority (`list` does not report it, #484) |
+| A version republished with a new `sha256` | after `refresh` the index is the authority for install; `list` and `show` report `index changed for installed version` for an installed module until it is reinstalled |
 | Interrupted, disk full or unwritable `TMPDIR` | the trap removes the work folder; nothing reaches `vendor/` |
 
 ### Hardening and performance
