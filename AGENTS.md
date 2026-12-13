@@ -68,8 +68,8 @@ full descriptions. Delegate work to the agent that owns the area:
 - `python` — Python scripts under `python/`, except `python/tests/shell/`,
   which belongs to `shell`.
 - `shell` — Bash/Shell scripts under `shell/`, the shell test harness
-  under `python/tests/shell/`, the module sources library
-  `install/sources.sh`, and the module sources data under `sources/`.
+  under `python/tests/shell/`, the install and update scripts under
+  `install/`, and the module sources data under `sources/`.
 - `product-owner` — content under `docs/agents/` (architecture, flow, folder
   structure, contributing, issues, plans, specs).
 - `guide` — content under `docs/guides/` (end-user guides, one per `tingle`
