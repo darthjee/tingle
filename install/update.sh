@@ -9,8 +9,9 @@
 # installer.sh defines before calling update_main (REPO, VERSION,
 # SOURCE_ROOT, normalize_target, path_is_safe, write_tingle_json) and on
 # install/manifest.sh and install/verify.sh. It sources the shared lock
-# library, install/lock.sh, from its own folder. Bash 3.2 compatible: no
-# associative arrays, no
+# library, install/lock.sh, from its own folder (and, when
+# TINGLE_UPDATE_PRUNE_IMAGES is "1", install/core_images.sh after the update).
+# Bash 3.2 compatible: no associative arrays, no
 # mapfile; "is this path listed" lookups use temp files and grep -F -x.
 #
 # Functions:
@@ -21,6 +22,10 @@
 #     trap (update_on_exit) always releases the lock, removes staged files
 #     when interrupted while staging, and removes the source tree when
 #     TINGLE_UPDATE_CLEANUP=1.
+#     After a successful update, with TINGLE_UPDATE_PRUNE_IMAGES="1", removes
+#     the old core images (install/core_images.sh). Sets UPDATE_STATUS to the
+#     status the installer must exit with: 0, or 1 when that removal failed
+#     (the update stays applied).
 #
 
 # shellcheck source=SCRIPTDIR/lock.sh
@@ -31,6 +36,8 @@ UPDATE_WORK=""
 UPDATE_PHASE=""
 # The "release_key" pin written back to tingle.json (empty: no pin).
 UPDATE_RELEASE_KEY=""
+# The exit status of a completed update (see update_main).
+UPDATE_STATUS=0
 
 update_die() {
     echo "installer.sh: $*" >&2
@@ -380,6 +387,20 @@ update_wire() {
         "up the new completion."
 }
 
+# update_core_images
+# Phase 7, only with TINGLE_UPDATE_PRUNE_IMAGES="1" and once the update is
+# complete: removes the core images tagged with another release than the one
+# now installed. A failure only sets UPDATE_STATUS.
+# shellcheck disable=SC2034  # installer.sh reads UPDATE_STATUS
+update_core_images() {
+    local tag
+    [ "${TINGLE_UPDATE_PRUNE_IMAGES:-}" = "1" ] || return 0
+    # shellcheck source=SCRIPTDIR/core_images.sh
+    . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/core_images.sh"
+    tag="$(cat "$UPDATE_TARGET/shell/linux/VERSION" 2>/dev/null)" || tag=""
+    core_prune_images "$UPDATE_TARGET" "$tag" 0 || UPDATE_STATUS=$?
+}
+
 update_main() {
     UPDATE_TARGET="$(normalize_target "$1")"
     trap update_on_exit EXIT
@@ -406,4 +427,5 @@ update_main() {
     update_prune
     update_commit
     update_wire
+    update_core_images
 }
