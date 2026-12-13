@@ -57,6 +57,14 @@ def foreign(source, name, version="1.2.0", sha=SHA):
     return block(source, name, version, sha, ", not the installed origin")
 
 
+def index_changed(sha=SHA, source="default", version="1.2.0", name="foo"):
+    """Return the finding lines of a ``version`` that ``source`` now lists with ``sha``."""
+    return [
+        f"  ! index changed for installed version {version}: {source} lists sha256 {sha}",
+        f"    → check with the source, then {REPLACE} {name}",
+    ]
+
+
 def finding_lines(lines):
     """Return the ``!`` and ``→`` lines of a ``list`` or ``show`` output."""
     return [line for line in lines if line.startswith(("  ! ", "    → "))]
@@ -147,14 +155,14 @@ def module(make_module):
 
 
 def test_installed_by_name_from_a_source(report, module, tingle_env):
-    module("foo", source="default", version="1.2.0", zip_sha256=ZIP, commands=["foo-b", "foo-a"])
+    module("foo", source="default", version="1.2.0", zip_sha256=SHA, commands=["foo-b", "foo-a"])
     write_catalog(tingle_env.root, "default", catalog_entry("foo"))
 
     assert report("foo") == [
         "foo",
         "  origin: default",
         "  version: 1.2.0",
-        f"  zip sha256: {ZIP}",
+        f"  zip sha256: {SHA}",
         "  commands: foo-a, foo-b",
         *block("default", "foo"),
     ]
@@ -170,6 +178,33 @@ def test_the_catalog_may_offer_another_version(report, module, tingle_env):
     assert lines[2] == "  version: 1.0.0"
     assert lines[-4:] == block("default", "foo", version="2.0.0", sha=OTHER_SHA)
     assert finding_lines(lines) == []
+
+
+def test_another_hash_for_the_installed_version_is_a_finding(report, module, tingle_env):
+    """The finding, then the catalog part: both hashes are shown."""
+    module("foo", source="default", version="1.2.0", zip_sha256=ZIP)
+    write_catalog(tingle_env.root, "default", catalog_entry("foo"))
+
+    assert report("foo") == [
+        "foo",
+        "  origin: default",
+        "  version: 1.2.0",
+        f"  zip sha256: {ZIP}",
+        "  commands: foo",
+        *index_changed(),
+        *block("default", "foo"),
+    ]
+
+
+def test_narrowed_to_another_source_keeps_the_origin_finding(report, module, tingle_env):
+    module("foo", source="default", version="1.2.0", zip_sha256=ZIP)
+    write_catalog(tingle_env.root, "default", catalog_entry("foo"))
+    write_catalog(tingle_env.root, "team", catalog_entry("foo", "team", sha=OTHER_SHA))
+
+    lines = report("team/foo")
+
+    assert finding_lines(lines) == index_changed()
+    assert lines[-4:] == foreign("team", "foo", sha=OTHER_SHA)
 
 
 def test_a_path_install_has_no_version_and_no_hash(report, module, tingle_env):
@@ -382,6 +417,11 @@ def _interrupted_install(tingle_env, module):
     (tingle_env.root / "vendor" / ".foo.tingle-new").mkdir()
 
 
+def _index_changed(tingle_env, module):
+    module("foo", source="default", version="1.2.0", zip_sha256=ZIP)
+    write_catalog(tingle_env.root, "default", catalog_entry("foo"))
+
+
 FINDING_CASES = [
     pytest.param(_missing_file, "missing file: vendor/foo/foo/main.sh", id="missing-file"),
     pytest.param(_json("{"), "invalid module.json: not valid JSON", id="json-not-valid"),
@@ -404,6 +444,11 @@ FINDING_CASES = [
     pytest.param(_invalid_min, 'invalid min_tingle_version: "1.x"', id="invalid-min"),
     pytest.param(
         _interrupted_install, "interrupted install: vendor/.foo.tingle-new/", id="staging"
+    ),
+    pytest.param(
+        _index_changed,
+        f"index changed for installed version 1.2.0: default lists sha256 {SHA}",
+        id="index-changed",
     ),
 ]
 
@@ -759,6 +804,23 @@ def test_a_corrupt_cache_is_ignored_with_a_warning(show, module, tingle_env):
     ]
     assert result.stdout.splitlines()[-4:] == foreign("default", "foo")
     assert "team" not in result.stdout
+
+
+def test_a_corrupt_cache_warns_once_when_a_finding_reads_the_catalog(show, module, tingle_env):
+    """The findings and the catalog part share one read of the catalog."""
+    module("foo", source="default", version="1.2.0", zip_sha256=ZIP)
+    write_catalog(tingle_env.root, "default", catalog_entry("foo"))
+    write_catalog(tingle_env.root, "team", catalog_entry("foo", "team"))
+    (tingle_env.root / "sources" / "cache" / "team.json").write_text("{not json")
+
+    result = show("foo")
+
+    assert result.code == 0
+    assert result.stderr.splitlines() == [
+        "tingle module: warning: ignoring the cached index of source 'team' "
+        "(not valid JSON); run 'tingle module refresh team'"
+    ]
+    assert finding_lines(result.stdout.splitlines()) == index_changed()
 
 
 def test_only_corrupt_caches_still_count_as_a_catalog(show, module, tingle_env):
