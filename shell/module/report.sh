@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # report.sh - The per-module report library shared by list.sh and show.sh
-# (docs/agents/specs/module/module-list.md, docs/agents/specs/module/README.md
+# (docs/agents/module.md, "tingle module list" and
 # "tingle module show"): the loader status reader, the integrity record and
 # module.json readers, and the findings of one module (or of every module).
 # list.sh and show.sh print the same findings, with the same texts, because
@@ -26,7 +26,7 @@
 # The REC_*, JSON_* and finding variables are read by the sourcing script.
 # shellcheck disable=SC2034
 
-# --- Remedies (module-list.md, "Findings") ---------------------------------------
+# --- Remedies (module.md, "tingle module list") ----------------------------------
 #
 # In every template, <name> stands for the module name and <install> for the
 # install command that replaces the module:
@@ -43,7 +43,7 @@ REMEDY_UNMANAGED="tingle cannot manage this name; remove it by hand"
 REMEDY_NEWER_TINGLE="tingle update, or install an older version of the module"
 REMEDY_INVALID_MIN="replace the module with a fixed one (<install>)"
 
-# Skipped maps (module-list.md, "Skipped maps"): the remedy per fixed prefix
+# Skipped maps (module.md, "tingle module list"): the remedy per fixed prefix
 # of the loader's reason (the part before the quoted name). The reason itself
 # always comes from `commands --status`. Parallel arrays.
 SKIP_PREFIXES=(
@@ -540,7 +540,8 @@ scan_vendor() {
                     "$(remedy "$REMEDY_SYMLINK" "$name" unknown)"
             elif [ -d "$entry" ] && ! present "$MAPS/$name.json"; then
                 # Plain --replace passes the drift guard only over a
-                # folder whose record is sound (install-guard.md).
+                # folder whose record is sound (module.md, "Replacement and
+                # the drift guard").
                 origin="$(origin_of "$entry")"
                 plain=plain
                 [ "$origin" = "unknown" ] && plain=""
@@ -623,13 +624,13 @@ add_block() {
 INSTALLED_VERSION=""
 
 # module_block_findings [<name>]
-# Runs every check of a module block, in the order of the spec's table: the
-# missing files, the symlinks and the interrupted installs (found by the
-# scans, which also find the orphans and the skipped maps), then the invalid
-# module.json, the integrity record and the compatibility findings. Without
-# <name> it covers every block (and every entry of vendor/ and commands/
-# vendor/), as list.sh needs; with <name>, only that module (show.sh). The
-# blocks must have been added first (add_block).
+# Runs every check of a module block, in the order of the findings table of
+# module.md, "tingle module list": the missing files, the symlinks and the
+# interrupted installs (found by the scans, which also find the orphans and
+# the skipped maps), then the invalid module.json, the integrity record and
+# the compatibility findings. Without <name> it covers every block (and every
+# entry of vendor/ and commands/vendor/), as list.sh needs; with <name>, only
+# that module (show.sh). The blocks must have been added first (add_block).
 module_block_findings() {
     local only="${1:-}" i name origin
     SCAN_ONLY="$only"

@@ -1,7 +1,7 @@
 """The write procedure of ``install/module.sh``: staging, the record, recovery and rollback.
 
-install-guard "Write procedure", "Recovery step", "Failed write and rollback",
-"Interruption guarantee" and "Tests" (#385, #386, #390). Failures and
+module.md "Write procedure", "Recovery step", "Failed write and rollback" and
+"Interruption guarantee" (#385, #386, #390). Failures and
 interruptions are injected through the ``mv``/``cp``/``rm`` rules (``PATH``
 shims): a rule fails a step, sends TERM to the orchestrator, or kills it
 (KILL: a crash, no trap runs). Interrupted states for the recovery step are

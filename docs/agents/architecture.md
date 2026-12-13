@@ -27,43 +27,47 @@ host integration (git, ssh, kube and aws config, the SSH agent, and
 [tingle-linux-image.md](tingle-linux-image.md#shell-host-integration).
 
 `shell/module/` holds `tingle module`, the core command that manages modules
-(see [Command registries](#command-registries) and
-[Module trust model](#module-trust-model)). The `install`, `list`, `remove`,
-`check`, `show` and `source` subcommands exist (`tingle module install [--check]
-[--replace [--force]] --path <dir>`, `tingle module check [<name>...]`,
-`tingle module show <name> | <source>/<name>`,
-`tingle module source list|add|remove`, ...);
-`refresh` is an unknown subcommand (usage error, status 2)
-until its own issue adds it, with no stub. `source` runs the
-`sources_*_main` bodies of `install/sources.sh` through
-`shell/module/executor.sh` (see [`install/`](#install)).
+(see [Command registries](#command-registries), [Module trust
+model](#module-trust-model) and the module system reference,
+[module.md](module.md#module-surface)). Its subcommands are `install`, `list`,
+`check`, `show`, `refresh`, `remove` and `source list|add|remove`. `install`
+takes `--path <dir>` or a catalog name (`<name>` or `<source>/<name>`), with
+`--check`, `--replace`, `--force` and `--prune-images`.
 
 - `shell/module/main.sh`: the flow-verb dispatcher (`run`, `complete`), as in
   `shell/linux/main.sh`. For `run` it owns **all** parsing: the subcommand
-  level, `--help` (status 0), `install`'s flags and every usage error (status
-  2, messages `tingle module: <message>` or `tingle module install:
-  <message>` followed by the usage lines, on stderr). Echoed user words go
-  through a local copy of `module_sanitize`, since `main.sh` never sources
-  `install/module.sh`. A bare argument (a name or a URL) is refused with
-  `install by name is not supported yet`. On a valid call it `exec`s the
-  executor with a canonical argv.
-- `shell/module/executor.sh`: a thin call into `install/module.sh`,
-  `executor.sh install <check> <replace> <force> <dir>` (each flag `0` or `1`,
-  `<dir>` the raw `--path` value). It validates nothing: it derives the
-  install root from its own folder (as `shell/update/executor.sh` does),
-  sources `install/module.sh`, sets `MODULE_DRY_RUN`, `MODULE_REPLACE`,
-  `MODULE_FORCE` and `MODULE_ORIGIN=path`, and calls `module_install_main`,
-  which runs the guard chain and the write procedure, prints the `--path`
-  trust notice, and exits 0 or 1. `executor.sh check [<name>...]` (raw names)
-  sources `install/module.sh` and runs `shell/module/check.sh`.
-  `executor.sh show <arg>` (the raw argument) sources `install/module.sh` and
-  `install/sources.sh` and runs `shell/module/show.sh`.
+  level, `--help` (status 0), the flags and positionals of each subcommand and
+  every usage error (status 2, messages `tingle module: <message>` or
+  `tingle module <subcommand>: <message>` followed by the usage lines, on
+  stderr). Echoed user words go through its own `sanitize`, since `main.sh`
+  never sources `install/module.sh`. A URL or a `<name>@<version>` given to
+  `install` is a usage error. On a valid call it `exec`s the executor with a
+  canonical argv.
+- `shell/module/executor.sh`: a thin layer that validates no user input. It
+  derives the install root from its own folder (as `shell/update/executor.sh`
+  does) and dispatches:
+  - `install <check> <replace> <force> <prune> path <dir>` sources
+    `install/module.sh`, sets the request globals and calls
+    `module_install_main`;
+  - `install <check> <replace> <force> <prune> name <source> <name>` also
+    sources `install/sources.sh` and calls `catalog_install`;
+  - `remove <check> <force> <prune> <name>` calls `module_remove_main`;
+  - `refresh [<source>]` calls `catalog_refresh` and `source ...` the
+    `sources_*_main` bodies, both from `install/sources.sh`;
+  - `list`, `check [<name>...]` and `show <arg>` run `list.sh`, `check.sh` and
+    `show.sh`, which source what they need.
+
+  Each flag is `0` or `1`. It deliberately does not use `set -euo pipefail`.
+- `shell/module/list.sh`: the read-only `tingle module list`. It reads the
+  loader status, the vendor folders and each integrity record, and prints one
+  block per module with its findings and remedies. See
+  [the module doc](module.md#module-surface).
 - `shell/module/check.sh`: the read-only `tingle module check`. It validates
   each name, calls `module_rehash` per module (which returns and never exits, so
   the check continues across modules) and prints `ok` / `drifted` /
   no-record / corrupt-record reports with their remedies, sanitizing every
   printed name. It exits 0 when every module matches, 1 otherwise. See
-  [the module spec](specs/module/README.md#tingle-module-check).
+  [the module doc](module.md#module-surface).
 - `shell/module/show.sh`: the read-only `tingle module show`. It validates the
   name (`<name>` or `<source>/<name>`), prints the integrity record, the
   commands, the `module.json` metadata, the same findings as `list` and the
@@ -71,17 +75,18 @@ until its own issue adds it, with no stub. `source` runs the
   a module that is not installed. It reads the catalog with `catalog_read` and
   `sources_resolve` (never `catalog_lookup`), never hashes, fetches or locks, and
   exits 0 when a report is printed, 1 on a refusal. See
-  [the module spec](specs/module/README.md#tingle-module-show).
+  [the module doc](module.md#module-surface).
 - `shell/module/report.sh`: the per-module report library sourced by `list.sh`
   and `show.sh` (loader status reader, `read_record`, `check_module_json`, the
   compatibility findings and the finding and remedy logic), so the two commands
   never disagree about a module.
 - `shell/module/completion.sh`: called as `main.sh complete <words...>
-  <cur>`. It offers the subcommands at the subcommand level, the installed module
-  names after `check` and `show`, then `install`'s flags
-  (`--force` only once `--replace` is committed, no flag twice) and
-  `__tingle_files__` after `--path`. It inspects only committed words, never
-  runs module code, and always exits 0.
+  <cur>`. It offers the subcommands; `install`'s flags (`--force` and
+  `--prune-images` only once `--replace` is committed, no flag twice) and
+  `__tingle_files__` after `--path`; `remove`'s flags; the installed module
+  names after `remove`, `check` and `show`; and the `source` verbs. It never
+  offers source or catalog names, inspects only committed words, never runs
+  module code and always exits 0.
 
 ### `python/`
 
@@ -552,9 +557,8 @@ passwd entry. Write failures and signals between the write steps of
 `install/module.sh` are injected only through the `tool_rules` fixture, which
 fakes `mv`, `cp` or `rm` on `PATH` and fails the call, or sends TERM to the
 calling shell, when its arguments match a glob. Permission tests request the
-`non_root` fixture, which fails them loudly when run as root. The normative
-rules and the alternatives considered are in
-[the module spec](specs/module/README.md#test-harness).
+`non_root` fixture, which fails them loudly when run as root. The harness
+rules are in [the module doc](module.md#test-harness).
 
 The `docker_check` tests (`python/tests/code_check/docker_check/`, one file
 per module, driving `DockerCheck` through a minimal fake check) and the
@@ -575,8 +579,8 @@ are registered. It loads two registries, each made of JSON command maps.
 Every key of a map is a command name, and every value is an object with
 optional string `path`, `short_help` and `long_help` (absent or `null` reads
 as `""`; an empty help text shows as `(no description)`). Unknown extra keys
-are ignored. The normative text is the
-[module spec](specs/module/README.md) and its [loader spec](specs/module/loader.md).
+are ignored. The full contracts are in [module.md](module.md), under
+[Command maps](module.md#command-maps) and [Loader](module.md#loader).
 
 - **Core registry**, `commands/*.json`. Shipped in the release, owned by
   `cli`. A core map that is not a valid command map is **fatal**: the hub
@@ -638,8 +642,8 @@ are ignored. The normative text is the
     stderr, nothing on stdout, and exits 1.
   - It runs after the `jq` check and before any command map is loaded, so it
     works with a broken core map and prints no loader warnings.
-  - The version is unknown in the same cases as for
-    [`tingle module install`](specs/module/module-install.md#messages): no
+  - The version is unknown in the same cases as for the [install guard
+    chain](module.md#install-guard-chain) of `tingle module install`: no
     `tingle.json` (a git checkout), a symlinked, unreadable or corrupt one, or
     a `version` that is missing, not a string or not a plain `X.Y.Z` (including
     `"unknown"`). Only a plain `X.Y.Z` value is ever printed.
@@ -668,11 +672,12 @@ verifies the zip), `install/installer.sh` (copies files and writes
 lock, below), `install/docker.sh` (the Docker helpers for `--prune-images`),
 `install/core_images.sh` (the core image pruning of `tingle update
 --prune-images`, [below](#core-image-pruning)), `install/module.sh` (the module
-install guard chain and write procedure) and `install/sources.sh` (module
-sources: source-file and index validation, name resolution across sources, and
-the `tingle module source list|add|remove` bodies; see
-[specs/module/sources.md](specs/module/sources.md#implementation)), which
-`shell/module/executor.sh` sources next to `module.sh`.
+install guard chain, write procedure and removal) and `install/sources.sh`
+(module sources and the catalog: source-file and index validation, name
+resolution across sources, the `tingle module source list|add|remove` bodies,
+`tingle module refresh` and install by name; see
+[module.md](module.md#sources-and-catalog)). The `shell/module/` scripts source
+the last two.
 `install/release_key.pub` holds the release public key. Owned by the `shell`
 agent. The zip and `tingle.json` contracts are in
 [tingle-release-zip.md](tingle-release-zip.md).
@@ -727,9 +732,9 @@ update` behaves as before.
 #### Write lock
 
 One lock serializes every write to an install root: `tingle update` and the
-module write paths (`tingle module install`, and later `remove`). It lives in
-`install/lock.sh`, so there is one copy of the protocol. The normative text is
-[the module spec](specs/module/install-guard.md#lock).
+module write paths (`tingle module install` and `remove`). It lives in
+`install/lock.sh`, so there is one copy of the protocol. See also
+[the module doc](module.md#lock).
 
 - **Path.** `<root>/.tingle-update.lock/`, the name `tingle update` has always
   used, so an already-released `tingle update` also serializes against module
@@ -755,9 +760,8 @@ module write paths (`tingle module install`, and later `remove`). It lives in
 - **Callers.** `install/update.sh` (busy text
   `installer.sh: another tingle operation on '<target>' is in progress (pid <pid> holds '<lock>'); nothing was changed`,
   then a line saying to remove the lock by hand when no tingle operation is
-  running) and `install/module.sh`, which `tingle module install`
-  ([#395](https://github.com/darthjee/tingle/issues/395)) calls through
-  `shell/module/executor.sh`.
+  running) and `install/module.sh`, which `tingle module install` and `remove`
+  call through `shell/module/executor.sh`.
 - **External tools.** `lock.sh` and `module.sh` call `mv`, `cp` and `rm`
   through `PATH`, never as absolute paths, so the shell test harness can
   inject failures and signals with `PATH` shims.
@@ -873,9 +877,11 @@ Env vars:
 
 ### Module trust model
 
-A module is code that the user chooses to run. The normative text is the
-[module spec](specs/module/README.md#trust-model) (*Trust model*, *Curation*
-and *Trust notices*); this section is the lasting summary.
+A module is code that the user chooses to run. The full model, including
+integrity, signing and curation, is in
+[module.md](module.md#trust-model); the user-facing text is in the
+[module guide](../guides/module.md#trust-a-module-runs-as-you). This section is
+the summary that code and docs must respect.
 
 - **Full trust.** Installing a module means trusting it completely. The hub
   `exec`s a module's entry point as the invoking user, with that user's
@@ -889,11 +895,15 @@ and *Trust notices*); this section is the lasting summary.
 - **Consequences.** Install a module only from a place you would trust to run
   a script on your machine. Whoever can write an install root's
   `commands/vendor/` and `vendor/` can run code as every user of that install,
-  so on a shared install those folders must be writable only by the users
-  trusted to install modules for everyone. tingle checks no signatures on
-  modules.
-- **Curation.** Only tingle's default source (not implemented yet) is curated,
-  and the promise is narrow: its modules are part of tingle, written and
+  and `sources/vendor/` and `sources/cache/` decide what gets downloaded, so on
+  a shared install those folders must be writable only by the users trusted to
+  install modules for everyone. tingle checks no signatures on modules.
+- **Sources.** Adding a source means trusting it to run code as the user: its
+  index picks both the zip URL and the `sha256`. A bare name offered by several
+  sources is refused, so an added source cannot silently replace a
+  default-source module.
+- **Curation.** Only tingle's default source is curated (it holds no modules
+  yet), and the promise is narrow: its modules are part of tingle, written and
   maintained by the tingle author, released with tingle and changed only
   through the repository's normal code review. They are not independently
   audited and run with the user's full permissions like any other module.
@@ -909,19 +919,17 @@ and *Trust notices*); this section is the lasting summary.
   - `tingle module install --path <dir>` prints it on **every** run, `--check`
     included, with `<dir>` sanitized. `module_install_main` in
     `install/module.sh` prints it.
-  - `tingle module source add`
-    ([#400](https://github.com/darthjee/tingle/issues/400)) will print it once,
-    when a source is added. Not implemented yet.
+  - `tingle module source add` prints it once, when a source is added.
+    `sources_add_main` in `install/sources.sh` prints it.
   - Installing from the default source, or from a source already added, prints
     no notice.
 - **Recorded origin.** The install writes the module's origin (`default`,
-  `<source name>` or `path`; only `path` exists for now) as the `source` field
-  of `vendor/<name>/.tingle-integrity.json`. That record is written by tingle,
+  `<source name>` or `path`) as the `source` field of
+  `vendor/<name>/.tingle-integrity.json`. That record is written by tingle,
   apart from the author-written `module.json`, so a module cannot forge its
-  origin; a `source` key in `module.json` is ignored. `tingle module list`
-  ([#396](https://github.com/darthjee/tingle/issues/396)) shows the recorded
-  origin. The record serves drift detection, not tamper resistance: whoever
-  can write `vendor/` can rewrite it too.
+  origin; a `source` key in `module.json` is ignored. `tingle module list` and
+  `show` print the recorded origin. The record serves drift detection, not
+  tamper resistance: whoever can write `vendor/` can rewrite it too.
 
 ### `completions/`
 

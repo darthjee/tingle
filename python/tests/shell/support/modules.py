@@ -331,7 +331,7 @@ RECORD_NAME = ".tingle-integrity.json"
 
 
 def integrity_record(folder: Path, source="path", version=None, zip_sha256=None) -> dict:
-    """Return the integrity record (README "Integrity record") that matches ``folder``.
+    """Return the integrity record (module.md "Integrity record") that matches ``folder``.
 
     ``format: 1``, the origin fields, then one entry per regular file (the
     record itself excluded, symlinks never followed) in ``LC_ALL=C`` order.

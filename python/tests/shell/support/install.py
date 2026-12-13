@@ -1,4 +1,4 @@
-"""Texts of ``tingle module install`` and ``remove`` ("Messages" of their specs) for the tests."""
+"""Texts of ``tingle module install`` and ``remove`` for the tests."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def installed_line(name: str = "hello", commands=None) -> str:
     return f"Installed {name} from path (commands: {', '.join(commands or [name])})\n"
 
 
-# Usage texts of ``tingle module`` (README "Usage errors and help"), as main.sh prints them.
+# Usage texts of ``tingle module`` (module.md "Usage errors and help"), as main.sh prints them.
 MODULE_PREFIX = "tingle module: "
 INSTALL_USAGE = [
     "usage: tingle module install [--check] [--replace [--force] [--prune-images]] <name>",
@@ -115,7 +115,7 @@ def module_usage_error(text: str) -> list[str]:
     return [MODULE_PREFIX + text, *MODULE_USAGE]
 
 
-# Usage texts of ``tingle module source`` (sources.md "Usage errors").
+# Usage texts of ``tingle module source`` (module.md "Usage errors and help").
 SOURCE_USAGE = [
     "usage: tingle module source list",
     "       tingle module source add <name> <url>",

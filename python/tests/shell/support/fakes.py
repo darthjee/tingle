@@ -21,7 +21,7 @@ MODES = ("spy", "rules", "replace")
 # Commands that no test may call by accident (no network, no real repository).
 GUARDED_COMMANDS = ("curl", "wget", "docker", "git")
 
-# The tools the module write procedure calls through ``PATH`` (install-guard
+# The tools the module write procedure calls through ``PATH`` (module.md
 # "Write procedure"): the only way a test injects a failure or an interruption
 # between two write steps.
 WRITE_TOOLS = ("mv", "cp", "rm")

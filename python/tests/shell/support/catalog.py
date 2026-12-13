@@ -31,8 +31,8 @@ from tests.shell.support.install import LOCK
 if TYPE_CHECKING:
     from tests.shell.support.root import ShellEnv
 
-# The options of the index fetch and of the zip download (catalog.md
-# "Fetch step contract", "Timeouts"), as the fake sees them.
+# The options of the index fetch and of the zip download (module.md
+# "Refresh and storage", "Fetch step contract"), as the fake sees them.
 INDEX_OPTIONS = [
     "-q",
     "-fsSL",

@@ -1,7 +1,7 @@
-"""``tingle module source list|add|remove`` (sources.md "`tingle module source`", #467).
+"""``tingle module source list|add|remove`` (module.md "tingle module source", #467).
 
-Every row of the sources.md edge-case table that applies to the three verbs,
-the trust notice of ``add``, the atomic write and the absence of any network
+The edge cases of the three verbs (module.md "Sources edge cases"), the trust
+notice of ``add``, the atomic write and the absence of any network
 call. Cache files (``sources/cache/<name>.json``) are hand-placed: only the
 catalog (#401) writes them. Every test runs on both lanes.
 """

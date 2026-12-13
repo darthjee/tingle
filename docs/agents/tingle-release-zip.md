@@ -51,8 +51,7 @@ contract as its authoritative spec.
     prints `release_cli.sh: refusing to package vendor paths:` and the paths.
     Nested `vendor` folders (for example `python/vendor/`) are not refused.
     The guard holds whether or not `vendor` or `sources` are in `INCLUDES`.
-    See the [Release guard](specs/module/README.md#release-guard) spec and
-    [#392](https://github.com/darthjee/tingle/issues/392).
+    See [Release guard](module.md#layout) in the module doc.
   - a tracked `sources/default.json`: the build generates that file (see
     below), so a tracked copy is refused and the generated one is the only
     one. It prints
@@ -90,7 +89,7 @@ contract as its authoritative spec.
   any other `MANIFEST` file. A tag holding a `/`, whitespace or a control
   character is refused before it is placed in the URL. A development checkout
   has no `sources/default.json`, which `tingle module` reports as a warning.
-  See [specs/module/sources.md → Release mechanism](specs/module/sources.md#release-mechanism).
+  See [module.md → Release mechanism](module.md#sources-and-catalog).
 - **`install/release_key.pub`**: the release public key, one OpenSSH
   `ssh-ed25519 ...` line, tracked in the repo and packaged in the zip under
   `install/` (already in `INCLUDES`). `install/bootstrap.sh` embeds the same

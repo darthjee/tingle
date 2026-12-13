@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # completion.sh - Bash completion handler for the `module` command (flow
-# verb protocol; docs/agents/specs/module/README.md, "Completion").
+# verb protocol; docs/agents/module.md, "Completion").
 #
 # Receives the raw argv from the subcommand onward, with the word currently
 # being typed last (possibly empty). Only the committed words (all but the

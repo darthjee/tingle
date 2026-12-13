@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # show.sh - The read-only implementation of `tingle module show`
-# (docs/agents/specs/module/README.md#tingle-module-show): everything tingle
+# (docs/agents/module.md#tingle-module-show): everything tingle
 # knows about one module, installed or not, without hashing or network access.
 #
 # Usage (called only by executor.sh, never by the user):

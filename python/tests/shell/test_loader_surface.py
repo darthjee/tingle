@@ -1,4 +1,4 @@
-"""Help, verbs, dispatch and ``resolve`` (loader.md "Tests"), and the integrity record.
+"""Help, verbs, dispatch and ``resolve`` (module.md "Loader"), and the integrity record.
 
 The byte-for-byte checks run the hub as it was before module support
 (``fixtures/tingle_before_modules``) on the same core maps as the hub under test.

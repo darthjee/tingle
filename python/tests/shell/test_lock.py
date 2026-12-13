@@ -1,6 +1,6 @@
 """The write lock shared by ``tingle update`` and the module commands (``install/lock.sh``).
 
-install-guard "Lock" (#386): one ``<root>/.tingle-update.lock/`` per install
+module.md "Lock" (#386): one ``<root>/.tingle-update.lock/`` per install
 root, an atomic ``mkdir`` with the owner's pid in ``pid``; a live holder is
 refused at once; a stale lock (no pid file, a pid that is not all digits, a
 dead pid) is cleared through an atomic rename to ``<lock>.stale.<pid>`` and

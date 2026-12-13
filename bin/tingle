@@ -56,7 +56,7 @@ find_command_index() {
     done
 }
 
-# Name checks (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# Name checks (docs/agents/module.md, "Naming"). ASCII only,
 # whatever the caller's locale. install/module.sh holds a byte-identical copy.
 module_name_is_valid() {
     local LC_ALL=C
@@ -121,7 +121,7 @@ if [ "${1:-}" = "--version" ]; then
     exit 0
 fi
 
-# The `path` rule for vendor commands (README, "The `path` rule").
+# The `path` rule for vendor commands (docs/agents/module.md, "The path rule").
 command_path_is_safe() {
     local module="$1" path="$2"
 
@@ -137,9 +137,10 @@ command_path_is_safe() {
     return 0
 }
 
-# Map reading contract (README, "Map reading contract"): one jq process per
-# map, NUL-terminated fields: "ok", then name, path, short_help, long_help
-# for each command. No output at all for a file that is not a valid map.
+# Map reading contract (docs/agents/module.md, "Map reading contract"): one jq
+# process per map, NUL-terminated fields: "ok", then name, path, short_help,
+# long_help for each command. No output at all for a file that is not a valid
+# map.
 # shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
 JQ_MAP_PROGRAM='
   def isctl: . < 32 or (. >= 127 and . < 160);
@@ -163,7 +164,7 @@ JQ_MAP_PROGRAM='
 
 read_command_map() {
     local _nul
-    # A raw NUL byte: refuse the file whatever the jq version (deviation 22).
+    # A raw NUL byte: refuse the file whatever the jq version.
     if IFS= read -r -d '' _nul < "$1"; then
         return 0
     fi

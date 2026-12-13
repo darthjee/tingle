@@ -1,4 +1,4 @@
-"""Completion of ``tingle module`` (README "Completion"; ``shell/module/completion.sh``).
+"""Completion of ``tingle module`` (module.md "Completion"; ``shell/module/completion.sh``).
 
 Called as ``main.sh complete <words...> <cur>``: only the committed words
 (all but the last) are inspected, and the exit status is always 0. ``check``,

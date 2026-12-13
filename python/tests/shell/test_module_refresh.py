@@ -1,4 +1,4 @@
-"""``tingle module refresh [<source>]`` (catalog.md "Catalog", "Refresh tests", #401).
+"""``tingle module refresh [<source>]`` (module.md "Refresh and storage", #401).
 
 The fake ``curl`` (``support/catalog.py``) stands in for the sources: no
 network and no test hook in tingle's code. Every index is validated with

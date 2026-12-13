@@ -1,4 +1,4 @@
-"""Bash completion (loader.md "Tests", Completion): ``tingle.sh`` asks the hub for names."""
+"""Bash completion (module.md "Completion asks the hub"): ``tingle.sh`` asks the hub for names."""
 
 import pytest
 

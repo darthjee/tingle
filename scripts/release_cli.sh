@@ -27,7 +27,7 @@
 # python/requirements-dev.txt, and any .gitkeep, plus two generated files:
 # - VERSION, at the zip root, holding the plain tag (one line);
 # - sources/default.json, the default module source pinned to the tag
-#   (docs/agents/specs/module/sources.md, "Default source"), one line:
+#   (docs/agents/module.md, "Default source"), one line:
 #   { "format": 1, "url": "https://raw.githubusercontent.com/darthjee/tingle/<tag>/sources/index/default.json" }
 #   It is never tracked (git-ignored); sources/index/default.json is, and
 #   ships through INCLUDES.

@@ -1,4 +1,4 @@
-"""``tingle module check`` (README "tingle module check"; ``shell/module/check.sh``).
+"""``tingle module check`` (module.md "tingle module check"; ``shell/module/check.sh``).
 
 - ``ok``, ``drifted`` (changed, missing; extras as information only), no record
   and corrupt record, each with its exact output and exit status.

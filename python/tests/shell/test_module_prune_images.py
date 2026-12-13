@@ -2,7 +2,7 @@
 
 No test needs a real Docker daemon: ``docker`` is a scripted shim (``fake_docker``)
 that logs every call, so each test asserts the exact calls. The selection
-algorithm is module-remove.md "Pruning images": a candidate is kept when it is
+algorithm is module.md "Image pruning": a candidate is kept when it is
 not present, a core image, still declared by the new version, used by another
 installed module, or in use by a container; everything else is removed with a
 plain ``docker image rm -- <ref>``.

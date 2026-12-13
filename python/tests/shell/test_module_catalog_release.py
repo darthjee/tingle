@@ -1,4 +1,4 @@
-"""The catalog cache across releases (catalog.md "Layout", "Tests", #401).
+"""The catalog cache across releases (module.md "Version control", "Updater interaction", #401).
 
 - ``.gitignore`` holds ``/sources/cache/``.
 - A cache written by a real ``tingle module refresh`` survives ``tingle

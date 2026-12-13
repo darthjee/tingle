@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # module.sh - Sourced helper library holding the guard chain and the write
-# procedure of `tingle module` (docs/agents/specs/module/install-guard.md).
-# Every `tingle module` subcommand sources it; install/installer.sh does not.
+# procedure of `tingle module` (docs/agents/module.md, "Install guard chain").
+# `tingle module` install, remove, list, check and show source it; source,
+# refresh, completion and install/installer.sh do not.
 #
 # This file only defines functions and a few empty globals: it sets no shell
 # options and runs nothing when sourced, apart from sourcing its own
@@ -45,9 +46,9 @@
 #     MODULE_CLEANUP_PATHS. Exits 0 or 1, never 2.
 #
 #   module_remove_main <install_root> <name>
-#     Orchestrates `tingle module remove` (module-remove.md): the name check,
-#     the install root's writability (outside the lock), then the lock, the
-#     recovery step, the writability of vendor/ and commands/vendor/, the
+#     Orchestrates `tingle module remove` (module.md, "Removal"): the name
+#     check, the install root's writability (outside the lock), then the lock,
+#     the recovery step, the writability of vendor/ and commands/vendor/, the
 #     lookup of the two halves, the drift guard (a missing, corrupt or
 #     unsafe record, or a symlinked folder, does not need MODULE_FORCE) and
 #     the removal order: delete the map, rename vendor/<name> to
@@ -95,16 +96,16 @@
 #     process per batch of files.
 #
 #   read_command_map <file>
-#     The map reader (README "Map reading contract"): NUL-terminated fields,
+#     The map reader (module.md, "Map reading contract"): NUL-terminated fields,
 #     "ok" then name, path, short_help, long_help per command; nothing at
 #     all for a file that is not a valid command map.
 #
 #   module_plan_prune <install_root> <name> <declared...> --
 #   [<keep_refs...>], module_prune_images
-#     The image pruning of --prune-images (module-remove.md): decide which
-#     declared images to remove (docker preflight, then the keep rules: not
-#     present, core image, still declared by the new version, used by another
-#     module, in use by a container; nothing is deleted) into
+#     The image pruning of --prune-images (module.md, "Image pruning"): decide
+#     which declared images to remove (docker preflight, then the keep rules:
+#     not present, core image, still declared by the new version, used by
+#     another module, in use by a container; nothing is deleted) into
 #     MODULE_PRUNE_REFS, and delete them with `docker image rm`. They use the
 #     docker CLI, and only when there is a candidate image. The "images" key
 #     of a module.json is read by docker_read_images, and the preflight, the
@@ -112,7 +113,7 @@
 #
 #   module_name_is_valid <name>, command_name_is_valid <name>,
 #   command_path_is_safe <module> <path>
-#     The name and path checks (README "Naming", "The `path` rule").
+#     The name and path checks (module.md, "Naming", "The path rule").
 #
 
 # shellcheck source=SCRIPTDIR/manifest.sh
@@ -189,7 +190,7 @@ MODULE_CREATED_DIRS=()
 MODULE_TMP=""
 MODULE_OLD_VERSION=""
 
-# Name checks (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# Name checks (docs/agents/module.md, "Naming"). ASCII only,
 # whatever the caller's locale. bin/tingle holds a byte-identical copy.
 module_name_is_valid() {
     local LC_ALL=C
@@ -208,7 +209,7 @@ command_name_is_valid() {
     return 0
 }
 
-# The `path` rule for vendor commands (README, "The `path` rule").
+# The `path` rule for vendor commands (module.md, "The path rule").
 command_path_is_safe() {
     local module="$1" path="$2"
 
@@ -224,7 +225,7 @@ command_path_is_safe() {
     return 0
 }
 
-# Map reading contract (README, "Map reading contract"): one jq process per
+# Map reading contract (module.md, "Map reading contract"): one jq process per
 # map, NUL-terminated fields: "ok", then name, path, short_help, long_help
 # for each command. No output at all for a file that is not a valid map.
 # shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
@@ -250,7 +251,7 @@ JQ_MAP_PROGRAM='
 
 read_command_map() {
     local _nul
-    # A raw NUL byte: refuse the file whatever the jq version (deviation 22).
+    # A raw NUL byte: refuse the file whatever the jq version.
     if IFS= read -r -d '' _nul < "$1"; then
         return 0
     fi
@@ -259,8 +260,8 @@ read_command_map() {
 
 # module_sanitize <text>
 # Prints <text> with every control character (C0, DEL, and C1 in its UTF-8
-# encoding) replaced with "?", whatever the locale (README "Untrusted text on
-# the terminal").
+# encoding) replaced with "?", whatever the locale (module.md, "Untrusted
+# text").
 module_sanitize() {
     local LC_ALL=C text="$1" c1=$'\xc2[\x80-\x9f]'
     text="${text//$c1/?}"
@@ -626,7 +627,7 @@ module_check_names() {
 }
 
 # module_check_expected_name
-# Install by name (catalog.md "Fetch step contract"): when
+# Install by name (module.md, "Fetch step contract"): when
 # MODULE_EXPECTED_NAME is set, module.json's name (MODULE_NAME, read by
 # module_check_names) must equal it, so a source cannot install something
 # under another name. Runs before the recovery step: nothing is written.
@@ -902,7 +903,7 @@ module_check_vendor_writable() {
 
 # module_set_paths <install_root> <name>
 # Sets the paths of the module <name>: its folder and map, and its four
-# staging entries (README "Layout").
+# staging entries (module.md, "Layout").
 module_set_paths() {
     local root="$1" name="$2"
     MODULE_P_FOLDER="$root/vendor/$name"
@@ -1152,7 +1153,7 @@ module_write() {
 }
 
 # module_rollback
-# Undoes a failed or interrupted module_write, by MODULE_PHASE (install-guard
+# Undoes a failed or interrupted module_write, by MODULE_PHASE (module.md,
 # "Failed write and rollback"), with INT and TERM ignored. Prints the
 # refusal: "<what failed>; nothing was changed", or, when the rollback itself
 # fails, what was left behind.
@@ -1407,7 +1408,7 @@ module_old_version() {
 }
 
 # module_success_line <installed|would>
-# Prints the success line of module-install.md ("Installed ...",
+# Prints the success line of module.md, "Write procedure" ("Installed ...",
 # "Replaced ..."), or its "Would install ..."/"Would replace ..." form.
 module_success_line() {
     local mode="$1" cmds="" name origin="${MODULE_ORIGIN:-path}" new
@@ -1474,7 +1475,7 @@ module_take_lock() {
 }
 
 # --- Image pruning (--prune-images) ------------------------------------------
-# Selection algorithm of docs/agents/specs/module/module-remove.md: these
+# Selection algorithm of docs/agents/module.md, "Image pruning": these
 # functions only read and decide; module_prune_images is the only one that
 # deletes, and only what module_plan_prune left in MODULE_PRUNE_REFS.
 
@@ -1860,7 +1861,7 @@ module_remove_commands() {
 }
 
 # module_remove_success_line <removed|would>
-# Prints the success line of module-remove.md ("Removed <name> (commands:
+# Prints the success line of module.md, "Removal" ("Removed <name> (commands:
 # <cmds>)", "Removed orphan map for <name>", "Removed orphan folder
 # vendor/<name>/"), or its "Would remove ..." form.
 module_remove_success_line() {

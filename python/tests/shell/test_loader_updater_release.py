@@ -1,4 +1,4 @@
-"""Updater and release tests (README "Updater and release tests"): modules stay outside.
+"""Updater and release tests (module.md "Updater interaction"): modules stay outside.
 
 - ``tingle update`` on a real install (``installed_root``) with a hand-placed
   module: the module survives, no local edit is reported, nothing under

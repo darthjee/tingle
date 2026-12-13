@@ -1,10 +1,10 @@
-"""``tingle module list`` (module-list.md "Tests"; ``shell/module/list.sh``).
+"""``tingle module list`` (module.md "tingle module list"; ``shell/module/list.sh``).
 
 - One block per module (header, aligned commands, then its ``!``/``→``
   findings), sorted with ``LC_ALL=C``; ``no modules installed`` first when no
   block is printed; ``Other findings:`` only when it has entries.
-- Every finding of the spec's table, except "Index changed for an installed
-  version" (deferred to #401), each with its remedy.
+- Every finding of the module.md table, each with its remedy. A version
+  republished with another zip hash is not a finding (known gap, #484).
 - Skipped maps reuse the loader's reason byte for byte; the remedy table is
   keyed by every reason prefix the loader emits.
 - ``list`` is read-only: no write, no lock, no ``sources/cache/`` read.

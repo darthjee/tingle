@@ -1,4 +1,4 @@
-"""``tingle module remove`` (module-remove.md; install-guard "Recovery step", "Lock").
+"""``tingle module remove`` (module.md "Removal", "Recovery step", "Lock").
 
 ``module_remove_main`` is driven through ``call_fn`` with the request globals
 set after sourcing, and the whole command through ``run_tingle``. Failures of
