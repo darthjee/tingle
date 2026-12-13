@@ -617,20 +617,55 @@ def test_git_up_to_date_is_pruned(checkout, docker):
     assert image_lines(result.stdout) == [removed(f"{CORE}:1.0.0")]
 
 
-@pytest.mark.parametrize("behind", [False, True], ids=["up-to-date", "behind"])
-def test_git_check_only_lists(checkout, docker, behind):
-    """The current core tag counts as the installed one; nothing is pulled or removed."""
-    if behind:
-        checkout.advance()
+def test_git_check_of_an_up_to_date_checkout_only_lists(checkout, docker):
+    """The current core tag counts as the installed one; nothing is removed."""
     docker.add_tag(CORE, "1.0.0")
     docker.add_tag(CORE, INSTALLED)
 
     result = checkout.update("--check", FLAG)
 
     assert result.code == 0, result.stderr
-    assert ("1 commit(s) behind" in result.stdout) is behind
+    assert "tingle is already up to date" in result.stdout
     assert image_lines(result.stdout) == [would_remove(f"{CORE}:1.0.0")]
+    assert docker.removals() == []
+
+
+def working_tree(folder):
+    """Return ``tree_state`` of ``folder`` without ``.git``, which the fetch writes to."""
+    return {
+        name: state for name, state in tree_state(folder).items() if name.split("/")[0] != ".git"
+    }
+
+
+def test_git_check_behind_assumes_the_upstream_core_tag(checkout, docker):
+    """It lists what the real run would remove; nothing is pulled or removed."""
+    checkout.advance()
+    docker.add_tag(CORE, INSTALLED)
+    docker.add_tag(CORE, TARGET)
+    before = working_tree(checkout.path)
+
+    result = checkout.update("--check", FLAG)
+
+    assert result.code == 0, result.stderr
+    assert "1 commit(s) behind" in result.stdout
+    assert image_lines(result.stdout) == [would_remove(f"{CORE}:{INSTALLED}")]
     assert checkout.core_tag() == INSTALLED
+    assert working_tree(checkout.path) == before
+    assert docker.removals() == []
+
+
+def test_git_check_falls_back_to_the_current_core_tag(checkout, docker):
+    """The upstream's ``shell/linux/VERSION`` cannot be read."""
+    (checkout.upstream / "shell" / "linux" / "VERSION").unlink()
+    checkout.commit()
+    docker.add_tag(CORE, INSTALLED)
+    docker.add_tag(CORE, TARGET)
+
+    result = checkout.update("--check", FLAG)
+
+    assert result.code == 0, result.stderr
+    assert "1 commit(s) behind" in result.stdout
+    assert image_lines(result.stdout) == [would_remove(f"{CORE}:{TARGET}")]
     assert docker.removals() == []
 
 

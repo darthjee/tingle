@@ -97,7 +97,10 @@
 #      (with --prune-images, <folder>/shell/update/after_pull.sh, which runs
 #      it and then removes the old core images). With --prune-images the "up
 #      to date" and --check exits above also remove (--check: list) the old
-#      core images, the installed tag being shell/linux/VERSION.
+#      core images. The installed tag is shell/linux/VERSION, except under
+#      --check on a branch that is behind: there it is the upstream's
+#      shell/linux/VERSION (the one the pull would bring), read from the
+#      fetched objects, or the current file when that cannot be read.
 #      Steps 2-6 below do not apply to a git checkout.
 #      Web install: require curl, unzip, jq and ssh-keygen, validate the
 #      pin, require a tingle.json passing tingle_json_check (with a valid
@@ -321,7 +324,7 @@ prune_core_images() {
 # always runs as `git -C "$TINGLE_FOLDER"`; the script never cd's. There is
 # no confirmation prompt here, and TINGLE_ASSUME_YES is ignored.
 git_update() {
-    local branch upstream behind ahead sha
+    local branch upstream behind ahead sha target_tag
 
     if [ -n "$PIN" ]; then
         echo "tingle update: $TINGLE_FOLDER is a git checkout; version pins" \
@@ -386,7 +389,11 @@ git_update() {
     if [ "$CHECK" -eq 1 ]; then
         echo "$branch: $behind commit(s) behind, $ahead ahead of $upstream"
         if [ "$PRUNE" -eq 1 ]; then
-            prune_core_images 1
+            # The real run prunes after the pull, so the upstream's tag counts
+            # as the installed one. Empty falls back to the current file.
+            target_tag="$(git -C "$TINGLE_FOLDER" show \
+                '@{u}:shell/linux/VERSION' 2>/dev/null)" || target_tag=""
+            prune_core_images 1 "$target_tag"
         fi
         exit 0
     fi
