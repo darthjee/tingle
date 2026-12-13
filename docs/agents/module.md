@@ -114,9 +114,10 @@ A module may declare `min_tingle_version` in `module.json`.
   only; no key means compatible with every version that can load modules.
 - The installed version is `<root>/tingle.json` `version`, compared per
   component as integers (in `jq`, which works on 1.6).
-- When the installed version is unknown (`"unknown"`, or a missing,
-  unreadable or corrupt `tingle.json`, as in a git checkout), the check is
-  skipped with a warning.
+- The installed version is unknown when `tingle.json` is missing (a git
+  checkout), symlinked, unreadable or corrupt, or its `version` is missing or
+  not a plain `X.Y.Z` (`"unknown"` included). The check is then skipped with a
+  warning.
 - The install guard chain refuses a higher minimum or an invalid value, under
   `--check` too; a refused `--replace` leaves the installed module in place.
   The loader never reads the key, `list` reports a problem with exit 0, `show`
@@ -746,7 +747,7 @@ Refusals are `tingle module install: <what>` and write nothing. `--force` or
 | 2 | `module.json` is a regular file (not a symlink) holding an object with a string `name` that is a valid, not reserved module name. |
 | — | Install by name: that name equals `MODULE_EXPECTED_NAME`. |
 | recovery | The [recovery step](#recovery-step). |
-| 2a | `min_tingle_version` is valid and satisfied (warning when tingle's version is unknown). |
+| 2a | `min_tingle_version` is valid and satisfied; a warning when tingle's version is unknown (see [Compatibility](#compatibility)). |
 | 2b | `version` and `description`, when present, are strings. |
 | 3 | The module name is not a core command or hub verb (core names derived from `commands/*.json`; an unreadable core map refuses). |
 | 4 | Installed state: a symlinked half is refused even with `--replace`; an installed module, orphan map or orphan folder is refused without `--replace`. |

@@ -86,7 +86,7 @@ How to read it:
 | `README.md` | Surface alternatives | drop (rejected alternatives) | dropped |
 | `README.md` | Trust model | `docs/guides/module.md#trust-a-module-runs-as-you` | added |
 | `README.md` | Trust model | `docs/agents/module.md#trust-model` | added |
-| `README.md` | Trust model | `docs/agents/architecture.md#module-trust-model` | pending |
+| `README.md` | Trust model | `docs/agents/architecture.md#module-trust-model` | added |
 | `README.md` | Integrity | `docs/guides/module.md#install-by-name` | covered |
 | `README.md` | Integrity | `docs/agents/module.md#trust-model` | added |
 | `README.md` | Signing | `docs/guides/module.md#trust-a-module-runs-as-you` | added |
