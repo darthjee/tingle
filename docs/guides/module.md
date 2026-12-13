@@ -784,6 +784,13 @@ contents of anything. Each problem comes with a suggested fix for you to run.
 It does not compare the installed files with what was installed either: for
 that, use [`tingle module check`](#tingle-module-check).
 
+For a module installed from a source, `list` also compares the zip hash tingle
+recorded at install with the one in the local [catalog](#the-catalog) (see
+[A republished zip](#a-republished-zip)). It only reads the catalog, without
+using the network, so the result reflects your last
+[`tingle module refresh`](#tingle-module-refresh). A catalog file that cannot
+be read may be reported by a warning on stderr; the exit status stays 0.
+
 ### Example output
 
 ```
@@ -837,6 +844,7 @@ listed module appears in its block; the others appear under
 | `invalid module.json: <reason>` | The module's `module.json` was edited by hand and is no longer valid. The reason is one of `not valid JSON`, `not an object`, `version is not a string` or `description is not a string`. The module's commands still work. | `tingle module install --replace --force --path <dir>` |
 | `missing integrity record: vendor/foo/.tingle-integrity.json` | The file in which tingle records what it installed is missing. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
 | `corrupt integrity record: vendor/foo/.tingle-integrity.json` | That record cannot be read. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
+| `index changed for installed version 1.0.0: default lists sha256 …` | The source now lists the version you have installed with a different zip: the zip was republished, by mistake or because the source was tampered with. See [A republished zip](#a-republished-zip). | `check with the source, then tingle module install --replace --force foo` |
 | `requires newer tingle: 1.1.0 (installed: 1.0.0)` | The module needs a newer tingle than the one installed (for example after tingle was downgraded). | `tingle update, or install an older version of the module` |
 | `invalid min_tingle_version: "v1"` | The minimum tingle version the module asks for is not a version number like `1.2.3`. | `replace the module with a fixed one (tingle module install --replace --force --path <dir>)` |
 
@@ -873,6 +881,28 @@ About the suggested fixes:
   [Install by name](#install-by-name)). If the name is offered by several
   sources, use `<source>/<name>` with the module's origin, such as
   `tingle module install --replace --force team/foo`.
+
+#### A republished zip
+
+```
+foo  1.0.0  (default)
+  foo-run   run things.
+  ! index changed for installed version 1.0.0: default lists sha256 9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9f
+    → check with the source, then tingle module install --replace --force foo
+```
+
+A published version is expected to keep the same zip, so this finding deserves
+attention. **Do not reinstall before checking:** replacing the module installs
+the new zip, and a module [runs as you](#trust-a-module-runs-as-you). Ask the
+source's maintainer whether the new zip is legitimate, and only then run the
+suggested command. Until then, the installed copy stays as it was.
+
+The finding appears only when the source the module came from, in the catalog
+of your last refresh, lists the **same version** with another `sha256`. A newer
+(or older) version in the catalog is not reported, and neither is another
+source's module of the same name. Nothing is compared for a module installed
+from a folder, when there is no local catalog for its source, or when you have
+removed that source.
 
 ### Exit status
 
@@ -963,7 +993,7 @@ foo
   catalog (default):
     version: 1.2.0
     url: https://example.com/modules/foo-1.2.0.zip
-    sha256: 9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9
+    sha256: 4f2c0d9a7b1e5c3a8d6f0b2e4a9c7d1f3b5e8a0c2d4f6b8a1c3e5d7f9b0a2c4e
 ```
 
 Here `foo` was installed from the default source at version 1.2.0 while its
@@ -1000,7 +1030,11 @@ baz
 The catalog is what [`tingle module refresh`](#tingle-module-refresh)
 fetched. `show` only reads it: it never fetches or refreshes it. Each catalog
 entry shows the `version`, `url` and `sha256` the source's index lists for
-the module. Catalog lines are information, not findings.
+the module. Catalog lines are information, not findings. However, when the
+origin's entry lists the installed version with a `sha256` other than the
+installed `zip sha256`, `show` also reports the
+`index changed for installed version` finding above the catalog part, as `list`
+does (see [A republished zip](#a-republished-zip)).
 
 | Case | What `show` prints |
 |---|---|
@@ -1630,6 +1664,9 @@ HTTPS address, and give that address to your users for
 - Make each `url` point to content that never changes, and publish a new version
   under a new address. tingle does not detect a mutable address: when its
   content changes, installs fail on the hash.
+- Do not change the `sha256` of a version you already published: users who
+  installed it get an
+  [`index changed for installed version`](#a-republished-zip) finding.
 - In the zip, put the module at the top level or in one single folder, with no
   symlink, absolute path, `..` component or backslash.
 
