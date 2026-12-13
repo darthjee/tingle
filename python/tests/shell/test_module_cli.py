@@ -192,6 +192,21 @@ def test_unknown_option(usage_error, option):
     )
 
 
+@pytest.mark.parametrize(
+    ("args", "word"),
+    [
+        pytest.param(["-x"], "-x", id="alone"),
+        pytest.param(["-h"], "-h", id="no-short-help"),
+        pytest.param(["-x", "hello"], "-x", id="before-a-name"),
+        pytest.param(["hello", "-x"], "-x", id="after-a-name"),
+        pytest.param(["--path", "d", "-x"], "-x", id="after-path"),
+    ],
+)
+def test_unknown_short_option(usage_error, args, word):
+    """A single-dash word before ``--`` is an unknown option, not a module name."""
+    usage_error(["install", *args], install_usage_error(f"unknown option '{word}'"))
+
+
 def test_unknown_option_wins_over_a_later_error(usage_error):
     """Options are parsed left to right: the first bad word is reported."""
     usage_error(["install", "--zz", "a", "b"], install_usage_error("unknown option '--zz'"))
@@ -242,7 +257,8 @@ def test_pinning_is_not_supported_yet(usage_error, target):
     ("args", "shown"),
     [
         pytest.param(["Hello"], "Hello", id="uppercase"),
-        pytest.param(["-x"], "-x", id="short-flag"),
+        pytest.param(["-"], "-", id="lone-dash"),
+        pytest.param(["--", "-x"], "-x", id="short-flag-after-double-dash"),
         pytest.param(["--", "--help"], "--help", id="help-after-double-dash"),
         pytest.param(["--", "--x"], "--x", id="dash-after-double-dash"),
         pytest.param([""], "", id="empty"),
@@ -457,6 +473,7 @@ def test_module_help(tingle_env, run_tingle, marker, args):
     [
         pytest.param(["--help"], id="alone"),
         pytest.param(["--bogus", "--help"], id="after-an-unknown-option"),
+        pytest.param(["-x", "--help"], id="after-an-unknown-short-option"),
         pytest.param(["--help", "--bogus"], id="before-an-unknown-option"),
         pytest.param(["--path", "--help"], id="missing-dir"),
         pytest.param(["--check", "--replace", "--force", "--help"], id="after-flags"),

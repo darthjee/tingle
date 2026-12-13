@@ -348,7 +348,7 @@ run_install() {
                     shift
                     continue
                     ;;
-                --*)
+                -?*)
                     install_error "unknown option '$arg'"
                     ;;
             esac

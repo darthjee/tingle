@@ -53,10 +53,7 @@ with `tingle install`). No other step is needed.
 request it understands but refuses exits 1. Running `tingle module` with no
 subcommand (`tingle module: missing subcommand`) or with an unknown one
 (`tingle module: unknown subcommand '<x>'`) is a usage error. Every
-subcommand accepts `--help` (`check` and `show` also accept `-h`). One
-exception to the rule: `install` reads a lone word with a single dash, such as
-`-x` or `-h`, as a module name, and refuses it with
-`invalid module name '-x'` (exit 1).
+subcommand accepts `--help` (`check` and `show` also accept `-h`).
 
 **TAB completion.** With bash completion enabled, TAB completes the
 subcommands; the options of `install` (`--force` and `--prune-images` only
@@ -165,6 +162,17 @@ A bare argument is always a module name, never a folder: what gets installed
 never depends on the current directory. Options may come before or after the
 argument, and `--` ends option parsing. There are no short forms.
 `tingle module install --help` prints the usage and the options.
+
+Before `--`, any other word that starts with a dash and has at least one more
+character (for example `-x` or `-h`) is an unknown option. It is a usage error
+(exit 2), followed by the usage lines:
+
+```
+tingle module install: unknown option '-x'
+```
+
+`install` has no `-h`: only `check` and `show` accept it. A word after `--` is
+always a name, never an option.
 
 `<dir>` must be a **directory**. A zip file is refused; unzip it first and
 pass the folder:
@@ -735,11 +743,11 @@ typed it:
 | `sha256sum or shasum is required; install one and retry` | Install one of them. |
 | `could not create a temporary folder; nothing was changed` | Check that `TMPDIR` (or `/tmp`) exists and is writable. |
 
-A URL (`direct URLs are not supported; …`) and a version pin
-(`pinning is not supported yet`) are usage errors and exit 2 (see
-[Usage](#usage)). A catalog file that cannot be read is skipped with a
-warning, and the other sources are still used. It still counts as a catalog,
-so it does not trigger the automatic first refresh:
+A URL (`direct URLs are not supported; …`), a version pin
+(`pinning is not supported yet`) and an unknown option (`unknown option '<x>'`)
+are usage errors and exit 2 (see [Usage](#usage)). A catalog file that cannot
+be read is skipped with a warning, and the other sources are still used. It
+still counts as a catalog, so it does not trigger the automatic first refresh:
 
 ```
 tingle module: warning: ignoring the cached index of source 'team' (not valid JSON); run 'tingle module refresh team'
