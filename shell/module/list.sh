@@ -13,21 +13,28 @@
 #     only source of both: list.sh never parses a command map.
 #   - the names of the entries of commands/vendor/ and vendor/ (dot-entries
 #     included), each tested with -L before -d or -f;
-#   - vendor/<name>/.tingle-integrity.json (origin, version, record shape),
-#     one jq per record, never through a symlink.
+#   - vendor/<name>/.tingle-integrity.json (origin, version, zip hash, record
+#     shape), one jq per record, never through a symlink;
+#   - only when a module has a source origin and a recorded zip hash, the
+#     sources files (sources/default.json, sources/vendor/*.json) and the
+#     local catalog sources/cache/*.json, through catalog_read and
+#     sources_resolve. It never calls catalog_lookup or catalog_refresh (the
+#     lookup refreshes when there is no catalog), and never curl.
 #
 # Output: one block per module on stdout, sorted by name with LC_ALL=C, then
 # an "Other findings:" section when there is any; "no modules installed"
 # first when no block is printed. Every untrusted string goes through
 # module_sanitize. It takes no lock, recovers nothing and writes nothing.
+# stderr may carry catalog_read's warnings (a corrupt cached index, a missing
+# or invalid default source, an ignored vendor source).
 #
 # Exit status: 0 for every listing, with or without findings; 1 when
 # `commands --status` fails ("tingle module list: cannot read the loader
 # status" on stderr, nothing on stdout).
 #
-# Dependencies: <tingle root>/install/module.sh (and what it sources),
-# report.sh in the same directory (the readers and the findings, shared with
-# show.sh), <tingle root>/bin/tingle, jq.
+# Dependencies: <tingle root>/install/module.sh and install/sources.sh (and
+# what they source), report.sh in the same directory (the readers and the
+# findings, shared with show.sh), <tingle root>/bin/tingle, jq.
 #
 # No `set -euo pipefail` here, on purpose: install/module.sh is written to
 # run with the caller's shell options unset, as for executor.sh. Bash 3.2
@@ -39,6 +46,8 @@ TINGLE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 
 # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
 . "$TINGLE_ROOT/install/module.sh"
+# shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
+. "$TINGLE_ROOT/install/sources.sh"
 
 LC_ALL=C
 export LC_ALL

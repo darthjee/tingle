@@ -3,11 +3,12 @@
 - One block per module (header, aligned commands, then its ``!``/``→``
   findings), sorted with ``LC_ALL=C``; ``no modules installed`` first when no
   block is printed; ``Other findings:`` only when it has entries.
-- Every finding of the module.md table, each with its remedy. A version
-  republished with another zip hash is not a finding (known gap, #484).
+- Every finding of the module.md table, each with its remedy, including a
+  version republished in the origin source's cached index with another zip hash.
 - Skipped maps reuse the loader's reason byte for byte; the remedy table is
   keyed by every reason prefix the loader emits.
-- ``list`` is read-only: no write, no lock, no ``sources/cache/`` read.
+- ``list`` reads the local catalog only for a module with a source origin and a
+  recorded zip hash. It never fetches, refreshes, locks or writes.
 """
 
 import json
@@ -17,6 +18,7 @@ import shutil
 
 import pytest
 
+from tests.shell.support.catalog import entry, write_catalog, write_source
 from tests.shell.support.install import CONTROL_RE, LOCK
 from tests.shell.support.modules import (
     RECORD_NAME,
@@ -29,6 +31,8 @@ from tests.shell.support.modules import (
 EMPTY = "no modules installed"
 UNMANAGED = "tingle cannot manage this name; remove it by hand"
 REPLACE_PATH = "tingle module install --replace --force --path <dir>"
+ZIP = "ab" * 32
+OTHER_SHA = "ef" * 32
 
 
 def finding(text, remedy, indent="  "):
@@ -41,12 +45,33 @@ def other(*lines):
     return ["", "Other findings:", *lines]
 
 
+def index_changed(sha=OTHER_SHA, name="foo", version="1.0.0", source="default"):
+    """Return the finding of a ``version`` that ``source`` now lists with ``sha``."""
+    return finding(
+        f"index changed for installed version {version}: {source} lists sha256 {sha}",
+        f"check with the source, then tingle module install --replace --force {name}",
+    )
+
+
+def catalog_entry(name="foo", sha=OTHER_SHA, version="1.0.0"):
+    """Return the index entry of ``name``."""
+    return entry(name, f"https://catalog.test/{name}.zip", sha, version)
+
+
+def cache_warning(reason, source="default"):
+    """Return the stderr line of an ignored cached index."""
+    return (
+        f"tingle module: warning: ignoring the cached index of source '{source}' "
+        f"({reason}); run 'tingle module refresh {source}'\n"
+    )
+
+
 @pytest.fixture
-def listing(tingle_env, run_tingle):
+def listing(tingle_env, run_tingle, calls):
     """Return ``listing(env=None) -> list[str]``: run ``tingle module list`` and check it.
 
     Exit 0, nothing written under the root or outside it, no lock, nothing
-    left in ``TMPDIR``, and no control character on stdout. Returns the stdout
+    left in ``TMPDIR``, no ``curl`` call, and no control character on stdout. Returns the stdout
     lines; the ``Result`` is kept as ``listing.result``.
     """
 
@@ -62,6 +87,7 @@ def listing(tingle_env, run_tingle):
         assert not (tingle_env.root / LOCK).exists() or (tingle_env.root / LOCK) in held
         assert list(tingle_env.tmpdir.iterdir()) == []
         assert not CONTROL_RE.search(result.stdout)
+        assert calls("curl") == []
         _listing.result = result
         return result.stdout.splitlines()
 
@@ -72,14 +98,15 @@ def listing(tingle_env, run_tingle):
 
 @pytest.fixture
 def module(make_module):
-    """Return ``module(name, commands=None, source="path", version=None, **options)``.
+    """Return ``module(name, commands=None, source="path", version=None, ...)``.
 
-    A module with a matching integrity record (origin ``path`` by default).
+    A module with a matching integrity record (origin ``path`` by default,
+    ``zip_sha256`` null unless given). Other options go to ``make_module``.
     """
 
-    def _module(name, commands=None, source="path", version=None, **options):
+    def _module(name, commands=None, source="path", version=None, zip_sha256=None, **options):
         made = make_module(name, commands, **options)
-        write_record(made.folder, source=source, version=version)
+        write_record(made.folder, source=source, version=version, zip_sha256=zip_sha256)
         return made
 
     return _module
@@ -640,17 +667,180 @@ def test_symlinked_record_is_corrupt(listing, tingle_env, make_module):
     assert f"corrupt integrity record: vendor/foo/{RECORD_NAME}" in listing.result.stdout
 
 
-def test_sources_cache_is_never_read(listing, tingle_env, module, counting_jq, request):
-    request.getfixturevalue("non_root")
-    module("foo", source="main", version="1.0.0")
-    cache = tingle_env.root / "sources" / "cache"
-    cache.mkdir(parents=True)
-    (cache / "main.json").write_text("{}")
-    (cache / "main.json").chmod(0o000)
+# --- The cached index of the origin source ------------------------------------------------------------
+
+FOO_BLOCK = ["foo  1.0.0  (default)", "  foo  foo from foo"]
+
+
+@pytest.fixture
+def from_source(module):
+    """Return ``from_source(name="foo", **options)``: version 1.0.0 installed from ``default``."""
+
+    def _from_source(name="foo", **options):
+        request = {"source": "default", "version": "1.0.0", "zip_sha256": ZIP, **options}
+        return module(name, **request)
+
+    return _from_source
+
+
+def test_the_same_hash_in_the_index_is_no_finding(listing, tingle_env, from_source):
+    from_source()
+    write_catalog(tingle_env.root, "default", catalog_entry(sha=ZIP))
+
+    assert listing() == FOO_BLOCK
+    assert listing.result.stderr == ""
+
+
+def test_another_hash_for_the_installed_version_is_a_finding(listing, tingle_env, from_source):
+    from_source()
+    write_catalog(tingle_env.root, "default", catalog_entry())
+
+    assert listing() == [*FOO_BLOCK, *index_changed()]
+    assert listing.result.stderr == ""
+
+
+def test_the_hashes_are_compared_byte_for_byte(listing, tingle_env, from_source):
+    from_source(zip_sha256=ZIP.upper())
+    write_catalog(tingle_env.root, "default", catalog_entry(sha=ZIP))
+
+    assert listing() == [*FOO_BLOCK, *index_changed(ZIP)]
+
+
+def test_a_vendor_source_is_named_in_the_finding(listing, tingle_env, from_source):
+    from_source(source="team")
+    write_source(tingle_env.root, "default", "https://default.test/index.json")
+    write_catalog(tingle_env.root, "team", catalog_entry())
+
+    assert listing() == ["foo  1.0.0  (team)", FOO_BLOCK[1], *index_changed(source="team")]
+    assert listing.result.stderr == ""
+
+
+def test_the_finding_is_before_the_compatibility_findings(listing, tingle_env, from_source):
+    set_version(tingle_env.root, "1.0.0")
+    from_source(module_json={"name": "foo", "min_tingle_version": "9.0.0"})
+    write_catalog(tingle_env.root, "default", catalog_entry())
+
+    assert listing() == [
+        *FOO_BLOCK,
+        *index_changed(),
+        *finding(
+            "requires newer tingle: 9.0.0 (installed: 1.0.0)",
+            "tingle update, or install an older version of the module",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("version", ["1.0.1", "2.0.0", "0.9.0", "1.0.0+1"])
+def test_another_version_in_the_index_is_no_finding(listing, tingle_env, from_source, version):
+    from_source()
+    write_catalog(tingle_env.root, "default", catalog_entry(version=version))
+
+    assert listing() == FOO_BLOCK
+
+
+def test_no_cached_index_is_no_finding(listing, tingle_env, from_source):
+    from_source()
+    write_source(tingle_env.root, "default", "https://default.test/index.json")
+
+    assert listing() == FOO_BLOCK
+    assert listing.result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        pytest.param("{not json", "not valid JSON", id="not-json"),
+        pytest.param(
+            json.dumps({"format": 1, "modules": [catalog_entry(sha="ef\x1b" * 16)]}),
+            "invalid entry 1: sha256",
+            id="control-character-in-sha256",
+        ),
+        pytest.param(
+            json.dumps({"format": 1, "modules": [catalog_entry(version="1.0.0\x07")]}),
+            "invalid entry 1: version",
+            id="control-character-in-version",
+        ),
+    ],
+)
+def test_a_corrupt_cached_index_warns_once_and_is_no_finding(
+    listing, tingle_env, from_source, data, reason
+):
+    """Read once for the whole listing: one warning with two source modules."""
+    from_source()
+    from_source("bar")
+    write_catalog(tingle_env.root, "default", catalog_entry())
+    (tingle_env.root / "sources" / "cache" / "default.json").write_text(data)
+
+    assert listing() == ["bar  1.0.0  (default)", "  bar  bar from bar", "", *FOO_BLOCK]
+    assert listing.result.stderr == cache_warning(reason)
+
+
+def test_a_removed_origin_source_is_no_finding(listing, tingle_env, from_source):
+    """The cache of ``main`` stays, but ``sources/vendor/main.json`` is gone."""
+    from_source(source="main")
+    write_source(tingle_env.root, "default", "https://default.test/index.json")
+    write_catalog(tingle_env.root, "main", catalog_entry())
+    (tingle_env.root / "sources" / "vendor" / "main.json").unlink()
+
+    assert listing() == ["foo  1.0.0  (main)", FOO_BLOCK[1]]
+    assert listing.result.stderr == ""
+
+
+@pytest.mark.parametrize("origin", ["path", "unknown"])
+def test_a_module_without_a_source_origin_is_no_finding(listing, tingle_env, from_source, origin):
+    from_source(source=origin)
+    write_catalog(tingle_env.root, "default", catalog_entry())
+
+    assert listing() == [f"foo  1.0.0  ({origin})", FOO_BLOCK[1]]
+
+
+def test_another_source_with_another_hash_is_no_finding(listing, tingle_env, from_source):
+    from_source()
+    write_catalog(tingle_env.root, "default", catalog_entry(sha=ZIP))
+    write_catalog(tingle_env.root, "team", catalog_entry())
+
+    assert listing() == FOO_BLOCK
+
+
+def test_only_the_origin_index_is_compared(listing, tingle_env, from_source):
+    """The origin does not list the name; another source does, with another hash."""
+    from_source()
+    write_catalog(tingle_env.root, "default", catalog_entry("bar"))
+    write_catalog(tingle_env.root, "team", catalog_entry())
+
+    assert listing() == FOO_BLOCK
+
+
+@pytest.mark.parametrize(
+    "request_options",
+    [
+        pytest.param({"source": "path"}, id="path"),
+        pytest.param({"source": "unknown"}, id="unknown"),
+        pytest.param({"zip_sha256": None}, id="null-hash"),
+    ],
+)
+def test_the_sources_are_not_read_without_a_source_origin_and_a_hash(
+    listing, tingle_env, from_source, counting_jq, request_options
+):
+    """No warning without ``sources/default.json``, and no source or cache file is read."""
+    from_source(**request_options)
+    write_catalog(tingle_env.root, "team", catalog_entry())
+
+    assert len(listing()) == 2
+    assert listing.result.stderr == ""
+    sources = str(tingle_env.root / "sources")
+    assert not any(sources in " ".join(call) for call in counting_jq.calls())
+
+
+def test_a_source_module_reads_the_cached_index(listing, tingle_env, from_source, counting_jq):
+    """The counterpart of the test above: the reads it rules out are logged."""
+    from_source()
+    write_catalog(tingle_env.root, "default", catalog_entry())
 
     listing()
 
-    assert not any("sources/cache" in " ".join(call) for call in counting_jq.calls())
+    cache = str(tingle_env.root / "sources" / "cache" / "default.json")
+    assert any(cache in " ".join(call) for call in counting_jq.calls())
 
 
 def test_one_jq_per_module_json_and_per_record(listing, module, counting_jq):

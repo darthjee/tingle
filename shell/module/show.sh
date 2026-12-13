@@ -21,8 +21,10 @@
 #   - vendor/<name>/.tingle-integrity.json (origin, version, zip hash) and
 #     vendor/<name>/module.json (known keys only), never through a symlink;
 #   - the local catalog sources/cache/*.json, through catalog_read and
-#     sources_resolve. It never calls catalog_lookup or catalog_refresh (the
-#     lookup refreshes when there is no catalog), and never curl.
+#     sources_resolve. catalog_read runs at most once, through report.sh's
+#     report_catalog_read, shared by the findings and the catalog part. It
+#     never calls catalog_lookup or catalog_refresh (the lookup refreshes when
+#     there is no catalog), and never curl.
 # It never hashes a file, takes no lock and writes nothing.
 #
 # Output (stdout), in this order, two-space indent, every untrusted string
@@ -232,7 +234,8 @@ show_installed() {
         check_module_json "$NAME" "$origin"
         truncate_findings "$kept"
     fi
-    catalog_read "$TINGLE_ROOT"
+    # Already read when a finding needed it (a source origin).
+    report_catalog_read
 
     module_sanitize "$NAME"
     echo "  origin: $(module_sanitize "$origin")"
@@ -264,7 +267,7 @@ show_installed() {
 # One entry, or a refusal: not found (no catalog, no entry) or ambiguous.
 show_catalog_only() {
     local out status=0 src line candidate
-    catalog_read "$TINGLE_ROOT"
+    report_catalog_read
     if [ -z "$CATALOG_EXISTS" ]; then
         refuse_not_found "$ARG"
     fi
