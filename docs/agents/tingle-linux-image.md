@@ -195,9 +195,9 @@ and workflow, is described in [tingle-php-complexity-image.md](tingle-php-comple
     on stderr and exits 1, so nothing is pushed (fail closed).
 
   There is no flag or env var to override the guard, and
-  `.circleci/config.yml` is unchanged. This backs the promise in the module
-  spec that a published `darthjee/*:<tag>` is never re-pushed (see
-  [Core images](specs/module/README.md#core-images)).
+  `.circleci/config.yml` is unchanged. This backs the promise made to modules
+  that a published `darthjee/*:<tag>` is never re-pushed (see
+  [Core images](module.md#runtime-dependencies)).
 - **Platforms**: the `PLATFORMS` env var (space-separated, default
   `linux/amd64 linux/arm64`) picks the platforms that `setup-builder`,
   `build`, `smoke-test`, `scan` and `publish` handle. Override it to build
