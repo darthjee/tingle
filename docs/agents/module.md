@@ -684,12 +684,23 @@ no lock and writes nothing under the root.
 `install/module.sh` is a sourced library (bash 3.2: no associative arrays, no
 `mapfile`) holding the guard chain and write procedure. It sets no shell option
 and runs nothing when sourced, apart from sourcing `manifest.sh`, `lock.sh` and
-`docker.sh`. `install/installer.sh` does not source it; `lock.sh` and
-`docker.sh` are in the installer's required helper list.
+`docker.sh`. `tingle module install`, `remove`, `list`, `check` and `show`
+source it; `source`, `refresh`, completion and `install/installer.sh` do not
+(`lock.sh` and `docker.sh` are in the installer's required helper list,
+`module.sh` is not). A release test asserts that the zip ships it.
+
+**`install/module.sh` is the only implementation of the write paths.** Every
+write to `vendor/` and `commands/vendor/`, `remove` included, is in it, and
+`shell/module/` adds no check and no write of its own. The order of the chain
+(lock placement, recovery before the checks that read the installed state, map
+written last) is a safety property that must not live in a caller.
 
 ### Interface
 
-Public functions (every other function is internal):
+The `Functions:` list in the file header is the whole interface. Names use the
+`module_` prefix, except `read_command_map`, `command_name_is_valid` and
+`command_path_is_safe`, which keep the hub's names. Public functions (every
+other function is internal):
 
 | Function | Contract |
 |---|---|
@@ -709,19 +720,28 @@ temporary folders.
 The request is passed in plain globals, declared empty at source time, so
 values set before sourcing or inherited from the environment have no effect:
 `MODULE_REPLACE`, `MODULE_FORCE`, `MODULE_PRUNE_IMAGES`, `MODULE_DRY_RUN`,
-`MODULE_ORIGIN` (`path`, `default` or a source name),
+`MODULE_ORIGIN` (`path`, `default` or a source name; empty means `path`),
 `MODULE_ORIGIN_VERSION`, `MODULE_ORIGIN_SHA256`, `MODULE_EXPECTED_NAME` (set
 by install by name) and `MODULE_CLEANUP_PATHS` (temporary paths for the trap).
 
 `shell/module/executor.sh` sources the libraries, sets the globals and calls
 the orchestrator. It deliberately does not use `set -euo pipefail`.
 
+The only trap set before an orchestrator is the fetch step's, on its work
+folder (EXIT, INT and TERM, in `install/sources.sh`). The folder is then listed
+in `MODULE_CLEANUP_PATHS` and the orchestrator's trap replaces that one, so the
+folder is never unprotected.
+
 ### The re-hash routine
 
 `module_rehash <dir>` compares a module folder with its record and prints
-NUL-terminated `<kind>\t<path>` entries (`changed`, `missing`, `extra`).
-Status 0 match, 1 drift, 2 when the record is missing, corrupt, of an unknown
-`format` or unsafe, or `<dir>` is a symlink or not a folder.
+NUL-terminated `<kind>\t<path>` entries (`changed`, `missing`, `extra`), in
+record order with the `extra` ones last. Status 0 match, 1 drift (a `changed`
+or `missing` entry), 2 when the record is missing, corrupt (a symlinked record
+included), of an unknown `format` or unsafe, or `<dir>` is a symlink or not a
+folder. On status 2 nothing is printed on stdout and the reason goes to stderr,
+prefixed `module_rehash: `. Extra (unrecorded) files are run-time files, not
+drift.
 
 - A recorded path is unsafe when empty, absolute, holding `..`, a NUL or a
   newline, or going through a symlinked folder. One unsafe path makes the whole
@@ -733,8 +753,15 @@ Status 0 match, 1 drift, 2 when the record is missing, corrupt, of an unknown
 
 ### Guard chain
 
-Refusals are `tingle module install: <what>` and write nothing. `--force` or
-`--prune-images` without `--replace` is refused first. Order:
+The chain is **fail closed**: every check runs before anything is written and
+the first failure stops it. Refusals are `tingle module install: <what>` and
+write nothing under the install root, with two exceptions: the [lock](#lock),
+released on exit, and the [recovery step](#recovery-step), which only repairs
+the target name's own leftovers and can run before a refusal of checks 2a to 11.
+Everything after the snapshot (the checks, the integrity hashes, staging) reads
+only the snapshot, never the source folder again, so all of them see the same
+bytes. `--force` or `--prune-images` without `--replace` is refused first.
+Order:
 
 | Step | Check |
 |---|---|
@@ -744,22 +771,28 @@ Refusals are `tingle module install: <what>` and write nothing. `--force` or
 | — | The install root is writable. |
 | lock | Take the [lock](#lock) (`--check` only reports a live one). |
 | 1 | `commands.json` is a regular file (not a symlink), a valid command map, declares commands, and has no empty `path` or `short_help`. |
-| 2 | `module.json` is a regular file (not a symlink) holding an object with a string `name` that is a valid, not reserved module name. |
+| 2 | `module.json` is a regular file (not a symlink) holding an object with a string `name` that matches the module name pattern, and every command name passes `command_name_is_valid` (so none is a hub verb). |
 | — | Install by name: that name equals `MODULE_EXPECTED_NAME`. |
 | recovery | The [recovery step](#recovery-step). |
 | 2a | `min_tingle_version` is valid and satisfied; a warning when tingle's version is unknown (see [Compatibility](#compatibility)). |
-| 2b | `version` and `description`, when present, are strings. |
+| 2b | `version` and `description`, when present, are strings (the value is never echoed). |
 | 3 | The module name is not a core command or hub verb (core names derived from `commands/*.json`; an unreadable core map refuses). |
-| 4 | Installed state: a symlinked half is refused even with `--replace`; an installed module, orphan map or orphan folder is refused without `--replace`. |
-| 5 | No command is provided by core or by another installed module's map (including maps the loader skips; symlinked and non-regular maps are not read). The new module's own old map is excluded. |
+| 4 | Installed state: a symlinked half (even dangling) is refused even with `--replace`; an installed module, orphan map or orphan folder is refused without `--replace`. |
+| 5 | No command is provided by core or by another installed module's map (including maps the loader skips and maps whose file name is not a valid module name; symlinked and non-regular maps are not read). The new module's own old map is excluded. |
 | 6 | Every `path` passes the [path rule](#the-path-rule) for this name. |
 | 7 | Every `path` is a regular, executable file in the tree. |
-| 8, 9 | The tree holds no symlink, no top-level `.tingle-*` entry and no file name with a newline. |
+| 8, 9 | The tree holds no symlink, no top-level `.tingle-*` entry and no file or folder name with a newline. |
 | 10 | `vendor/` and `commands/vendor/` (or their parents) are writable. |
 | 11 | With `--replace` over a folder: the drift guard. |
 
-Checks 1 and 2 read only the snapshot and run before recovery, which needs the
-module name.
+Checks 1 and 2 run before recovery, which needs the module name.
+
+Check 5 is deliberately stricter than the loader: an install must never create a
+collision that a later change can flip (removing one module un-skips another,
+which then collides), so it counts every installed map and simulates no loader
+policy. `test -w` (the root test and check 10) is advisory, being wrong for a
+read-only mount, ACLs or root: a write that still fails is
+[rolled back](#failed-write-and-rollback).
 
 Main refusal texts:
 
@@ -779,10 +812,15 @@ Main refusal texts:
 - Without `--replace`, an existing name is refused. With it, on a name that is
   not installed, it is a plain install. The same version may be reinstalled,
   and downgrades and source changes are allowed; the new record replaces the
-  old one entirely.
+  old one entirely. `--replace --force` with the same version repairs a drifted
+  module.
+- There is no confirmation prompt: the flag is the consent, no `/dev/tty` is
+  needed and `TINGLE_ASSUME_YES` plays no part.
 - The drift guard runs `module_rehash` on the installed folder. Drift, and a
-  missing or corrupt record, refuse with the files listed and
-  `use --force to replace it anyway`.
+  missing or corrupt record, refuse with the files listed (for a bad record,
+  `missing:` or `corrupt: .tingle-integrity.json`) and
+  `use --force to replace it anyway`. Extra run-time files are not drift, and
+  `--force` without drift has no effect.
 - An orphan map is replaced without `--force`. An orphan folder passes when its
   record matches (an interrupted fresh install).
 - `--replace` over a module the loader skips works.
@@ -791,17 +829,28 @@ Main refusal texts:
 ### Pruning on replacement
 
 With `--replace --prune-images`, the candidates are the images the old
-`module.json` declares and the new one does not (rules in
-[Removal](#removal)). The Docker preflight runs before any write; images are
-pruned after the module is written, and a failed removal exits 1. When nothing
-is installed under the name, pruning does nothing and prints nothing.
+`module.json` declares (rules in [Image pruning](#image-pruning)); one whose
+image ID the new version also declares (a retag included) is kept. A malformed
+new list counts as empty.
+
+- Both lists are read after the drift guard passes and before anything is
+  staged, so a refused replacement calls no Docker command.
+- With a candidate, the Docker preflight runs before any write: without Docker
+  nothing is written and the old version stays.
+- Images are removed after the write succeeds, so a rolled-back write removes
+  none. A failed removal exits 1 and the module stays replaced.
+- When nothing is installed under the name, pruning does nothing and prints
+  nothing (known gap, #487).
 
 ### Dry run
 
-`--check` runs the same guard chain without the lock or any write: it reports a
-live lock, simulates recovery (`Would recover <name> from an interrupted
+`--check` runs the same guard chain without the lock or any write under the
+install root: it reports a live lock (a stale one is neither cleared nor
+reported), simulates recovery (`Would recover <name> from an interrupted
 replacement`) and ends with `Would install ...` or `Would replace ...` (plus
-`Would remove image ...` lines), or the refusal a real run would give.
+`Would remove image ...` lines, using read-only Docker commands), or the refusal
+a real run would give, with the same exit status. It never refreshes the
+catalog.
 
 ### Write procedure
 
@@ -817,6 +866,11 @@ replacement`) and ends with `Would install ...` or `Would replace ...` (plus
    (`vendor/.<name>.tingle-old/ was left behind; the next install or remove of
    <name> deletes it`), exit 0.
 
+The staging names start with `.`, so no module can take them and the loader
+never loads them. The write steps and the rollback call the external `mv`, `cp`
+and `rm`, never a builtin or an in-process substitute: the tests inject failures
+and signals through `PATH` shims, and the shipped code has no test hooks.
+
 Success lines: `Installed <name> <version> from <origin> (commands: a, b)`,
 `Installed <name> from path (commands: ...)` and
 `Replaced <name> <old|-> → <new|-> from <origin> (commands: ...)`.
@@ -825,7 +879,13 @@ Success lines: `Installed <name> <version> from <origin> (commands: a, b)`,
 
 A failing step 2 to 5 is rolled back at once, with signals ignored: the staged
 folder and map are deleted, the old folder is renamed back, and created empty
-folders are removed. The run prints `<what failed>; nothing was changed`, or,
+folders are removed. When the map write fails, a fresh install deletes the new
+`vendor/<name>`; a replacement first renames it to `.tingle-trash` (deleting in
+place could leave half a folder where the old one must go back), restores
+`.tingle-old` and deletes the trash. `.tingle-trash` is distinct from
+`.tingle-old` on purpose: recovery rolls a lone `.tingle-old` back and must
+never restore a folder that is being deleted. Every state a partial rollback
+leaves is one the [recovery step](#recovery-step) repairs. The run prints `<what failed>; nothing was changed`, or,
 when the rollback itself fails,
 `<what>; the rollback left <paths> behind; retry the install to clean it up`,
 and exits 1. INT or TERM during staging prints `interrupted` and rolls back.
@@ -878,6 +938,7 @@ or a power loss leaves these states.
 | `foo/`, `./foo`, `.`, a relative path, spaces, a symlinked source folder | allowed; the path is resolved with `pwd -P` |
 | A path starting with `-` | must follow `--` |
 | A read-only folder (`0555`) in the module | installable; staged `u+w`, so later replacement and removal work |
+| `--path` given twice with different values | usage error, unexpected argument (the same value twice is accepted) |
 | `module.json` `name` differs from the folder used in the map's paths | refused (check 6) |
 | Retrying an interrupted fresh install | needs `--replace` |
 | A file name that is not valid UTF-8 | known limitation: the module always shows drift |
@@ -900,15 +961,24 @@ or a power loss leaves these states.
 
 `install/lock.sh` holds the write lock of an install root, shared by
 `tingle update`, `tingle module install` and `tingle module remove`.
-`check`, `list`, `show`, `refresh` and `source` take no lock, and the loader
-never looks at it.
+`check`, `list`, `show`, `refresh`, `source` and any `--check` dry run take no
+lock, and the loader never looks at it, so a reader may briefly see an in-flight
+state.
+
+One lock covers the whole root, not one per module: check 5 reads every map,
+`remove` frees commands that another install's check depends on, and
+`tingle update` rewrites the core maps. The lock keeps the name `tingle update`
+already used, so an older release's `update` also serializes against module
+writes. `install` holds it from before check 1 to the last write step.
 
 - The lock is `<root>/.tingle-update.lock/`, taken with an atomic `mkdir`, the
   owner's pid in `pid`. It is never waited for.
 - `tingle_lock_take <root>` returns 0 (taken), 1 (held; the pid is in
   `TINGLE_LOCK_HOLDER`) or 2 (cannot be taken); it prints nothing, so each
-  caller words its own refusal. `tingle_lock_release` removes the lock only
-  when this process's pid is in it.
+  caller words its own refusal. Before clearing a stale lock it calls the
+  caller's `tingle_lock_on_stale <lock> <pid>` hook, when defined, so each
+  keeps its own warning. `tingle_lock_release` removes the lock only when this
+  process's pid is in it.
 - Stale: no pid file, a pid that is not all digits (the file is untrusted), or
   a dead process. A live process of another user (`kill -0` fails with `EPERM`)
   still holds it.
@@ -946,6 +1016,10 @@ and 2) and `remove`, for that name only.
 - A real run prints nothing; a failure to restore or delete says what to fix
   and to retry.
 - `remove` of a name with only a `.tingle-old` restores it and then removes it.
+- An install by name without `--replace` does not get this far: the fetch step's
+  [installed pre-check](#fetch-step-contract) runs first, so after an
+  interrupted replacement it refuses with the orphan-map text and leaves
+  `.tingle-old` in place until `install --replace` or `remove`.
 
 ## Sources and catalog
 
@@ -1489,6 +1563,11 @@ Commands are faked only through `PATH`, never by test hooks in shipped code.
 - Calls are logged with exact arguments; `calls(name)` returns them.
 - `curl`, `wget`, `docker` and `git` are guarded by default: an unexpected call
   prints `unexpected call to <name> in a test` and exits 127.
+- Write failures and signals are injected with `rules` shims of `mv`, `cp` and
+  `rm` that match the step under test; interrupted states are built directly on
+  disk, never by racing a real kill.
+- Permission tests request the `non_root` fixture, which fails (never skips)
+  them as root.
 
 ### CI and the Makefile
 

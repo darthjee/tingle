@@ -156,6 +156,7 @@ How to read it:
 | `install-guard.md` | Replacement and the drift guard | `docs/agents/module.md#install-guard-chain` | added |
 | `install-guard.md` | Pruning images on replacement | `docs/guides/module.md#removing-a-modules-images` | covered |
 | `install-guard.md` | Pruning images on replacement | `docs/agents/module.md#install-guard-chain` | added |
+| `install-guard.md` | Pruning images on replacement | follow-up #487 | added |
 | `install-guard.md` | Dry run | `docs/agents/module.md#install-guard-chain` | added |
 | `install-guard.md` | Guards that depend on open questions | drop (settled, see the Signing and Docker images rows) | dropped |
 | `install-guard.md` | Lock | `docs/agents/module.md#lock` | added |
@@ -345,6 +346,9 @@ Document what the code does.
   `shell/module/main.sh`).
 - **#486:** `tingle --help module` omits `--prune-images`
   (`commands/shell.json`).
+- **#487:** `tingle module install --replace --prune-images` on a module that is
+  not installed prints nothing, not `<name> declares no images; no image was
+  removed` (`module_install_main` in `install/module.sh`).
 
 ## Notes for guide rows (`docs/guides/module.md`)
 
