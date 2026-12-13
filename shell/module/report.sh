@@ -7,9 +7,9 @@
 # list.sh and show.sh print the same findings, with the same texts, because
 # both get them from here.
 #
-# It is sourced, never run. The caller sources install/module.sh first, then
-# sets TINGLE_ROOT, VENDOR (vendor/) and MAPS (commands/vendor/), sets
-# LC_ALL=C, and only then sources this file:
+# It is sourced, never run. The caller sources install/module.sh and
+# install/sources.sh first, then sets TINGLE_ROOT, VENDOR (vendor/) and MAPS
+# (commands/vendor/), sets LC_ALL=C, and only then sources this file:
 #
 #   read_status <subcommand>      - runs `commands --status` (exits 1 on failure);
 #   add_block <name>              - gives <name> a block when it has one;
@@ -17,9 +17,17 @@
 #                                   <name> is empty, one module otherwise);
 #   read_record <dir>             - sets REC_STATE/REC_SOURCE/REC_VERSION/
 #                                   REC_ZIP_SHA256;
+#   add_index_findings <name> <origin> <version> <zip>
+#                                 - the "index changed for installed version"
+#                                   finding (module_block_findings calls it);
+#   report_catalog_read           - reads the local catalog once, lazily
+#                                   (catalog_read), leaving CATALOG_SPECS and
+#                                   CATALOG_EXISTS set for the sourcing script;
 #   print_finding <indent> <finding> <remedy>.
 #
-# It reads files only: it takes no lock, fetches nothing and writes nothing.
+# It reads files only, including the sources under sources/ and the cached
+# indexes under sources/cache/: it takes no lock, never fetches (no
+# catalog_lookup, catalog_refresh or curl) and writes nothing.
 # Bash 3.2 compatible: parallel arrays only, every possibly empty array
 # expansion guarded. No `set -euo pipefail`, as for list.sh.
 
@@ -42,6 +50,7 @@ REMEDY_INTERRUPTED_REPLACEMENT="<install>, or tingle module remove <name>"
 REMEDY_UNMANAGED="tingle cannot manage this name; remove it by hand"
 REMEDY_NEWER_TINGLE="tingle update, or install an older version of the module"
 REMEDY_INVALID_MIN="replace the module with a fixed one (<install>)"
+REMEDY_INDEX_CHANGED="check with the source, then <install>"
 
 # Skipped maps (module.md, "tingle module list"): the remedy per fixed prefix
 # of the loader's reason (the part before the quoted name). The reason itself
@@ -133,6 +142,7 @@ block_names=()
 block_origins=()
 block_versions=()
 block_records=()
+block_zips=() # the recorded zip_sha256, "" unless the record is "ok"
 
 # has_block <name>
 has_block() {
@@ -441,6 +451,51 @@ add_compat_findings() {
     esac
 }
 
+# Set to 1 by report_catalog_read once the catalog has been read.
+REPORT_CATALOG_READ=""
+
+# report_catalog_read
+# Reads the local catalog (catalog_read, install/sources.sh) on the first call
+# only. It must run in the current shell, never inside $(...): it leaves
+# CATALOG_SPECS and CATALOG_EXISTS set for this library and for the sourcing
+# script.
+report_catalog_read() {
+    [ -z "$REPORT_CATALOG_READ" ] || return 0
+    catalog_read "$TINGLE_ROOT"
+    REPORT_CATALOG_READ=1
+}
+
+# add_index_findings <name> <origin> <version> <zip>
+# Index changed for installed version: the cached index of the origin source
+# lists <version> of <name> with a sha256 other than the recorded <zip>.
+# <zip> is empty unless the record is "ok" (add_block). The catalog is only
+# read for a source origin with a zip hash, so that a `path` install never
+# gets catalog_read's warnings.
+add_index_findings() {
+    local name="$1" origin="$2" version="$3" zip="$4"
+    local spec found="" out listed sha
+    case "$origin" in
+        path|unknown) return 0 ;;
+    esac
+    [ -n "$zip" ] || return 0
+    report_catalog_read
+    for spec in ${CATALOG_SPECS[@]+"${CATALOG_SPECS[@]}"}; do
+        if [ "${spec%%=*}" = "$origin" ]; then
+            found="$spec"
+            break
+        fi
+    done
+    [ -n "$found" ] || return 0
+    out="$(sources_resolve "$origin/$name" "$found")" || return 0
+    # "<source>\t<name>\t<version>\t<url>\t<sha256>"
+    IFS=$'\t' read -r _ _ listed _ sha <<< "$out"
+    [ "$listed" = "$version" ] || return 0
+    [ "$sha" != "$zip" ] || return 0
+    add_block_finding "$name" \
+        "index changed for installed version $version: $origin lists sha256 $sha" \
+        "$(remedy "$REMEDY_INDEX_CHANGED" "$name" "$origin")"
+}
+
 # When set, the scans below look at this module only (show.sh); empty means
 # every module (list.sh).
 SCAN_ONLY=""
@@ -617,6 +672,8 @@ add_block() {
     block_origins+=("$origin")
     block_versions+=("$version")
     block_records+=("$REC_STATE")
+    # read_record leaves it empty unless the record is "ok".
+    block_zips+=("$REC_ZIP_SHA256")
 }
 
 # INSTALLED_VERSION is set by module_block_findings: the installed tingle
@@ -627,8 +684,8 @@ INSTALLED_VERSION=""
 # Runs every check of a module block, in the order of the findings table of
 # module.md, "tingle module list": the missing files, the symlinks and the
 # interrupted installs (found by the scans, which also find the orphans and
-# the skipped maps), then the invalid module.json, the integrity record and
-# the compatibility findings. Without <name> it covers every block (and every
+# the skipped maps), then the invalid module.json, the integrity record, the
+# changed index and the compatibility findings. Without <name> it covers every block (and every
 # entry of vendor/ and commands/vendor/), as list.sh needs; with <name>, only
 # that module (show.sh). The blocks must have been added first (add_block).
 module_block_findings() {
@@ -665,6 +722,7 @@ module_block_findings() {
                     "$(remedy "$REMEDY_REPLACE" "$name" "$origin")"
                 ;;
         esac
+        add_index_findings "$name" "$origin" "${block_versions[$i]}" "${block_zips[$i]}"
         add_compat_findings "$name" "$origin"
     done
     SCAN_ONLY=""
