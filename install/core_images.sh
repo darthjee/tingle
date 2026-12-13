@@ -18,8 +18,8 @@
 #
 #     <installed_tag>  the content of <install_root>/shell/linux/VERSION (under
 #                      --check, the target version). Never removed.
-#     <dry_run>        "1": remove nothing, print what would be removed. Empty:
-#                      remove.
+#     <dry_run>        "1": remove nothing, print what would be removed. "0"
+#                      or empty: remove.
 #
 #     1. Docker preflight (docker_preflight).
 #     2. Candidates: the images of the four core repositories whose tag is

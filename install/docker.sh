@@ -43,8 +43,9 @@
 #
 #   docker_remove_refs <who> <dry_run> <ref...>
 #     Removes each <ref> with `docker image rm -- <ref>` (never -f, never
-#     prune) and prints "Removed image <ref>"; with a non-empty <dry_run> it
-#     deletes nothing and prints "Would remove image <ref>". A failed removal
+#     prune) and prints "Removed image <ref>"; with <dry_run> "1" (any value
+#     but empty or "0") it deletes nothing and prints "Would remove image
+#     <ref>". A failed removal
 #     is reported on stderr and the function returns 1 at the end, after
 #     trying the others.
 #
@@ -164,7 +165,7 @@ docker_remove_refs() {
     local who="$1" dry_run="$2" ref status=0
     shift 2
     for ref in "$@"; do
-        if [ -n "$dry_run" ]; then
+        if [ -n "$dry_run" ] && [ "$dry_run" != "0" ]; then
             docker_sanitize "Would remove image $ref"
         elif docker image rm -- "$ref" >/dev/null 2>&1 < /dev/null; then
             docker_sanitize "Removed image $ref"
