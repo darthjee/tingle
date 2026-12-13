@@ -88,6 +88,7 @@ Agent-facing project documentation lives under
 | [Folder Structure](docs/agents/folder-structure.md) | Top-level directory layout and the role of each folder. |
 | [Architecture](docs/agents/architecture.md) | Source layout, modules, code style, and implementation guidelines. |
 | [Flow](docs/agents/flow.md) | Main runtime flow of the application. |
+| [Module system](docs/agents/module.md) | Module system: loader, install guard chain, sources and catalog, trust model, test harness. |
 | [Plans](docs/agents/plans/) | Implementation plans for ongoing or upcoming features. |
 | [Issues](docs/agents/issues/) | Detailed specs for open issues. |
 | [Specs](docs/agents/specs.md) | Temporary feature specs for split issues, indexed by specs.md. |
