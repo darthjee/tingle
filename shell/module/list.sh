@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # list.sh - The read-only implementation of `tingle module list`
-# (docs/agents/specs/module/module-list.md): the installed modules, their
+# (docs/agents/module.md#tingle-module-list): the installed modules, their
 # commands, origin and recorded version, and the inconsistencies found.
 #
 # Usage (called only by executor.sh, never by the user):

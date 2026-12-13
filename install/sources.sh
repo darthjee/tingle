@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
 # sources.sh - Sourced helper library of the module sources
-# (docs/agents/specs/module/sources.md): the source files, the index format
-# and the ambiguous-name rule, shared by `tingle module source` and the
-# catalog (docs/agents/specs/module/catalog.md: `refresh`, install by name;
-# later `show`), whose code lives at the end of this file.
+# (docs/agents/module.md, "Sources and catalog"): the source files, the index
+# format and the ambiguous-name rule, shared by `tingle module source` and the
+# catalog (same section: `refresh`, install by name; later `show`), whose code
+# lives at the end of this file.
 #
 # This file only defines functions and constants: it sets no shell options,
 # runs nothing when sourced and sources nothing. Sourcing it twice, or next
@@ -91,7 +91,7 @@
 #   sources/cache/, which `tingle update` never touches, never touch
 #   vendor/ or commands/vendor/, and never use the network.
 #
-# The catalog (catalog.md):
+# The catalog (module.md, "Sources and catalog"):
 #
 #   catalog_refresh <root> [<source>]
 #     `tingle module refresh`: fetches every valid source's index (or only
@@ -119,7 +119,7 @@
 #
 #   catalog_install <root> <source> <name>
 #     Install by name: catalog_lookup, the already-installed pre-check, the
-#     fetch step (catalog.md "Fetch step contract"), then module_install_main
+#     fetch step (module.md, "Fetch step contract"), then module_install_main
 #     on the chosen tree with MODULE_ORIGIN* set from the entry. Needs
 #     install/module.sh sourced first. Exits 0 or 1 (module_install_main
 #     exits), or returns 1 on a refusal before it.
@@ -128,7 +128,7 @@
 # the catalog; unzip and sha256sum or shasum for install by name.
 #
 
-# Name check (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# Name check (docs/agents/module.md, "Naming"). ASCII only,
 # whatever the caller's locale. bin/tingle holds a byte-identical copy.
 module_name_is_valid() {
     local LC_ALL=C
@@ -138,7 +138,7 @@ module_name_is_valid() {
     return 0
 }
 
-# The index size cap, in bytes (sources.md "Size cap").
+# The index size cap, in bytes (module.md, "Index format").
 SOURCES_MAX_INDEX_BYTES=1048576
 
 # The default source's warning (every reader).
@@ -508,10 +508,10 @@ sources_remove_main() {
     return 0
 }
 
-# --- The catalog (docs/agents/specs/module/catalog.md, #401) ------------------
+# --- The catalog (docs/agents/module.md, #401) --------------------------------
 
-# The fixed curl options of an index fetch (catalog.md "Timeouts"). -q must
-# come first: it keeps the user's ~/.curlrc out. HTTPS only, redirects
+# The fixed curl options of an index fetch (module.md, "Refresh and storage").
+# -q must come first: it keeps the user's ~/.curlrc out. HTTPS only, redirects
 # included.
 CATALOG_INDEX_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
     --connect-timeout 10 --max-time 30 --max-filesize 1048576)
@@ -775,10 +775,10 @@ EOF_CATALOG_CANDIDATES
     return 1
 }
 
-# --- Install by name: the fetch step (catalog.md "Fetch step contract") -------
+# --- Install by name: the fetch step (module.md "Fetch step contract") --------
 
-# The fixed curl options of a zip download (catalog.md "Timeouts"): no total
-# limit, aborted only when it stalls.
+# The fixed curl options of a zip download (module.md, "Fetch step contract"):
+# no total limit, aborted only when it stalls.
 CATALOG_ZIP_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
     --connect-timeout 10 --speed-limit 1024 --speed-time 30)
 

@@ -2,7 +2,7 @@
 #
 # main.sh - Entrypoint dispatcher for the `module` command (flow verb
 # protocol). It owns all CLI parsing, usage text and usage errors of
-# `tingle module` (docs/agents/specs/module/README.md, "Usage errors and
+# `tingle module` (docs/agents/module.md, "Usage errors and
 # help"); executor.sh only runs a call that already parsed cleanly.
 #
 # Usage:
@@ -32,8 +32,8 @@
 #             invalid one (1). On a valid call, runs
 #             `executor.sh check [<name>...]`.
 #   install   Install a module from a local directory (--path) or by name
-#             from the catalog (docs/agents/specs/module/catalog.md). On a
-#             valid call, runs
+#             from the catalog (docs/agents/module.md, "Sources and catalog").
+#             On a valid call, runs
 #               `executor.sh install <check> <replace> <force> <prune> path <dir>` or
 #               `executor.sh install <check> <replace> <force> <prune> name <source> <name>`,
 #             where <check>, <replace>, <force> and <prune> are 0 or 1
@@ -65,8 +65,8 @@
 #             validated here: show.sh refuses an invalid name (1). On a valid
 #             call, runs `executor.sh show <arg>`.
 #   source    Manage the sources modules are installed from
-#             (docs/agents/specs/module/sources.md). <verb> is list (no
-#             argument), add <name> <url> or remove <name>; `--` ends the
+#             (docs/agents/module.md, "Sources and catalog"). <verb> is list
+#             (no argument), add <name> <url> or remove <name>; `--` ends the
 #             options and no verb takes one. On a valid call, runs
 #             `executor.sh source <verb> [<name> [<url>]]` with the raw
 #             positional arguments (validated by install/sources.sh, so
@@ -83,7 +83,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# Name check (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# Name check (docs/agents/module.md, "Naming"). ASCII only,
 # whatever the caller's locale. A byte-identical copy of bin/tingle's (a test
 # compares the text): edit every copy together.
 module_name_is_valid() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # check.sh - The read-only implementation of `tingle module check`
-# (docs/agents/specs/module/README.md#tingle-module-check): re-hashes the
+# (docs/agents/module.md#tingle-module-check): re-hashes the
 # files of installed modules and compares them with their integrity record.
 #
 # Usage (called only by executor.sh, never by the user):

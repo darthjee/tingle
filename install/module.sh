@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # module.sh - Sourced helper library holding the guard chain and the write
-# procedure of `tingle module` (docs/agents/specs/module/install-guard.md).
-# Every `tingle module` subcommand sources it; install/installer.sh does not.
+# procedure of `tingle module` (docs/agents/module.md, "Install guard chain").
+# `tingle module` install, remove, list, check and show source it; source,
+# refresh, completion and install/installer.sh do not.
 #
 # This file only defines functions and a few empty globals: it sets no shell
 # options and runs nothing when sourced, apart from sourcing its own
@@ -45,9 +46,9 @@
 #     MODULE_CLEANUP_PATHS. Exits 0 or 1, never 2.
 #
 #   module_remove_main <install_root> <name>
-#     Orchestrates `tingle module remove` (module-remove.md): the name check,
-#     the install root's writability (outside the lock), then the lock, the
-#     recovery step, the writability of vendor/ and commands/vendor/, the
+#     Orchestrates `tingle module remove` (module.md, "Removal"): the name
+#     check, the install root's writability (outside the lock), then the lock,
+#     the recovery step, the writability of vendor/ and commands/vendor/, the
 #     lookup of the two halves, the drift guard (a missing, corrupt or
 #     unsafe record, or a symlinked folder, does not need MODULE_FORCE) and
 #     the removal order: delete the map, rename vendor/<name> to
@@ -101,10 +102,10 @@
 #
 #   module_plan_prune <install_root> <name> <declared...> --
 #   [<keep_refs...>], module_prune_images
-#     The image pruning of --prune-images (module-remove.md): decide which
-#     declared images to remove (docker preflight, then the keep rules: not
-#     present, core image, still declared by the new version, used by another
-#     module, in use by a container; nothing is deleted) into
+#     The image pruning of --prune-images (module.md, "Image pruning"): decide
+#     which declared images to remove (docker preflight, then the keep rules:
+#     not present, core image, still declared by the new version, used by
+#     another module, in use by a container; nothing is deleted) into
 #     MODULE_PRUNE_REFS, and delete them with `docker image rm`. They use the
 #     docker CLI, and only when there is a candidate image. The "images" key
 #     of a module.json is read by docker_read_images, and the preflight, the
@@ -189,7 +190,7 @@ MODULE_CREATED_DIRS=()
 MODULE_TMP=""
 MODULE_OLD_VERSION=""
 
-# Name checks (docs/agents/specs/module/README.md, "Naming"). ASCII only,
+# Name checks (docs/agents/module.md, "Naming"). ASCII only,
 # whatever the caller's locale. bin/tingle holds a byte-identical copy.
 module_name_is_valid() {
     local LC_ALL=C
@@ -626,7 +627,7 @@ module_check_names() {
 }
 
 # module_check_expected_name
-# Install by name (catalog.md "Fetch step contract"): when
+# Install by name (module.md, "Fetch step contract"): when
 # MODULE_EXPECTED_NAME is set, module.json's name (MODULE_NAME, read by
 # module_check_names) must equal it, so a source cannot install something
 # under another name. Runs before the recovery step: nothing is written.
@@ -1152,7 +1153,7 @@ module_write() {
 }
 
 # module_rollback
-# Undoes a failed or interrupted module_write, by MODULE_PHASE (install-guard
+# Undoes a failed or interrupted module_write, by MODULE_PHASE (module.md,
 # "Failed write and rollback"), with INT and TERM ignored. Prints the
 # refusal: "<what failed>; nothing was changed", or, when the rollback itself
 # fails, what was left behind.
@@ -1407,7 +1408,7 @@ module_old_version() {
 }
 
 # module_success_line <installed|would>
-# Prints the success line of module-install.md ("Installed ...",
+# Prints the success line of module.md, "Write procedure" ("Installed ...",
 # "Replaced ..."), or its "Would install ..."/"Would replace ..." form.
 module_success_line() {
     local mode="$1" cmds="" name origin="${MODULE_ORIGIN:-path}" new
@@ -1474,7 +1475,7 @@ module_take_lock() {
 }
 
 # --- Image pruning (--prune-images) ------------------------------------------
-# Selection algorithm of docs/agents/specs/module/module-remove.md: these
+# Selection algorithm of docs/agents/module.md, "Image pruning": these
 # functions only read and decide; module_prune_images is the only one that
 # deletes, and only what module_plan_prune left in MODULE_PRUNE_REFS.
 
@@ -1860,7 +1861,7 @@ module_remove_commands() {
 }
 
 # module_remove_success_line <removed|would>
-# Prints the success line of module-remove.md ("Removed <name> (commands:
+# Prints the success line of module.md, "Removal" ("Removed <name> (commands:
 # <cmds>)", "Removed orphan map for <name>", "Removed orphan folder
 # vendor/<name>/"), or its "Would remove ..." form.
 module_remove_success_line() {
