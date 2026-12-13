@@ -529,9 +529,9 @@ tingle module source list | add <name> <url> | remove <name>
 - `--help` anywhere before `--` wins and prints usage on stdout (exit 0).
   `check` and `show` also accept `-h`. `tingle module --help` prints the
   subcommand list; `help` and `-h` are unknown subcommands there.
-- `check`, `list`, `show`, `refresh` and `remove` refuse an unknown option
-  (`-x` or `--x`). `install` refuses only unknown `--x`: a single-dash word
-  (`-x`, `-h`) is taken as a module name and exits 1 (known gap, #485).
+- `install`, `check`, `list`, `show`, `refresh` and `remove` refuse an unknown
+  option (`-x` or `--x`). `-h` is not a help alias for `install`, so `install`
+  refuses it as an unknown option.
 - `install` takes exactly one of `<name>` or `--path <dir>`. `--path` without a
   value is `missing <dir>`; neither given is `missing <name>`.
 - `--force` and `--prune-images` require `--replace` on `install`
