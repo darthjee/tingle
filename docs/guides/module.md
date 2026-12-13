@@ -48,10 +48,28 @@ with `tingle install`). No other step is needed.
     source     Manage the sources modules are installed from
 ```
 
+**Usage errors and help.** A command line that `tingle module` cannot parse
+(a usage error) prints a message and the usage on stderr and exits 2. A
+request it understands but refuses exits 1. Running `tingle module` with no
+subcommand (`tingle module: missing subcommand`) or with an unknown one
+(`tingle module: unknown subcommand '<x>'`) is a usage error. Every
+subcommand accepts `--help` (`check` and `show` also accept `-h`). One
+exception to the rule: `install` reads a lone word with a single dash, such as
+`-x` or `-h`, as a module name, and refuses it with
+`invalid module name '-x'` (exit 1).
+
+**TAB completion.** With bash completion enabled, TAB completes the
+subcommands; the options of `install` (`--force` and `--prune-images` only
+after `--replace`) and files and folders after `--path`; the options of
+`remove`; the names of installed modules for `remove`, `check` and `show`; and
+the verbs `list`, `add` and `remove` after `source`. It never completes source
+names, or the names of modules to install from the catalog.
+
 ## Trust: a module runs as you
 
 **Installing a module means trusting it fully.** A module's commands run with
-your own permissions, with no sandbox and no review. tingle checks that a
+your own permissions, with no sandbox, and tingle does not review them when
+it installs them. tingle checks that a
 module is laid out correctly and does not take over a built-in command or
 another module's command, but these checks are not a security boundary: a
 malicious module can do anything you can.
@@ -78,6 +96,40 @@ malicious module can do anything you can.
   folders can run code as every user of that tingle (the last two decide
   what install by name downloads). Keep them writable only by the people
   trusted to install modules for everyone.
+
+**Docker.** A module's code can call `docker` if you can, whether or not the
+module declares any image, and can then do anything Docker can. On Linux,
+membership of the `docker` group is equivalent to root. A module from a source
+you added, or from `--path`, may pull and run images from any registry. Modules
+of the default source use only `darthjee/*` images.
+
+**No signatures.** tingle verifies no signatures on modules, the default
+source included. A signature file in a module, or next to its zip or index, is
+ignored. So a malicious or compromised source is not detected, nor is a source
+that keeps serving an old index, and an index is only as trustworthy as the
+HTTPS connection it came over.
+
+**What curation promises.**
+
+> Modules in the **default source** are part of tingle: written and maintained
+> by the tingle author, versioned and released like the rest of tingle, and
+> changed only through the repository's normal code review. That is the whole
+> promise. They are **not** independently audited, and they run with the
+> user's full permissions like any other module.
+>
+> Modules from any **other source** or from `--path` carry no promise from
+> tingle. Their source operator's own policy, if any, applies, and trusting
+> them is the user's choice.
+
+**No revocation.** tingle has no way to recall a module you already installed:
+
+- a broken or harmful version in the default source is fixed by a new tingle
+  release that lists a corrected version. To get it, run `tingle update`,
+  `tingle module refresh`, then `tingle module install --replace <name>`;
+- a module retired from the default source can no longer be installed by name
+  once you have updated and refreshed, but installed copies are never removed,
+  disabled or flagged. Retirements are noted in the release notes;
+- the default source never gives a retired module name to another module.
 
 ## Prerequisites
 
@@ -175,7 +227,7 @@ For example, a module named `my-module` with one command, `hello`:
   "name": "my-module",
   "version": "1.0.0",
   "description": "Say hello.",
-  "min_tingle_version": "0.10.0"
+  "min_tingle_version": "1.0.0"
 }
 ```
 
@@ -196,7 +248,14 @@ the user's arguments) or `complete` as its first argument.
 
 The folder is copied **as is** into `vendor/<name>/`, with no wrapper folder,
 and `commands.json` is registered unchanged. The folder may not contain
-symlinks, and it may not be the tingle folder or lie inside it.
+symlinks, a top-level entry whose name starts with `.tingle-` (reserved for
+tingle) or a file name holding a newline, and it may not be the tingle folder
+or lie inside it.
+
+**What stays stable.** Module authors and source publishers can rely on this
+format: `commands.json` at the root of the module, a `module.json` with a
+string `name`, and, for a zip, the module at its top level or in one single
+folder (see [Install by name](#install-by-name)).
 
 ### Declaring a minimum tingle version
 
@@ -207,13 +266,15 @@ works with:
 ```json
 {
   "name": "my-module",
-  "min_tingle_version": "0.10.0"
+  "min_tingle_version": "1.0.0"
 }
 ```
 
 - The value is a string made of three numbers, `X.Y.Z`. It is a minimum only:
   there are no ranges, no maximum and no `v` prefix. Versions are compared
-  number by number, so `0.10.0` is newer than `0.9.0`.
+  number by number, so `1.10.0` is newer than `1.9.0`.
+- The first release with modules is `1.0.0`, and the key is honoured from that
+  release on; older releases have no `tingle module`.
 - `tingle module install`, including with `--replace` or `--check`, refuses
   the module when tingle is older than the minimum, and tells the user to run
   `tingle update`. It also refuses a value that is not `X.Y.Z`. A refused
@@ -267,6 +328,73 @@ array of image references (`<repo>[:<tag>]` or `<repo>@<digest>`):
 - Keep the list accurate when you change images: on `--replace --prune-images`,
   tingle removes the images the old version declared and the new one does not.
   An image you forget to declare is never removed.
+
+**Which images to use.**
+
+- Docker is meant for native, per-platform or heavy dependencies. There is no
+  Docker inside Docker: your module uses the host's `docker`.
+- A module of the default source uses only `darthjee/*` images, every one
+  pinned (never `latest` or an untagged reference), and tags a module image of
+  its own with the module's version.
+- Use tingle's own images (`darthjee/tingle`, `darthjee/tingle_*`) only through
+  an explicit release tag or a digest, also as a base (`FROM`). Never derive the
+  tag from the installed tingle. From tingle `1.0.0` on, a published
+  `darthjee/*:<tag>` is never re-pushed or removed. The contents of the next
+  release's image are not promised.
+- That promise does not cover third-party images: pin them by digest when
+  reproducibility matters.
+- Publish your own images for both `linux/amd64` and `linux/arm64`.
+
+**Running them.** tingle does none of this for you:
+
+- check for Docker right before you need it (`command -v docker`, then
+  `docker info` with a timeout), and say on stderr when it is missing or its
+  daemon is not running;
+- pull explicitly with `docker pull`, with progress on stderr so that stdout
+  stays clean, handle a failed pull (offline, rate limit, private registry),
+  then use `docker run --pull never`. Registry login is the user's business:
+  tingle never handles registry credentials.
+
+**Hardening profile.** This is a review requirement for the default source (a
+deviation is justified in review and documented in the module's guide), and a
+recommendation for every other module:
+
+1. `--rm`, with list-form arguments only (never built through a shell string);
+2. an explicit `docker pull`, then `--pull never` at run time;
+3. `--network none`, unless the module truly needs the network;
+4. `--security-opt no-new-privileges`;
+5. `--user <uid>:<gid>` of the calling user, so that files written by the
+   container are not owned by root;
+6. host paths mounted read-only (`:ro`) unless the module must write, and only
+   the paths it needs;
+7. never `--privileged`, `--network host`, `--pid host`, added capabilities or
+   a mount of the Docker socket;
+8. a pinned image reference.
+
+### Runtime dependencies
+
+This part is for module authors. tingle never runs `pip`, `npm` or any other
+package manager for a module, and never checks what a module needs.
+
+- Bundle your libraries inside the module folder, pure Python or pure
+  JavaScript only: a flat `lib/` (for example built with
+  `pip install --target lib`) or a bundled `node_modules/`.
+- Symlinks are refused, so do not ship a virtual environment, and remove the
+  links npm puts in `node_modules/.bin/` (or install with `--no-bin-links`).
+- tingle sets no `PYTHONPATH` or `NODE_PATH`. Your entry point sets up its own
+  path (for example by adding its `lib/` to `sys.path`), or relies on Node's
+  usual `node_modules/` lookup next to the script.
+- Native or per-platform dependencies (C extensions, native addons) go through a
+  [Docker image](#declaring-docker-images).
+- Keep run-time state in `~/.tingle/<name>/`. `vendor/<name>/` is replaced as a
+  whole on every `--replace`.
+- Check each host tool (such as `git`, `kubectl` or `docker`) right before the
+  code that needs it (`command -v` in shell, `shutil.which` in Python), so that
+  a tool used by one command does not break the others. When it is missing,
+  print a message on stderr that names the tool and the module, and exit with a
+  non-zero status.
+- List the tools your module needs in its own documentation. There is no key in
+  `module.json` for them.
 
 ### Interpreter version
 
@@ -355,6 +483,23 @@ What a module can rely on: the documented `tingle <cmd>` commands,
 arguments described above, the `module.json` and `commands.json` formats,
 `~/.tingle/<name>/` for its state, and pinned `darthjee/*:<tag>` images.
 
+**Calling other commands.** A module may run `tingle <cmd>`, a built-in command
+or another module's, but this is tolerated, not supported: tingle declares and
+protects nothing between modules, and the other command may be removed or
+skipped.
+
+- Right before the call, check that the command exists with
+  `tingle resolve <cmd> >/dev/null 2>&1`. If it fails, print a message on stderr
+  that names the missing command and your module, and exit with a non-zero
+  status.
+- Call `tingle` from `PATH`. With several tingle installs, that may be another
+  one than the install your module runs from.
+- Never run another module's entry point directly (under `vendor/`, or by the
+  path `tingle resolve` prints).
+- Never remove or replace a module (yours included) from a running module
+  command.
+- Each nested call loads all the command maps again, which costs a little time.
+
 ### Install a module from a folder
 
 ```
@@ -429,7 +574,7 @@ themselves.
    always fatal: tingle cannot tell a stale catalog from a tampered file.
    Nothing in the zip is read before this check;
 3. checks the list of files in the zip, and refuses one that holds an
-   absolute path, a `..` component or a symlink;
+   absolute path, a `..` component, a backslash or a symlink;
 4. unpacks it into a temporary folder outside the tingle folder, and finds the
    module in it: either the zip's top level holds `commands.json`, or the zip
    holds a single folder (such as the `repo-<sha>/` folder of a GitHub
@@ -472,7 +617,9 @@ The options apply to every form: `<name>`, `<source>/<name>` and
   (`Would install …` or `Would replace …`), without writing anything. It exits
   with the status the real run would have: 0, or 1 with the same refusal
   message (2 for a usage error). With a name, it never refreshes the catalog
-  (see [Install by name](#install-by-name)).
+  (see [Install by name](#install-by-name)). It is not the same thing as
+  [`tingle module check`](#tingle-module-check), which checks the files of
+  installed modules.
 - `--replace` — Replace an installed module of the same name. On a module that
   is not installed it is a plain install, so scripts can use it every time.
 - `--force` — Only with `--replace`. Replace the module even when its installed
@@ -546,6 +693,8 @@ The main cases:
 | Refusal | What to do |
 |---|---|
 | `<name> is already installed` | Add `--replace` to replace it. |
+| `vendor/<name> is a symlink; …` or `commands/vendor/<name>.json is a symlink; …` | tingle does not replace through a symlink. Unlink it with `tingle module remove <name>` (the target is not touched), then install. |
+| `<path> is a symlink; a module may not ship symlinks` | Remove the symlink from the module (see [Runtime dependencies](#runtime-dependencies)). |
 | `module name '<name>' is reserved` | The name is a built-in command or a tingle verb (`help`, `resolve`, `commands`); rename the module in `module.json`. |
 | `command '<cmd>' is already provided by core` | Rename that command in the module's `commands.json`. |
 | `command '<cmd>' is already provided by <other module>` | Rename the command, or remove the other module first (`tingle module remove <other module>`). |
@@ -688,7 +837,7 @@ listed module appears in its block; the others appear under
 | `invalid module.json: <reason>` | The module's `module.json` was edited by hand and is no longer valid. The reason is one of `not valid JSON`, `not an object`, `version is not a string` or `description is not a string`. The module's commands still work. | `tingle module install --replace --force --path <dir>` |
 | `missing integrity record: vendor/foo/.tingle-integrity.json` | The file in which tingle records what it installed is missing. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
 | `corrupt integrity record: vendor/foo/.tingle-integrity.json` | That record cannot be read. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
-| `requires newer tingle: 0.10.0 (installed: 0.9.0)` | The module needs a newer tingle than the one installed (for example after tingle was downgraded). | `tingle update, or install an older version of the module` |
+| `requires newer tingle: 1.1.0 (installed: 1.0.0)` | The module needs a newer tingle than the one installed (for example after tingle was downgraded). | `tingle update, or install an older version of the module` |
 | `invalid min_tingle_version: "v1"` | The minimum tingle version the module asks for is not a version number like `1.2.3`. | `replace the module with a fixed one (tingle module install --replace --force --path <dir>)` |
 
 A few more examples of findings as `list` prints them:
@@ -753,8 +902,8 @@ tingle module show <source>/<name>
 
 `show` takes exactly one module. `<name>` is a module name; `<source>/<name>`
 names a module in one source of your catalog. `tingle module show --help`
-prints the usage. It takes no other option: any option except `--help` and
-`--` is a usage error.
+prints the usage. It takes no other option: any option except `--help`, `-h`
+and `--` is a usage error.
 
 ### What it shows
 
@@ -808,7 +957,7 @@ foo
   zip sha256: 4f2c0d9a7b1e5c3a8d6f0b2e4a9c7d1f3b5e8a0c2d4f6b8a1c3e5d7f9b0a2c4e
   commands: foo-a, foo-b
   description: Lint and run things. (module.json, set by the module author)
-  min tingle version: 0.9.0 (module.json, set by the module author)
+  min tingle version: 1.0.0 (module.json, set by the module author)
   images (module.json, set by the module author):
     repo/foo-img:1.0
   catalog (default):
@@ -931,8 +1080,9 @@ tingle module check [<name>...]
 
 With no name, `check` checks every installed module. With one or more names,
 it checks only those, in the order you gave them (a name given twice is
-checked once). `tingle module check --help` prints the usage. It takes no
-other option: any option except `--help` and `--` is a usage error.
+checked once). `tingle module check --help` (or `-h`) prints the usage. It
+takes no other option: any option except `--help`, `-h` and `--` is a usage
+error.
 
 ### What it checks
 
@@ -1266,7 +1416,9 @@ tingle module remove: could not remove image example/my-tool:1.0.0; remove it wi
 
 **What is not covered.** `--prune-images` only handles images a module
 declares. To remove the core images of other tingle releases, use
-[`tingle update --prune-images`](update.md#removing-old-core-images).
+[`tingle update --prune-images`](update.md#removing-old-core-images). Any
+other image left in the cache you remove yourself, with `docker image rm` or
+`docker image prune`.
 
 ### Dry run (`--check`)
 
@@ -1441,6 +1593,45 @@ A source has a **name** and a **URL**:
   password (`https://user:token@…`), spaces or control characters. A query
   string (`?…`) is allowed. Private sources that need a password or a token
   are not supported.
+
+**Publishing a source.** To publish your own modules, serve a JSON index at an
+HTTPS address, and give that address to your users for
+`tingle module source add`:
+
+```json
+{
+  "format": 1,
+  "modules": [
+    {
+      "name": "my-module",
+      "version": "1.2.0",
+      "url": "https://example.com/modules/my-module-1.2.0.zip",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  ]
+}
+```
+
+- The index is one JSON object, of at most 1 MiB (1048576 bytes). `format` is
+  the number `1`, and `modules` is an array (it may be empty).
+- Each entry has four strings, all required:
+  - `name`: the module name (lowercase letters, digits and `-`, starting with a
+    letter). It must equal the `name` in the zip's `module.json`;
+  - `version`: a [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html) version,
+    such as `1.2.0`, `1.0.0-rc.1` or `1.0.0+build.5`. `latest`, `v1.2.0`, `1.2`
+    and `01.2.3` are refused;
+  - `url`: the address of the module's zip, with the same rules as a source URL.
+    It may be on another host than the index;
+  - `sha256`: the SHA-256 of that zip, as 64 hex characters.
+- Each module name appears once: an index offers one version of a module.
+- Unknown fields, at the top level or in an entry, are ignored.
+- The whole index is rejected when anything in it is invalid, including a
+  single bad entry or a name listed twice.
+- Make each `url` point to content that never changes, and publish a new version
+  under a new address. tingle does not detect a mutable address: when its
+  content changes, installs fail on the hash.
+- In the zip, put the module at the top level or in one single folder, with no
+  symlink, absolute path, `..` component or backslash.
 
 ### `source list`
 
@@ -1770,8 +1961,15 @@ tingle module source remove team
 ## Notes
 
 - Module files are never part of the tingle release: `tingle update` leaves
-  them in place. In a git checkout of tingle, `vendor/` and `commands/vendor/`
-  are git-ignored.
+  them in place, without hashing or removing anything in them. In a git checkout
+  of tingle, `vendor/` and `commands/vendor/` are git-ignored.
+- An installed module keeps working after `tingle update`, unless the new
+  release adds a built-in command or a tingle verb with one of the module's
+  command names. Then the whole module is skipped with a warning, and
+  [`tingle module list`](#tingle-module-list) reports it.
+- `tingle uninstall` removes no module: it only removes what `tingle install`
+  added to `~/.bashrc`. To remove a module, use
+  [`tingle module remove`](#tingle-module-remove).
 - The sources you added (`sources/vendor/`) are not part of the release
   either: `tingle update` keeps them, and updates only the default source
   (a shipped file, so a hand edit to it stops the update unless you use

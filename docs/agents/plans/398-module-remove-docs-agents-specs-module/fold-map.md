@@ -34,15 +34,15 @@ How to read it:
 | `README.md` | Compatibility | `docs/agents/module.md#layout` | pending |
 | `README.md` | Separation from the core | `docs/agents/module.md#layout` | pending |
 | `README.md` | Release guard | `docs/agents/module.md#layout` | pending |
-| `README.md` | Runtime dependencies | `docs/guides/module.md#runtime-dependencies` | pending |
+| `README.md` | Runtime dependencies | `docs/guides/module.md#runtime-dependencies` | added |
 | `README.md` | Runtime dependencies | `docs/agents/module.md#runtime-dependencies` | pending |
 | `README.md` | Interpreter version | `docs/guides/module.md#interpreter-version` | covered |
 | `README.md` | Interpreter version | `docs/agents/module.md#runtime-dependencies` | pending |
-| `README.md` | Inter-module calls | `docs/guides/module.md#core-helpers` | pending |
+| `README.md` | Inter-module calls | `docs/guides/module.md#core-helpers` | added |
 | `README.md` | Inter-module calls | `docs/agents/module.md#runtime-dependencies` | pending |
 | `README.md` | Core helpers | `docs/guides/module.md#core-helpers` | covered |
 | `README.md` | Core helpers | `docs/agents/module.md#runtime-dependencies` | pending |
-| `README.md` | Docker images | `docs/guides/module.md#declaring-docker-images` | pending |
+| `README.md` | Docker images | `docs/guides/module.md#declaring-docker-images` | added |
 | `README.md` | Docker images | `docs/guides/module.md#removing-a-modules-images` | covered |
 | `README.md` | Docker images | `docs/agents/module.md#runtime-dependencies` | pending |
 | `README.md` | Alternatives considered | drop (rejected alternatives) | dropped |
@@ -64,10 +64,10 @@ How to read it:
 | `README.md` | The `tingle module` surface | `docs/agents/module.md#module-surface` | pending |
 | `README.md` | Flag syntax | `docs/agents/module.md#module-surface` | pending |
 | `README.md` | Flag syntax | follow-up #D2 | pending |
-| `README.md` | Usage errors and help | `docs/guides/module.md#what-it-does` | pending |
+| `README.md` | Usage errors and help | `docs/guides/module.md#what-it-does` | added |
 | `README.md` | Usage errors and help | `docs/agents/module.md#module-surface` | pending |
 | `README.md` | Usage errors and help | follow-up #D2 | pending |
-| `README.md` | Completion | `docs/guides/module.md#what-it-does` | pending |
+| `README.md` | Completion | `docs/guides/module.md#what-it-does` | added |
 | `README.md` | Completion | `docs/agents/module.md#module-surface` | pending |
 | `README.md` | Replacement and the drift guard | `docs/guides/module.md#replacing-and-downgrading` | covered |
 | `README.md` | Replacement and the drift guard | `docs/agents/module.md#install-guard-chain` | pending |
@@ -84,24 +84,24 @@ How to read it:
 | `README.md` | Deferred | drop (deferred items) | dropped |
 | `README.md` | Enable and disable | `docs/guides/module.md#switching-a-module-off` | covered |
 | `README.md` | Surface alternatives | drop (rejected alternatives) | dropped |
-| `README.md` | Trust model | `docs/guides/module.md#trust-a-module-runs-as-you` | pending |
+| `README.md` | Trust model | `docs/guides/module.md#trust-a-module-runs-as-you` | added |
 | `README.md` | Trust model | `docs/agents/module.md#trust-model` | pending |
 | `README.md` | Trust model | `docs/agents/architecture.md#module-trust-model` | pending |
 | `README.md` | Integrity | `docs/guides/module.md#install-by-name` | covered |
 | `README.md` | Integrity | `docs/agents/module.md#trust-model` | pending |
-| `README.md` | Signing | `docs/guides/module.md#trust-a-module-runs-as-you` | pending |
+| `README.md` | Signing | `docs/guides/module.md#trust-a-module-runs-as-you` | added |
 | `README.md` | Signing | `docs/agents/module.md#trust-model` | pending |
-| `README.md` | Curation | `docs/guides/module.md#trust-a-module-runs-as-you` | pending |
+| `README.md` | Curation | `docs/guides/module.md#trust-a-module-runs-as-you` | added |
 | `README.md` | Curation | `docs/agents/module.md#trust-model` | pending |
 | `README.md` | Curation | follow-up #D1 | pending |
 | `README.md` | Backward compatibility | `docs/agents/module.md#backward-compatibility` | pending |
 | `README.md` | Usage status | `docs/agents/module.md#backward-compatibility` | pending |
-| `README.md` | Module commands across releases | `docs/guides/module.md#what-the-module-folder-holds` | pending |
-| `README.md` | Module commands across releases | `docs/guides/module.md#notes` | pending |
+| `README.md` | Module commands across releases | `docs/guides/module.md#what-the-module-folder-holds` | added |
+| `README.md` | Module commands across releases | `docs/guides/module.md#notes` | added |
 | `README.md` | Module commands across releases | `docs/agents/module.md#backward-compatibility` | pending |
-| `README.md` | Core images and trust notices | `docs/guides/module.md#declaring-docker-images` | pending |
+| `README.md` | Core images and trust notices | `docs/guides/module.md#declaring-docker-images` | added |
 | `README.md` | Core images and trust notices | `docs/agents/module.md#backward-compatibility` | pending |
-| `README.md` | Updater interaction | `docs/guides/module.md#notes` | pending |
+| `README.md` | Updater interaction | `docs/guides/module.md#notes` | added |
 | `README.md` | Updater interaction | `docs/agents/module.md#backward-compatibility` | pending |
 | `README.md` | Downgrading | `docs/guides/module.md#notes` | covered |
 | `README.md` | Downgrading | `docs/agents/module.md#backward-compatibility` | pending |
@@ -244,9 +244,9 @@ How to read it:
 | `sources.md` | Invalid source files | `docs/agents/module.md#sources-and-catalog` | pending |
 | `sources.md` | Order | `docs/guides/module.md#source-list` | covered |
 | `sources.md` | Order | `docs/agents/module.md#sources-and-catalog` | pending |
-| `sources.md` | Index format | `docs/guides/module.md#what-a-source-is` | pending |
+| `sources.md` | Index format | `docs/guides/module.md#what-a-source-is` | added |
 | `sources.md` | Index format | `docs/agents/module.md#sources-and-catalog` | pending |
-| `sources.md` | Version grammar | `docs/guides/module.md#what-a-source-is` | pending |
+| `sources.md` | Version grammar | `docs/guides/module.md#what-a-source-is` | added |
 | `sources.md` | Version grammar | `docs/agents/module.md#sources-and-catalog` | pending |
 | `sources.md` | Index versions | `docs/guides/module.md#tingle-module-install` | covered |
 | `sources.md` | Index versions | `docs/agents/module.md#sources-and-catalog` | pending |
@@ -265,7 +265,7 @@ How to read it:
 | `sources.md` | Usage errors | `docs/guides/module.md#tingle-module-source` | covered |
 | `sources.md` | Messages | `docs/guides/module.md#tingle-module-source` | covered |
 | `sources.md` | Messages | `docs/agents/module.md#sources-and-catalog` | pending |
-| `sources.md` | Completion | `docs/guides/module.md#what-it-does` | pending |
+| `sources.md` | Completion | `docs/guides/module.md#what-it-does` | added |
 | `sources.md` | Completion | `docs/agents/module.md#module-surface` | pending |
 | `sources.md` | Edge cases | `docs/agents/module.md#sources-and-catalog` | pending |
 | `sources.md` | Trust and hardening | `docs/guides/module.md#trust-a-module-runs-as-you` | covered |
