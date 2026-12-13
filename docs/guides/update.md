@@ -475,10 +475,9 @@ Updating tingle in /home/you/.tingle
 Would remove image darthjee/tingle:1.1.0
 ```
 
-On a web install, the list is worked out for the version you would update to.
-On a git checkout it is worked out for the version currently checked out, so
-when the pull brings a new version, the real run also removes the images of
-the current one.
+The list is worked out for the version you would update to, so it matches
+what a real run would remove. On a git checkout, that is the version the pull
+would bring, read from `shell/linux/VERSION` on the branch's upstream.
 
 ### If an image cannot be removed
 
