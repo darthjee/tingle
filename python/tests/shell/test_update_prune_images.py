@@ -646,13 +646,16 @@ def test_git_docker_down_pulls_nothing(checkout, docker):
 
 
 def test_git_failed_install_removes_nothing(checkout, docker):
+    """The pulled `tingle install` fails: its status is kept and nothing is removed."""
+    installer = checkout.upstream / "shell" / "install" / "executor.sh"
+    installer.write_text("#!/usr/bin/env bash\nexit 3\n")
     checkout.advance()
     docker.add_tag(CORE, "1.0.0")
-    (checkout.layout.home / ".bashrc").mkdir()
 
     result = checkout.update(FLAG)
 
-    assert result.code != 0
+    assert result.code == 3, result.stderr
+    assert checkout.core_tag() == TARGET
     assert docker.calls() == [["info"]]
     assert image_lines(result.stdout) == []
 
