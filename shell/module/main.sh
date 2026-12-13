@@ -415,7 +415,7 @@ install_by_name() {
 }
 
 # install_invalid_name <target>
-# The invalid-name refusal (README "Output and message conventions"): not a
+# The invalid-name refusal (module.md, "Output and message conventions"): not a
 # usage error, so status 1 and no usage lines.
 install_invalid_name() {
     sanitize "tingle module install: invalid module name '$1'" >&2

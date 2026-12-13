@@ -1,4 +1,4 @@
-"""``tingle module install --path <dir>`` end to end, through the hub (module-install "Tests").
+"""``tingle module install --path <dir>`` end to end, through the hub.
 
 These tests prove that the **command** wires the guard chain and the write
 procedure of ``install/module.sh`` correctly: the flags reach the request

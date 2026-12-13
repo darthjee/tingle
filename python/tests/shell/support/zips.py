@@ -1,4 +1,4 @@
-"""Module zips built at run time with ``zipfile`` (catalog.md "Tests", #401).
+"""Module zips built at run time with ``zipfile`` (module.md "Catalog tests", #401).
 
 Nothing binary is committed: every zip a test serves is written here, and its
 ``sha256`` is computed when it is built.

@@ -1,4 +1,4 @@
-"""Updater and release tests of the module sources (sources.md "Release mechanism", #467).
+"""Updater and release tests of the module sources (module.md "Release mechanism", #467).
 
 - ``scripts/release_cli.sh build <X.Y.Z>`` generates ``sources/default.json``
   pinned to the tag (never tracked) and ships the tracked

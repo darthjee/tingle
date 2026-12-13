@@ -96,7 +96,7 @@
 #     process per batch of files.
 #
 #   read_command_map <file>
-#     The map reader (README "Map reading contract"): NUL-terminated fields,
+#     The map reader (module.md, "Map reading contract"): NUL-terminated fields,
 #     "ok" then name, path, short_help, long_help per command; nothing at
 #     all for a file that is not a valid command map.
 #
@@ -113,7 +113,7 @@
 #
 #   module_name_is_valid <name>, command_name_is_valid <name>,
 #   command_path_is_safe <module> <path>
-#     The name and path checks (README "Naming", "The `path` rule").
+#     The name and path checks (module.md, "Naming", "The path rule").
 #
 
 # shellcheck source=SCRIPTDIR/manifest.sh
@@ -209,7 +209,7 @@ command_name_is_valid() {
     return 0
 }
 
-# The `path` rule for vendor commands (README, "The `path` rule").
+# The `path` rule for vendor commands (module.md, "The path rule").
 command_path_is_safe() {
     local module="$1" path="$2"
 
@@ -225,7 +225,7 @@ command_path_is_safe() {
     return 0
 }
 
-# Map reading contract (README, "Map reading contract"): one jq process per
+# Map reading contract (module.md, "Map reading contract"): one jq process per
 # map, NUL-terminated fields: "ok", then name, path, short_help, long_help
 # for each command. No output at all for a file that is not a valid map.
 # shellcheck disable=SC2016  # jq program: $vars are jq's, not the shell's
@@ -251,7 +251,7 @@ JQ_MAP_PROGRAM='
 
 read_command_map() {
     local _nul
-    # A raw NUL byte: refuse the file whatever the jq version (deviation 22).
+    # A raw NUL byte: refuse the file whatever the jq version.
     if IFS= read -r -d '' _nul < "$1"; then
         return 0
     fi
@@ -260,8 +260,8 @@ read_command_map() {
 
 # module_sanitize <text>
 # Prints <text> with every control character (C0, DEL, and C1 in its UTF-8
-# encoding) replaced with "?", whatever the locale (README "Untrusted text on
-# the terminal").
+# encoding) replaced with "?", whatever the locale (module.md, "Untrusted
+# text").
 module_sanitize() {
     local LC_ALL=C text="$1" c1=$'\xc2[\x80-\x9f]'
     text="${text//$c1/?}"
@@ -903,7 +903,7 @@ module_check_vendor_writable() {
 
 # module_set_paths <install_root> <name>
 # Sets the paths of the module <name>: its folder and map, and its four
-# staging entries (README "Layout").
+# staging entries (module.md, "Layout").
 module_set_paths() {
     local root="$1" name="$2"
     MODULE_P_FOLDER="$root/vendor/$name"

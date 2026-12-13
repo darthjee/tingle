@@ -1,4 +1,4 @@
-"""``install/sources.sh``: validation and resolution routines (sources.md, #467).
+"""``install/sources.sh``: validation and resolution (module.md "Sources and catalog", #467).
 
 Every routine is called directly through ``call_fn`` with table-driven cases:
 the URL rules, the source files read by ``sources_read``, the index format

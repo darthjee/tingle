@@ -1,10 +1,9 @@
 """The guard chain of ``install/module.sh``: check 0, the snapshot and checks 1 to 10.
 
-install-guard "Guard chain" and "Tests" (#385, #386, #387, #388, #389, #390,
-#376, #391). Every refusal asserts its exact text (module-install
-"Messages") and that nothing was written: the install root is identical
-before and after (``tree_state``: every entry with its mode and hash), no
-lock is left, and the snapshot's temporary folder is gone.
+module.md "Guard chain" (#385, #386, #387, #388, #389, #390, #376, #391).
+Every refusal asserts its exact text and that nothing was written: the install
+root is identical before and after (``tree_state``: every entry with its mode
+and hash), no lock is left, and the snapshot's temporary folder is gone.
 """
 
 import json

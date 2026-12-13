@@ -1,4 +1,4 @@
-"""Loader registration (loader.md "Tests", Registration): core and vendor registries."""
+"""Loader registration (module.md "Loader"): core and vendor registries."""
 
 import json
 
@@ -321,10 +321,10 @@ NON_ASCII_OR_UPPER = ("Hello", "hEllo", "helloZ", "héllo", "abÉ", "é", "Ab", 
 
 @pytest.mark.parametrize("check", ["module_name_is_valid", "command_name_is_valid"])
 def test_name_checks_refuse_upper_and_accented_under_utf8(call_fn, hub_functions, check):
-    """Upper-case and accented names are refused under a UTF-8 locale (D3).
+    """Upper-case and accented names are refused under a UTF-8 locale.
 
-    Meaningful on macOS bash 3.2 (see technical-checks D3); passes trivially on
-    Alpine bash 3.2 and Debian bash 5. Kept in the suite for that manual run.
+    Meaningful on macOS bash 3.2 only; passes trivially on Alpine bash 3.2 and
+    Debian bash 5. Kept in the suite for that manual run.
     """
     for name in NON_ASCII_OR_UPPER:
         assert call_fn(hub_functions, check, name, env=UTF8).code == 1, name

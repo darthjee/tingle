@@ -1,4 +1,4 @@
-"""``tingle module install <name>|<source>/<name>`` (catalog.md "Install by name tests", #401).
+"""``tingle module install <name>|<source>/<name>`` (module.md "Fetch step contract", #401).
 
 The fake ``curl`` (``support/catalog.py``) serves the indexes and the zips,
 which ``support/zips.py`` builds at run time; the call log shows what was

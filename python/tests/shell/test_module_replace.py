@@ -1,7 +1,7 @@
 """Replacement, the drift guard, ``module_rehash``, orphans, the lock and the dry run.
 
-install-guard "Replacement and the drift guard", "The re-hash routine", "Dry
-run", "Lock" and "Tests" (#385, #386, #387, #390). Escape targets of the
+module.md "Replacement and the drift guard", "The re-hash routine", "Dry run"
+and "Lock" (#385, #386, #387, #390). Escape targets of the
 malicious records are FIFOs in ``outside/``: opening one would hang the run,
 so a test that finishes proves it was never opened.
 """

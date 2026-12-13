@@ -1,4 +1,4 @@
-"""The ``tingle module`` command line (README "Usage errors and help", module-install "Usage").
+"""The ``tingle module`` command line (module.md "Flag syntax", "Usage errors and help").
 
 - Every usage error exits 2 with the message and the usage lines on stderr,
   prints nothing on stdout, writes nothing, takes no lock and never sources
@@ -8,7 +8,7 @@
 - A well-formed call reaches ``install/module.sh`` (``install/sources.sh``
   for ``source`` and ``refresh``, whose usage errors never source either
   library).
-- ``install`` takes ``<name>`` or ``<source>/<name>`` (catalog.md "Install
+- ``install`` takes ``<name>`` or ``<source>/<name>`` (module.md "Install
   argument"): a URL and a pinned ``<name>@<version>`` are usage errors, and a
   malformed name is refused (1) before any library is sourced.
 """

@@ -1,4 +1,4 @@
-"""The command line of ``tingle module show`` (README "tingle module show").
+"""The command line of ``tingle module show`` (module.md "tingle module show").
 
 - ``show`` takes exactly one name and ``--help``/``-h``: a missing name, a
   second one or any other option is a usage error (2) found before

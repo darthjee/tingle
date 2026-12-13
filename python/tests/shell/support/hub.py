@@ -14,7 +14,7 @@ from pathlib import Path
 
 from tests.shell.support.env import SYSTEM_PATH
 
-# The reader and the checks, self-contained by contract (README "Naming").
+# The reader and the checks, self-contained by contract (module.md "Map reading contract").
 READER_AND_CHECKS = (
     "JQ_MAP_PROGRAM",
     "module_name_is_valid",

@@ -27,7 +27,7 @@
 # Functions (the whole interface; every other function is internal):
 #
 #   module_name_is_valid <name>
-#     The module name pattern (README "Naming"), also used for source names.
+#     The module name pattern (module.md, "Naming"), also used for source names.
 #
 #   sources_url_is_valid <url>
 #     0 when <url> starts with https://, has a non-empty authority (the part

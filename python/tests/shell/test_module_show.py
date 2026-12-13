@@ -1,11 +1,10 @@
-"""``tingle module show`` (README "tingle module show"; ``shell/module/show.sh``).
+"""``tingle module show`` (module.md "tingle module show"; ``shell/module/show.sh``).
 
 - The report of an installed module: origin, recorded and declared versions,
   zip hash, commands, the known ``module.json`` keys, the same ``!``/``→``
   findings as ``list``, then the catalog block(s).
 - One test per ``list`` finding kind, asserting the lines equal ``list``'s.
-- The catalog part of every case of the spec's table, and a module that is
-  only in the catalog.
+- Every case of the catalog part, and a module that is only in the catalog.
 - ``show`` is read-only, never fetches (``curl`` is never called, with or
   without a local catalog), never re-hashes (``sha256sum`` and ``shasum`` are
   never called) and never reads through a symlink.

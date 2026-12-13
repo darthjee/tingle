@@ -1,8 +1,9 @@
-"""Map reading edge cases (loader.md "Tests", #388): the reader, the sort and odd file names.
+"""Map reading edge cases (module.md "Map reading contract", #388).
 
-The reader cases call ``read_command_map`` copied out of the hub under test and
-check its exact NUL-terminated stream; the hub-level cases check what the
-loader makes of the same maps (a vendor map skipped whole, a core map fatal).
+They cover the reader, the sort and odd file names. The reader cases call
+``read_command_map`` copied out of the hub under test and check its exact
+NUL-terminated stream; the hub-level cases check what the loader makes of the
+same maps (a vendor map skipped whole, a core map fatal).
 """
 
 import json
@@ -16,7 +17,7 @@ NUL = "\0"
 CONTROLS = {"NUL": "\x00", "ESC": "\x1b", "DEL": "\x7f", "C1": "\x85"}
 NOT_VALID = "not a valid command map"
 
-# Raw NUL byte probes (technical-checks R, X01 to X04).
+# Raw NUL byte probes (X01 to X04).
 RAW_NUL_PROBES = {
     "X01": b'{"a":{"path":"p"}}\x00]]]]',
     "X02": b"{}\n\x00garbage",
@@ -24,7 +25,7 @@ RAW_NUL_PROBES = {
     "X04": b'{"a":{"path":\x00zz}}\n',
 }
 
-# The reader before #388 (technical-checks R), for the released core maps.
+# The reader before #388, for the released core maps.
 PREVIOUS_PROGRAM = """
   if length == 1 and (.[0] | type) == "object" then
     "ok",

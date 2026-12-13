@@ -164,7 +164,7 @@ JQ_MAP_PROGRAM='
 
 read_command_map() {
     local _nul
-    # A raw NUL byte: refuse the file whatever the jq version (deviation 22).
+    # A raw NUL byte: refuse the file whatever the jq version.
     if IFS= read -r -d '' _nul < "$1"; then
         return 0
     fi

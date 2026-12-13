@@ -1,4 +1,4 @@
-"""The command line and completion of ``tingle module check`` (README "tingle module check").
+"""The command line and completion of ``tingle module check`` (module.md "tingle module check").
 
 - ``check`` takes names and ``--help``/``-h`` only: any other option is a
   usage error (2) found before ``install/module.sh`` is sourced, with the

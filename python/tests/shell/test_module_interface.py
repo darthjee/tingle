@@ -1,4 +1,4 @@
-"""The interface of ``install/module.sh`` (install-guard "install/module.sh interface", #387).
+"""The interface of ``install/module.sh`` (module.md "Interface", #387).
 
 - Sourcing it defines the public functions, declares the request globals
   empty, sets no shell option and runs nothing.
