@@ -1265,10 +1265,8 @@ tingle module remove: could not remove image example/my-tool:1.0.0; remove it wi
 ```
 
 **What is not covered.** `--prune-images` only handles images a module
-declares. The core images of an older tingle release that `tingle update`
-left in the cache are not removed by it; that is tracked in
-[#473](https://github.com/darthjee/tingle/issues/473). Remove them with
-`docker image rm` by hand.
+declares. To remove the core images of other tingle releases, use
+[`tingle update --prune-images`](update.md#removing-old-core-images).
 
 ### Dry run (`--check`)
 

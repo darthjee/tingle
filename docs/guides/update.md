@@ -26,6 +26,9 @@ How it updates depends on how that folder was installed:
   the current branch with `git pull --ff-only` and then re-runs
   `tingle install`. See [Updating a git checkout](#updating-a-git-checkout).
 
+With `--prune-images`, it also removes the core Docker images of other tingle
+versions; see [Removing old core images](#removing-old-core-images).
+
 `tingle update` first shipped in 0.4.0. An install on 0.3.x or earlier has no
 `tingle update`, and the one-line installer refuses to run over a folder that
 already has a `tingle.json`, so moving such an install to 0.4.0 is a manual
@@ -36,6 +39,7 @@ and run the one-line installer again.
 
 - A tingle folder on 0.4.0 or later (see [What it does](#what-it-does)).
 - Write access to the tingle folder.
+- For `--prune-images` only: Docker, installed and running.
 - For a **git checkout**: `git`, and network access to the branch's upstream
   remote.
 - For a **web install** only:
@@ -49,7 +53,7 @@ and run the one-line installer again.
 ## Usage
 
 ```
-tingle update [--check] [--force] [<version>]
+tingle update [--check] [--force] [--prune-images] [<version>]
 ```
 
 ### Update to the latest release
@@ -100,6 +104,8 @@ A pinned version:
   with **no** `v` prefix;
 - must be **0.4.0 or later**; older versions are refused with
   `tingle update can only install 0.4.0 or later`;
+- must be **1.1.0 or later** when you also pass `--prune-images` (see
+  [Removing old core images](#removing-old-core-images));
 - may be older than the installed version (a downgrade). This is the only
   way to go back to an older version: without a pinned version,
   `tingle update` never installs a release older than the one you have;
@@ -127,9 +133,14 @@ Pins are refused on a git checkout; check out a tag yourself instead (see
   Either way it exits 0 without changing anything in the tingle folder. The
   one exception: when the latest release is older than the installed version,
   `--check` reports the same refusal as a real update and exits 1 (see
-  [No silent downgrades](#no-silent-downgrades)).
+  [No silent downgrades](#no-silent-downgrades)). With `--prune-images`, it
+  also lists the images a real run would remove, and removes none.
 - `--force` — Web installs only. Update even when shipped files were edited
   locally. Those edits are overwritten. It is refused on a git checkout.
+- `--prune-images` — After a successful update, remove the core Docker images
+  of other tingle versions. It is off by default, works on web installs and
+  git checkouts, and needs Docker. Available from 1.1.0. See
+  [Removing old core images](#removing-old-core-images).
 
 ### Confirmation (web installs only)
 
@@ -201,6 +212,9 @@ If the tingle folder is a clone of the repository, `tingle update`:
 4. re-runs [`tingle install`](install.md) from the freshly pulled folder, so
    `~/.bashrc` and the bash completion pick up the new version. The exit
    status of `tingle update` is the exit status of that `tingle install`.
+   With `--prune-images`, the old core images are removed after a successful
+   `tingle install`, and a failed removal also makes `tingle update` exit 1
+   (see [Removing old core images](#removing-old-core-images)).
 
 There is no confirmation prompt. Only `git` is needed; `curl`, `unzip` and
 `jq` are not. Untracked files (files git does not know about) do not stop the
@@ -308,6 +322,173 @@ tingle folder, `<branch>` the current branch and `<upstream>` its upstream.
 
   Install git, or add it to your `PATH`.
 
+## Removing old core images
+
+tingle runs some of its commands in Docker images tagged with its own version.
+After an update, the images of the previous version stay in your local Docker
+cache. To remove them, add `--prune-images`:
+
+```
+tingle update --prune-images
+```
+
+Without the flag, `tingle update` never removes any image.
+
+### Upgrading from before 1.1.0
+
+`--prune-images` is available from tingle **1.1.0**. An older `tingle update`
+does not know the option and refuses it
+(`tingle update: unknown option '--prune-images'`). So the first update from an
+older install runs without it:
+
+```
+# First: update to 1.1.0 or later, without the flag.
+tingle update
+
+# Then: clean up the old images.
+tingle update --prune-images
+```
+
+The second run also works when tingle is already up to date.
+
+### What is removed
+
+The local images that match both of these:
+
+- the repository is one of tingle's four core images, with or without a
+  `docker.io/` prefix:
+  - `darthjee/tingle`
+  - `darthjee/tingle_rubycritic`
+  - `darthjee/tingle_js_complexity`
+  - `darthjee/tingle_php_complexity`
+- the tag is a release version (`X.Y.Z` or `X.Y.Z-<suffix>`) other than the
+  installed one, which is the version in `shell/linux/VERSION` in the tingle
+  folder.
+
+Every release tag except the installed one is removed, including **newer**
+tags left behind by a downgrade. Docker pulls an image again the next time
+something needs it.
+
+tingle does not know which images you use outside tingle. If you use an older
+core image yourself and no container or module holds it, it is removed too.
+Run [`--check`](#previewing-the-removal) first if in doubt.
+
+### What is kept
+
+These are never touched:
+
+- images of the installed version;
+- any image outside the four core repositories, including the images of
+  modules (see
+  [Removing a module's images](module.md#removing-a-modules-images));
+- tags that are not release versions, such as a locally built
+  `darthjee/tingle:dev`;
+- untagged (`<none>`) images; use `docker image prune` for those.
+
+An old core image is also kept, with a line on stderr naming the reason, when:
+
+| Reason | Meaning |
+|---|---|
+| `used by module <name>` | An installed module declares that image in the `images` key of its `module.json`, by tag or by digest (see [Declaring Docker images](module.md#declaring-docker-images)). |
+| `in use by a container` | A container, running or stopped, was created from it. |
+
+```
+tingle update: kept image darthjee/tingle_rubycritic:1.1.0 (in use by a container)
+```
+
+If a module's `images` list is malformed, tingle warns and goes on, and that
+module protects no image:
+
+```
+tingle update: ignoring malformed images list of module <name>
+```
+
+### When the images are removed
+
+Images are removed only **after the update ends successfully**, so the new
+version is in place first. If the update is refused, aborted (for example at
+the `Proceed? [y/N]` prompt, or because of locally edited files) or fails, no
+image is removed.
+
+When tingle is already up to date, the old images are removed straight away:
+
+```
+Updating tingle in /home/you/.tingle
+tingle is already up to date (1.1.0)
+Removed image darthjee/tingle:1.0.0
+Removed image darthjee/tingle_rubycritic:1.0.0
+```
+
+If there is nothing to remove, tingle prints:
+
+```
+No old core image to remove
+```
+
+As usual, `tingle update --prune-images` updates tingle first when there is a
+newer release. To only clean up a web install, pin the version you already
+have (`tingle --version` prints it):
+
+```
+tingle update --prune-images 1.1.0
+```
+
+### Docker must be running
+
+With `--prune-images`, tingle checks Docker **before anything is downloaded or
+changed**, even when there turns out to be nothing to remove. If Docker is not
+installed, or its daemon does not answer within 10 seconds, the whole update is
+refused with exit 1:
+
+```
+tingle update: --prune-images needs Docker, which is not installed; retry without --prune-images
+tingle update: --prune-images needs Docker, which is not running; start it or retry without --prune-images
+```
+
+Start Docker and retry, or run the update without the flag.
+
+### Versions before 1.1.0
+
+The version you update to does the removal, so it must be 1.1.0 or later (a
+1.1.0 pre-release counts as earlier). Anything older is refused with exit 1,
+and nothing is changed:
+
+```
+tingle update: --prune-images requires a target version 1.1.0 or later
+```
+
+To go back to such a version, leave the flag out.
+
+### Previewing the removal
+
+```
+tingle update --check --prune-images
+```
+
+This prints what `--check` prints, then `Would remove image <ref>` for each
+image a real run would remove, and the `kept image` lines. It removes nothing,
+but it does need Docker to be running.
+
+```
+Updating tingle in /home/you/.tingle
+1.1.0 → 1.2.0
+Would remove image darthjee/tingle:1.1.0
+```
+
+On a web install, the list is worked out for the version you would update to.
+On a git checkout it is worked out for the version currently checked out, so
+when the pull brings a new version, the real run also removes the images of
+the current one.
+
+### If an image cannot be removed
+
+The update stays applied. tingle goes on with the other images, prints this
+for each failed one, and exits 1 at the end:
+
+```
+tingle update: could not remove image darthjee/tingle:1.0.0; remove it with 'docker image rm darthjee/tingle:1.0.0'
+```
+
 ## Examples
 
 ```
@@ -328,6 +509,12 @@ tingle update 0.5.0-rc1
 
 # Update even though you edited some shipped files (your edits are lost).
 tingle update --force
+
+# Update, then remove the core Docker images of other versions.
+tingle update --prune-images
+
+# See what would be updated and which images would be removed.
+tingle update --check --prune-images
 
 # Update from a script, without the prompt.
 TINGLE_ASSUME_YES=1 tingle update
@@ -640,7 +827,9 @@ source ~/.bashrc
 
 ## Troubleshooting
 
-The failures below apply to web installs. For a git checkout, see
+The failures below apply to web installs, except for the `--prune-images` ones
+and the unknown option or extra argument, which apply to git checkouts too.
+For other git checkout failures, see
 [When a git checkout is not updated](#when-a-git-checkout-is-not-updated).
 Every failure below exits non-zero (an update that finds nothing to do,
 `tingle is already up to date (<version>)`, is not a failure and exits 0).
@@ -653,9 +842,23 @@ after you confirm, start with `installer.sh: `.
 
 - **Unknown option or extra argument:** `tingle update: unknown option
   '<option>'` or `tingle update: unexpected argument '<argument>'`, followed
-  by the usage line `usage: tingle update [--check] [--force] [<version>]`.
-  Only `--check`, `--force` and a single version are accepted. This applies
-  to git checkouts too.
+  by the usage line
+  `usage: tingle update [--check] [--force] [--prune-images] [<version>]`.
+  Only `--check`, `--force`, `--prune-images` and a single version are
+  accepted. An `unknown option '--prune-images'` means your tingle is older
+  than 1.1.0: update without the flag first (see
+  [Upgrading from before 1.1.0](#upgrading-from-before-110)).
+- **`--prune-images` needs Docker:** `tingle update: --prune-images needs
+  Docker, which is not installed; retry without --prune-images`, or `tingle
+  update: --prune-images needs Docker, which is not running; start it or retry
+  without --prune-images`. Nothing was downloaded or changed. Install or start
+  Docker and retry, or leave the flag out.
+- **Target too old for `--prune-images`:** `tingle update: --prune-images
+  requires a target version 1.1.0 or later`. Pick 1.1.0 or later, or leave the
+  flag out.
+- **An old image could not be removed:** `tingle update: could not remove
+  image <ref>; remove it with 'docker image rm <ref>'`. The update itself was
+  applied, and tingle exits 1. Run that command to see Docker's own error.
 - **Missing tool:** `tingle update: required tool '<tool>' not found on PATH`,
   where `<tool>` is `curl`, `unzip` or `jq`. Install it, or add it to your
   `PATH`, and try again.
