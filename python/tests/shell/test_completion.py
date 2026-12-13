@@ -88,3 +88,21 @@ def test_vendor_command_level_two_uses_its_completion(complete, make_module, tin
 
     assert complete("hello", "").words == ("alpha", "beta", "other")
     assert complete("hello", "a").words == ("alpha",)
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        pytest.param([""], ("--check", "--force", "--prune-images"), id="no-flag"),
+        pytest.param(["--p"], ("--prune-images",), id="prefix"),
+        pytest.param(["--prune-images", ""], ("--check", "--force"), id="after-prune"),
+        pytest.param(["--check", "1.2.0", ""], ("--force", "--prune-images"), id="after-version"),
+        pytest.param(["--prune-images", "--p"], (), id="offered-once"),
+        pytest.param(["--check", "--force", "--prune-images", ""], (), id="all-given"),
+    ],
+)
+def test_update_flags_are_completed_once(complete, words, expected):
+    """``tingle update <TAB>`` offers each of its flags only while it is not on the line."""
+    result = complete("update", *words)
+
+    assert (result.code, result.words, result.stderr) == (0, expected, "")

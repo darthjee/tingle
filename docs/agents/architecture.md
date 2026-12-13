@@ -665,22 +665,64 @@ verifies the zip), `install/installer.sh` (copies files and writes
 `tingle.json`), `install/update.sh` (update mode), and the sourced libraries
 `install/manifest.sh` (hashes and `tingle.json` helpers),
 `install/verify.sh` (signature helpers), `install/lock.sh` (the shared write
-lock, below), `install/module.sh` (the module install guard chain and write
-procedure) and `install/sources.sh` (module sources: source-file and index
-validation, name resolution across sources, and the `tingle module source
-list|add|remove` bodies; see
+lock, below), `install/docker.sh` (the Docker helpers for `--prune-images`),
+`install/core_images.sh` (the core image pruning of `tingle update
+--prune-images`, [below](#core-image-pruning)), `install/module.sh` (the module
+install guard chain and write procedure) and `install/sources.sh` (module
+sources: source-file and index validation, name resolution across sources, and
+the `tingle module source list|add|remove` bodies; see
 [specs/module/sources.md](specs/module/sources.md#implementation)), which
-`shell/module/executor.sh` sources next to `module.sh`. `install/release_key.pub` holds the release public key. Owned by
-the `shell` agent. The zip and `tingle.json` contracts are in
+`shell/module/executor.sh` sources next to `module.sh`.
+`install/release_key.pub` holds the release public key. Owned by the `shell`
+agent. The zip and `tingle.json` contracts are in
 [tingle-release-zip.md](tingle-release-zip.md).
 
 The sourced libraries only define functions and a few empty globals: they set
 no shell options and run nothing when sourced, and each one sources its own
 dependencies from its own folder. `install/installer.sh` checks that its
 helpers are present before it starts (`manifest.sh`, `lock.sh`, `update.sh`,
-`verify.sh`): `lock.sh` is in the list because `update.sh` sources it.
-`module.sh` and `sources.sh` are not, because the installer never sources
-them.
+`verify.sh`, `docker.sh`, `core_images.sh`): `lock.sh` is in the list because
+`update.sh` sources it, and `docker.sh` and `core_images.sh` because update
+mode prunes with them. `module.sh` and `sources.sh` are not, because the
+installer never sources them.
+
+#### Core image pruning
+
+`tingle update --prune-images`
+([#473](https://github.com/darthjee/tingle/issues/473)) is opt-in. It removes
+the local tags of the four core repositories (`darthjee/tingle`,
+`darthjee/tingle_rubycritic`, `darthjee/tingle_js_complexity` and
+`darthjee/tingle_php_complexity`) whose tag is a release version other than the
+installed one, read from `shell/linux/VERSION`. Without the flag, `tingle
+update` behaves as before.
+
+- **Shared Docker helpers.** `install/docker.sh` holds the preflight, the image
+  and container lookups and the removal loop, all prefixed `docker_`.
+  `install/module.sh` (for `tingle module ... --prune-images`) and
+  `install/core_images.sh` both use it. Each caller passes its own message
+  prefix, so the `tingle module` messages do not change. It must stay safe
+  under `set -euo pipefail` and bash 3.2.
+- **Entry point.** `core_prune_images <install_root> <installed_tag>
+  <dry_run>` in `install/core_images.sh` returns 1 when the preflight or a
+  removal fails. An image is kept, with a `tingle update: kept image <ref>
+  (<reason>)` line on stderr, when an installed module declares it in the
+  `images` list of its `module.json` (`used by module <name>`) or a container,
+  running or stopped, uses it (`in use by a container`). Both rules compare
+  image IDs. With no candidate it prints `No old core image to remove`.
+- **Preflight first.** `shell/update/executor.sh` runs the Docker preflight
+  before any network call, download or change. A failure exits 1.
+- **Target floor.** A web install refuses the flag, with status 1, for a target
+  below 1.1.0 (`PRUNE_IMAGES_MIN_VERSION`), whose installer would ignore it.
+- **Where it prunes.** Only after a successful update. The running executor
+  cannot do it itself, so on a web install it exports
+  `TINGLE_UPDATE_PRUNE_IMAGES=1` (unset otherwise) and `install/update.sh`, in
+  the new release, prunes after `update_wire`. On a git checkout the executor
+  execs `shell/update/after_pull.sh` instead of `bin/tingle install`; that
+  script runs `bin/tingle install` and then prunes. On the "already up to
+  date" path the executor prunes itself.
+- **`--check`.** The executor only lists, with read-only Docker commands, what
+  would be removed (`Would remove image <ref>`).
+- **Exit status.** A failed removal exits 1 and the update stays applied.
 
 #### Write lock
 

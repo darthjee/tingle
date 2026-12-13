@@ -12,7 +12,7 @@
 # execs the freshly pulled bin/tingle install.
 #
 # Usage:
-#   tingle update [--check] [--force] [<version>]
+#   tingle update [--check] [--force] [--prune-images] [<version>]
 #
 # Inputs:
 #   <version>          - Pin the target version: X.Y.Z or X.Y.Z-<suffix>, no
@@ -31,6 +31,17 @@
 #   --force            - Go ahead even when shipped files were edited locally.
 #                        Passed to the installer as TINGLE_UPDATE_FORCE=1.
 #                        Refused on a git checkout.
+#   --prune-images     - After a successful update, remove the local images of
+#                        the core repositories (darthjee/tingle and
+#                        darthjee/tingle_{rubycritic,js_complexity,
+#                        php_complexity}) tagged with another release than the
+#                        installed one, keeping those an installed module
+#                        declares or a container uses (see
+#                        install/core_images.sh). Allowed on a git checkout.
+#                        Needs a running Docker, checked before anything else.
+#                        With --check, only lists them. Passed to the installer
+#                        as TINGLE_UPDATE_PRUNE_IMAGES=1; a target below 1.1.0,
+#                        whose installer would ignore it, is refused.
 #   TINGLE_ASSUME_YES  - When set (to any value), skip the y/N confirmation.
 #                        Ignored on a git checkout, which never prompts. It
 #                        never skips a TINGLE_RELEASE_KEY_FINGERPRINT mismatch.
@@ -71,6 +82,8 @@
 #
 # Flow, in order (every step before the handoff that fails exits non-zero
 # with nothing changed):
+#   0. --prune-images only: the Docker preflight (the docker CLI, then
+#      `docker info` within 10 s), before anything is looked up or changed.
 #   1. Detect the install: always the folder of the running bin/tingle. A
 #      tingle.json means a web install (it wins when .git exists too);
 #      otherwise a .git means a git checkout; otherwise the install is
@@ -80,14 +93,23 @@
 #      an upstream; then `git fetch`. Behind 0: print "tingle is already up
 #      to date (<branch>, <short sha>)" and exit 0. --check: print
 #      "<branch>: <N> commit(s) behind, <M> ahead of <upstream>" and exit 0.
-#      Otherwise `git pull --ff-only`, then exec <folder>/bin/tingle install.
+#      Otherwise `git pull --ff-only`, then exec <folder>/bin/tingle install
+#      (with --prune-images, <folder>/shell/update/after_pull.sh, which runs
+#      it and then removes the old core images). With --prune-images the "up
+#      to date" and --check exits above also remove (--check: list) the old
+#      core images. The installed tag is shell/linux/VERSION, except under
+#      --check on a branch that is behind: there it is the upstream's
+#      shell/linux/VERSION (the one the pull would bring), read from the
+#      fetched objects, or the current file when that cannot be read.
 #      Steps 2-6 below do not apply to a git checkout.
 #      Web install: require curl, unzip, jq and ssh-keygen, validate the
 #      pin, require a tingle.json passing tingle_json_check (with a valid
 #      "release_key" when present) and a writable folder.
 #   2. Resolve the target: the pin (validated before any network call), or
 #      GET <api>/releases/latest (.tag_name), the latest stable release. The
-#      target must be X.Y.Z[-suffix] and 0.4.0 or later. The lookup is
+#      target must be X.Y.Z[-suffix] and 0.4.0 or later (1.1.0 or later
+#      with --prune-images, refused before any network call for a pin). The
+#      lookup is
 #      unauthenticated: GITHUB_TOKEN is not supported, so tingle never
 #      handles a secret. A network failure, a rate limit (HTTP 403/429) or
 #      an unexpected response aborts with a hint to pin a version, which
@@ -97,7 +119,9 @@
 #      0. An installed version of "unknown" is always out of date. A target
 #      lower than the installed version that the user did not pin is
 #      refused. --check prints "<installed> → <target>" and the edited
-#      shipped files, then exits 0.
+#      shipped files, then exits 0. With --prune-images, the "up to date"
+#      exit also removes the old core images (--check: lists them, on either
+#      exit, taking the target as the installed tag).
 #   4. Download and verify: fetch <base>/<version>/tingle-<version>.zip, its
 #      .sha256 and its .sig into a `mktemp -d` dir, check the hash (integrity
 #      only), verify the signature (see "Release signatures"), unzip,
@@ -114,7 +138,9 @@
 #   6. Hand off: exec <tmp>/install/installer.sh with
 #      TINGLE_UPDATE_TARGET=<folder>, TINGLE_UPDATE_CLEANUP=1,
 #      TINGLE_REPO=<repo from tingle.json>, TINGLE_VERSION=<target>,
-#      TINGLE_UPDATE_FORCE=1 when --force was given, and
+#      TINGLE_UPDATE_FORCE=1 when --force was given,
+#      TINGLE_UPDATE_PRUNE_IMAGES=1 when --prune-images was given (the new
+#      installer removes the old core images after the update), and
 #      TINGLE_VERIFIED_RELEASE_KEY=<key> on a first pin or a rotation.
 #
 # Safety rule S1: this script sets NO trap (an exec drops traps anyway).
@@ -126,13 +152,17 @@
 #
 # Exit codes:
 #   0           - Already up to date, or --check.
+#   1           - With --prune-images, after "already up to date" or --check:
+#                 an image could not be removed, or the images or containers
+#                 could not be listed (nothing is updated either way).
 #   installer's - Web install after the handoff: this script execs the
 #                 installer, so the exit status is the installer's own: 0
 #                 when the update completed, non-zero when it refused or
 #                 failed (among others: locally edited shipped files without
 #                 --force, or the update lock held by another run).
 #   install's   - Git checkout after a successful pull: the exit status of
-#                 the exec'd `bin/tingle install`.
+#                 the exec'd `bin/tingle install` (with --prune-images, of
+#                 after_pull.sh: see its header).
 #   non-zero    - Any refusal or failure before the handoff: unknown
 #                 install, corrupt tingle.json, folder not writable, invalid
 #                 pin, pin below 0.4.0, release not found, network failure
@@ -142,7 +172,9 @@
 #                 declined confirmation, no /dev/tty without
 #                 TINGLE_ASSUME_YES. On a git checkout: a pin or --force,
 #                 git missing, uncommitted tracked changes, detached HEAD, no
-#                 upstream, failed fetch, failed `git pull --ff-only`.
+#                 upstream, failed fetch, failed `git pull --ff-only`. With
+#                 --prune-images: Docker missing or not running, or a target
+#                 below 1.1.0.
 #
 # Test-only hooks (NOT user-facing; do not document them elsewhere). They let
 # a local folder, a file:// URL or `python3 -m http.server` stand in for
@@ -150,10 +182,11 @@
 #   TINGLE_RELEASE_API_URL   - Default: https://api.github.com/repos/<repo>
 #   TINGLE_RELEASE_BASE_URL  - Default: https://github.com/<repo>/releases/download
 #
-# Dependencies: <tingle root>/install/manifest.sh and install/verify.sh (the
-# installed copies, never the ones in the downloaded zip). Web install:
-# curl, unzip, jq, sha256sum or shasum, ssh-keygen (OpenSSH 8.0 or later).
-# Git checkout: git only.
+# Dependencies: <tingle root>/install/manifest.sh, install/verify.sh,
+# install/docker.sh and install/core_images.sh (the installed copies, never
+# the ones in the downloaded zip). Web install: curl, unzip, jq, sha256sum or
+# shasum, ssh-keygen (OpenSSH 8.0 or later). Git checkout: git only.
+# --prune-images also needs docker (and jq, to read the modules' images).
 #
 set -euo pipefail
 
@@ -163,19 +196,28 @@ TINGLE_FOLDER="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$TINGLE_FOLDER/install/manifest.sh"
 # shellcheck source=SCRIPTDIR/../../install/verify.sh disable=SC1091
 . "$TINGLE_FOLDER/install/verify.sh"
+# shellcheck source=SCRIPTDIR/../../install/docker.sh disable=SC1091
+. "$TINGLE_FOLDER/install/docker.sh"
+# shellcheck source=SCRIPTDIR/../../install/core_images.sh disable=SC1091
+. "$TINGLE_FOLDER/install/core_images.sh"
+
+# The first release whose installer honours TINGLE_UPDATE_PRUNE_IMAGES.
+PRUNE_IMAGES_MIN_VERSION=1.1.0
 
 usage() {
-    echo "usage: tingle update [--check] [--force] [<version>]" >&2
+    echo "usage: tingle update [--check] [--force] [--prune-images] [<version>]" >&2
 }
 
 CHECK=0
 FORCE=0
+PRUNE=0
 PIN_ARG=""
 HAVE_PIN_ARG=0
 for arg in "$@"; do
     case "$arg" in
         --check) CHECK=1 ;;
         --force) FORCE=1 ;;
+        --prune-images) PRUNE=1 ;;
         -*)
             echo "tingle update: unknown option '$arg'" >&2
             usage
@@ -250,6 +292,31 @@ version_lt() {
     [[ "$a_suffix" < "$b_suffix" ]]
 }
 
+# With --prune-images, refuses (exit 1) a target $1 whose installer would
+# ignore TINGLE_UPDATE_PRUNE_IMAGES without a message.
+require_prune_target() {
+    if [ "$PRUNE" -eq 1 ] && version_lt "$1" "$PRUNE_IMAGES_MIN_VERSION"; then
+        echo "tingle update: --prune-images requires a target version" \
+            "$PRUNE_IMAGES_MIN_VERSION or later" >&2
+        exit 1
+    fi
+}
+
+# --- Core images (--prune-images) --------------------------------------------
+
+# prune_core_images <dry_run> [<tag>]
+# Removes (dry_run 1: lists) the old core images, <tag> being the installed
+# one (default: the content of shell/linux/VERSION), then exits with that
+# status. Only used where nothing is handed off.
+prune_core_images() {
+    local dry_run="$1" tag="${2:-}" status=0
+    if [ -z "$tag" ]; then
+        tag="$(cat "$TINGLE_FOLDER/shell/linux/VERSION" 2>/dev/null)" || tag=""
+    fi
+    core_prune_images "$TINGLE_FOLDER" "$tag" "$dry_run" || status=$?
+    exit "$status"
+}
+
 # --- Git checkout update path -----------------------------------------------
 
 # Updates a git checkout of tingle with `git pull --ff-only`, then execs the
@@ -257,7 +324,7 @@ version_lt() {
 # always runs as `git -C "$TINGLE_FOLDER"`; the script never cd's. There is
 # no confirmation prompt here, and TINGLE_ASSUME_YES is ignored.
 git_update() {
-    local branch upstream behind ahead sha
+    local branch upstream behind ahead sha target_tag
 
     if [ -n "$PIN" ]; then
         echo "tingle update: $TINGLE_FOLDER is a git checkout; version pins" \
@@ -313,11 +380,21 @@ git_update() {
     if [ "$behind" -eq 0 ]; then
         sha="$(git -C "$TINGLE_FOLDER" rev-parse --short HEAD)"
         echo "tingle is already up to date ($branch, $sha)"
+        if [ "$PRUNE" -eq 1 ]; then
+            prune_core_images "$CHECK"
+        fi
         exit 0
     fi
 
     if [ "$CHECK" -eq 1 ]; then
         echo "$branch: $behind commit(s) behind, $ahead ahead of $upstream"
+        if [ "$PRUNE" -eq 1 ]; then
+            # The real run prunes after the pull, so the upstream's tag counts
+            # as the installed one. Empty falls back to the current file.
+            target_tag="$(git -C "$TINGLE_FOLDER" show \
+                '@{u}:shell/linux/VERSION' 2>/dev/null)" || target_tag=""
+            prune_core_images 1 "$target_tag"
+        fi
         exit 0
     fi
 
@@ -328,10 +405,21 @@ git_update() {
         exit 1
     fi
 
-    # Nothing may run between the pull and this exec: the pull may have
-    # replaced this very script.
+    # Nothing may run between the pull and these execs: the pull may have
+    # replaced this very script. after_pull.sh is the pulled one, so it can
+    # prune once `bin/tingle install` is done.
+    if [ "$PRUNE" -eq 1 ]; then
+        exec "$TINGLE_FOLDER/shell/update/after_pull.sh"
+    fi
     exec "$TINGLE_FOLDER/bin/tingle" install
 }
+
+# --- 0. Docker preflight (--prune-images) -----------------------------------
+
+# Before anything is looked up, downloaded or changed.
+if [ "$PRUNE" -eq 1 ]; then
+    docker_preflight "tingle update" || exit 1
+fi
 
 # --- 1. Detect the install (E3, E14, E11) -----------------------------------
 
@@ -367,6 +455,7 @@ done
 # A pin is validated before any network call (E6, E2).
 if [ -n "$PIN" ]; then
     validate_version "$PIN" || exit 1
+    require_prune_target "$PIN"
 fi
 
 if ! tingle_json_check "$TINGLE_JSON"; then
@@ -434,6 +523,7 @@ else
         exit 1
     fi
     validate_version "$TARGET" || exit 1
+    require_prune_target "$TARGET"
 fi
 
 # --- 3. Up to date and --check (E4) -----------------------------------------
@@ -441,6 +531,9 @@ fi
 # "unknown" (a standalone install) is always out of date.
 if [ "$INSTALLED" != "unknown" ] && [ "$INSTALLED" = "$TARGET" ]; then
     echo "tingle is already up to date ($TARGET)"
+    if [ "$PRUNE" -eq 1 ]; then
+        prune_core_images "$CHECK"
+    fi
     exit 0
 fi
 
@@ -479,6 +572,10 @@ if [ "$CHECK" -eq 1 ]; then
             echo "Locally edited shipped files (use --force to overwrite them):"
             printf '%s' "$edited"
         fi
+    fi
+    # Release images are tagged with the tingle version.
+    if [ "$PRUNE" -eq 1 ]; then
+        prune_core_images 1 "$TARGET"
     fi
     exit 0
 fi
@@ -703,6 +800,12 @@ if [ "$FORCE" -eq 1 ]; then
     export TINGLE_UPDATE_FORCE=1
 else
     unset TINGLE_UPDATE_FORCE
+fi
+# Likewise, only --prune-images may make the installer prune.
+if [ "$PRUNE" -eq 1 ]; then
+    export TINGLE_UPDATE_PRUNE_IMAGES=1
+else
+    unset TINGLE_UPDATE_PRUNE_IMAGES
 fi
 # Only a key vouched for by this run's verification may become the pin.
 if [ -n "$NEW_PIN" ]; then

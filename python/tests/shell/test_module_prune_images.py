@@ -8,11 +8,9 @@ installed module, or in use by a container; everything else is removed with a
 plain ``docker image rm -- <ref>``.
 """
 
-import shlex
-
 import pytest
 
-from tests.shell.support import fakes
+from tests.shell.support.docker import DockerFake, image_id
 from tests.shell.support.env import path_without
 from tests.shell.support.install import LOCK, msg, notice, remove_msg
 from tests.shell.support.modules import module_driver, tree_state
@@ -28,87 +26,6 @@ NOT_INSTALLED = remove_msg(
 NOT_RUNNING = remove_msg(
     "--prune-images needs Docker, which is not running; start it or retry without --prune-images"
 )
-
-
-def image_id(ref):
-    """Return the image ID the fake docker gives ``ref`` by default."""
-    return "sha256:" + ref.replace("/", "_").replace(":", "_")
-
-
-class DockerFake:
-    """The scripted ``docker``: what exists, what is a core image, what a container uses."""
-
-    def __init__(self, layout):
-        self.layout = layout
-        self.images: dict[str, str] = {}
-        self.listed: list[tuple[str, str]] = []
-        self.used: set[str] = set()
-        self.rules: list[fakes.Rule] = []
-        self.write()
-
-    def add(self, ref, id_=None, repo=None):
-        """Make ``ref`` a local image (ID ``id_``, default one per ref); list it under ``repo``."""
-        id_ = id_ or image_id(ref)
-        self.images[ref] = id_
-        if repo is not None:
-            self.listed.append((repo, id_))
-        self.write()
-        return id_
-
-    def use(self, ref):
-        """Make a container use the image ``ref``."""
-        self.used.add(self.images[ref])
-        self.write()
-
-    def fail_on(self, match, status=1, stderr=None):
-        """Make the calls that match ``match`` fail."""
-        self.rules.append(fakes.fail_on(match, status, stderr))
-        self.write()
-
-    def hang_on(self, match, seconds=60):
-        """Make the calls that match ``match`` take ``seconds`` before they answer."""
-        self.rules.append(fakes.Rule(match, sleep=seconds))
-        self.write()
-
-    def write(self):
-        inspect = "".join(
-            f"      {shlex.quote(ref)}) echo {shlex.quote(id_)}; exit 0 ;;\n"
-            for ref, id_ in self.images.items()
-        )
-        listing = "".join(
-            f"    printf '%s\\t%s\\n' {shlex.quote(repo)} {shlex.quote(id_)}\n"
-            for repo, id_ in self.listed
-        )
-        in_use = "".join(
-            f"      *ancestor={shlex.quote(id_)}*) echo container ;;\n" for id_ in sorted(self.used)
-        )
-        body = (
-            'case "$1 $2" in\n'
-            '  "image inspect")\n'
-            "    for last; do :; done\n"
-            '    case "$last" in\n'
-            f"{inspect}"
-            "    esac\n"
-            "    exit 1 ;;\n"
-            '  "image ls")\n'
-            f"{listing}"
-            "    exit 0 ;;\n"
-            '  "ps -a")\n'
-            '    case "$*" in\n'
-            f"{in_use}"
-            "    esac\n"
-            "    exit 0 ;;\n"
-            "esac\n"
-            "exit 0\n"
-        )
-        fakes.fake_command(self.layout, "docker", "replace", self.rules, body)
-
-    def calls(self):
-        return fakes.calls(self.layout, "docker")
-
-    def removals(self):
-        """Return the arguments of every `docker image rm` call."""
-        return [call[2:] for call in self.calls() if call[:2] == ["image", "rm"]]
 
 
 @pytest.fixture

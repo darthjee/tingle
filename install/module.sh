@@ -6,8 +6,9 @@
 #
 # This file only defines functions and a few empty globals: it sets no shell
 # options and runs nothing when sourced, apart from sourcing its own
-# dependencies, install/manifest.sh (tingle_sha256) and install/lock.sh (the
-# write lock shared with `tingle update`), from its own folder. Sourcing it
+# dependencies, install/manifest.sh (tingle_sha256), install/lock.sh (the
+# write lock shared with `tingle update`) and install/docker.sh (the Docker
+# helpers shared with `tingle update`), from its own folder. Sourcing it
 # twice is harmless. Bash 3.2 compatible: no associative arrays, no mapfile.
 #
 # JQ_MAP_PROGRAM, read_command_map, module_name_is_valid,
@@ -98,15 +99,16 @@
 #     "ok" then name, path, short_help, long_help per command; nothing at
 #     all for a file that is not a valid command map.
 #
-#   module_read_images <module_json>, module_plan_prune <install_root> <name>
-#   <declared...> -- [<keep_refs...>], module_prune_images
-#     The image pruning of --prune-images (module-remove.md): read the
-#     "images" key of a module.json (status 0 absent or valid, 2 malformed, 1
-#     unreadable), decide which declared images to remove (docker preflight,
-#     then the keep rules: not present, core image, still declared by the new
-#     version, used by another module, in use by a container; nothing is
-#     deleted) into MODULE_PRUNE_REFS, and delete them with `docker image rm`.
-#     They use the docker CLI, and only when there is a candidate image.
+#   module_plan_prune <install_root> <name> <declared...> --
+#   [<keep_refs...>], module_prune_images
+#     The image pruning of --prune-images (module-remove.md): decide which
+#     declared images to remove (docker preflight, then the keep rules: not
+#     present, core image, still declared by the new version, used by another
+#     module, in use by a container; nothing is deleted) into
+#     MODULE_PRUNE_REFS, and delete them with `docker image rm`. They use the
+#     docker CLI, and only when there is a candidate image. The "images" key
+#     of a module.json is read by docker_read_images, and the preflight, the
+#     image lookup and the removal loop are install/docker.sh's.
 #
 #   module_name_is_valid <name>, command_name_is_valid <name>,
 #   command_path_is_safe <module> <path>
@@ -117,6 +119,8 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/manifest.sh"
 # shellcheck source=SCRIPTDIR/lock.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lock.sh"
+# shellcheck source=SCRIPTDIR/docker.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/docker.sh"
 
 # The request (see the header). Plain shell globals, never exported.
 MODULE_REPLACE=""
@@ -1474,83 +1478,12 @@ module_take_lock() {
 # functions only read and decide; module_prune_images is the only one that
 # deletes, and only what module_plan_prune left in MODULE_PRUNE_REFS.
 
-# module_read_images <module_json>
-# Prints the entries of the "images" key of <module_json>, NUL-terminated, from
-# one jq call. Status 0: the key is absent (nothing printed) or a valid list
-# of non-empty strings; 2: the key is malformed (not an array, or an entry
-# that is not a non-empty string, or one that holds a NUL), nothing printed;
-# 1: the file is not a regular file (a symlink is never read), cannot be read,
-# is not valid JSON or is not an object: treat it as "no images".
-module_read_images() {
-    local file="$1" out status=0
-    if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
-        return 1
-    fi
-    if ! out="$(mktemp "${TMPDIR:-/tmp}/tingle-images.XXXXXX")" || [ -z "$out" ]; then
-        return 1
-    fi
-    # halt_error codes: 3 not an object, 4 malformed key. A jq failure (a
-    # file that is not JSON, for one) exits with 2 or 5, so no clash.
-    jq -j '
-        if type != "object" then (null | halt_error(3))
-        elif has("images") | not then empty
-        elif (.images | type) != "array"
-            or (any(.images[]; (type != "string") or (. == "")
-                or (index("\u0000") != null)))
-        then (null | halt_error(4))
-        else .images[] + "\u0000" end' "$file" > "$out" 2>/dev/null || status=$?
-    case "$status" in
-        0) cat -- "$out" ;;
-        4) status=2 ;;
-        *) status=1 ;;
-    esac
-    rm -f -- "$out"
-    return "$status"
-}
-
 # module_docker_preflight
-# Succeeds when the docker CLI is installed and `docker info` answers within
-# MODULE_DOCKER_TIMEOUT seconds (10). macOS has no timeout(1): `docker info`
-# runs in the background under a watchdog that kills it. Otherwise refuses
-# (the "not installed" or "not running" message) and returns 1; nothing has
-# been deleted at that point.
+# docker_preflight (install/docker.sh) with this run's refusal prefix and
+# MODULE_DOCKER_TIMEOUT; nothing has been deleted when it refuses.
 module_docker_preflight() {
-    local pid ticks=0 limit=$((MODULE_DOCKER_TIMEOUT * 10)) status=0
-    if ! command -v docker >/dev/null 2>&1; then
-        module_refuse "--prune-images needs Docker, which is not installed; retry without --prune-images"
-        return 1
-    fi
-    docker info >/dev/null 2>&1 < /dev/null &
-    pid=$!
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$ticks" -ge "$limit" ]; then
-            kill "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
-            status=1
-            break
-        fi
-        sleep 0.1
-        ticks=$((ticks + 1))
-    done
-    if [ "$status" -eq 0 ]; then
-        wait "$pid" 2>/dev/null || status=$?
-    fi
-    if [ "$status" -ne 0 ]; then
-        module_refuse "--prune-images needs Docker, which is not running; start it or retry without --prune-images"
-        return 1
-    fi
-    return 0
-}
-
-# module_image_id <ref>
-# Prints the ID of the local image <ref> (the reference goes after `--`), or
-# returns 1 when there is none.
-module_image_id() {
-    local id
-    id="$(docker image inspect --format '{{.Id}}' -- "$1" 2>/dev/null < /dev/null)" || return 1
-    id="${id%%$'\n'*}"
-    [ -n "$id" ] || return 1
-    printf '%s\n' "$id"
+    local DOCKER_TIMEOUT="$MODULE_DOCKER_TIMEOUT"
+    docker_preflight "tingle module $MODULE_VERB"
 }
 
 # module_core_image_ids
@@ -1585,10 +1518,10 @@ module_other_image_ids() {
         module_name_is_valid "$other" || continue
         while IFS= read -r -d '' ref; do
             case "$ref" in -*) continue ;; esac
-            if id="$(module_image_id "$ref")"; then
+            if id="$(docker_image_id "$ref")"; then
                 printf '%s\t%s\n' "$id" "$other"
             fi
-        done < <(module_read_images "$dir/module.json" 2>/dev/null)
+        done < <(docker_read_images "$dir/module.json" 2>/dev/null)
     done
     return 0
 }
@@ -1603,7 +1536,7 @@ module_container_uses() {
 
 # module_load_images <module_json>
 # Reads the "images" key of <module_json> into MODULE_DECLARED_IMAGES (an
-# array, reset here) with module_read_images, and returns its status: 0 (the
+# array, reset here) with docker_read_images, and returns its status: 0 (the
 # list, possibly empty), 2 (malformed, nothing kept) or 1 (unreadable, nothing
 # kept).
 module_load_images() {
@@ -1612,7 +1545,7 @@ module_load_images() {
     if ! out="$(mktemp "${TMPDIR:-/tmp}/tingle-images.XXXXXX")" || [ -z "$out" ]; then
         return 1
     fi
-    module_read_images "$1" > "$out" 2>/dev/null || status=$?
+    docker_read_images "$1" > "$out" 2>/dev/null || status=$?
     if [ "$status" -eq 0 ]; then
         while IFS= read -r -d '' ref; do
             MODULE_DECLARED_IMAGES+=("$ref")
@@ -1714,14 +1647,14 @@ module_plan_prune() {
     module_docker_preflight || return 1
     core="$(module_core_image_ids)"
     for ref in ${keep_refs[@]+"${keep_refs[@]}"}; do
-        if id="$(module_image_id "$ref")"; then
+        if id="$(docker_image_id "$ref")"; then
             keep_ids="$keep_ids$id"$'\n'
         fi
     done
     others="$(module_other_image_ids "$root" "$name")"
 
     for ref in "${candidates[@]}"; do
-        if ! id="$(module_image_id "$ref")"; then
+        if ! id="$(docker_image_id "$ref")"; then
             module_warn "kept image $ref (not present)"
             continue
         fi
@@ -1754,24 +1687,12 @@ module_plan_prune() {
 }
 
 # module_prune_images
-# Removes every image left in MODULE_PRUNE_REFS with `docker image rm -- <ref>`
-# (never -f, never prune) and prints "Removed image <ref>"; with
-# MODULE_DRY_RUN it deletes nothing and prints "Would remove image <ref>".
-# A failed removal warns "could not remove image <ref>; ..." and the function
-# returns 1 at the end, after trying the others.
+# Removes every image left in MODULE_PRUNE_REFS with docker_remove_refs
+# (install/docker.sh): with MODULE_DRY_RUN it only prints what it would remove.
+# Returns 1 when a removal failed, after trying the others.
 module_prune_images() {
-    local ref status=0
-    for ref in ${MODULE_PRUNE_REFS[@]+"${MODULE_PRUNE_REFS[@]}"}; do
-        if [ -n "$MODULE_DRY_RUN" ]; then
-            module_sanitize "Would remove image $ref"
-        elif docker image rm -- "$ref" >/dev/null 2>&1 < /dev/null; then
-            module_sanitize "Removed image $ref"
-        else
-            module_warn "could not remove image $ref; remove it with 'docker image rm $ref'"
-            status=1
-        fi
-    done
-    return "$status"
+    docker_remove_refs "tingle module $MODULE_VERB" "$MODULE_DRY_RUN" \
+        ${MODULE_PRUNE_REFS[@]+"${MODULE_PRUNE_REFS[@]}"}
 }
 
 # module_on_exit

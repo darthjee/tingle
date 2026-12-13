@@ -85,6 +85,10 @@
 #      exec, so the traps still fire), releases the lock and prints the
 #      target, the new version, and that already-open shells need a restart
 #      or `source ~/.bashrc` for the new completion.
+#   7. Core images, only with TINGLE_UPDATE_PRUNE_IMAGES=1: removes the local
+#      core images tagged with another release than the installed one
+#      (install/core_images.sh). Nothing is removed when an earlier phase
+#      refused or failed. A failed removal exits 1; the update stays applied.
 #
 # Safety rules:
 #   - S2: installed files are replaced by writing a temp file and renaming
@@ -140,8 +144,10 @@
 # accept it, treating those entries as having no hash.
 #
 # Requires its siblings install/manifest.sh, install/update.sh,
-# install/lock.sh (sourced by update.sh) and install/verify.sh (sourced
-# helper libraries). The first-install path never
+# install/lock.sh (sourced by update.sh), install/verify.sh,
+# install/core_images.sh (sourced by update.sh after the update, on request)
+# and install/docker.sh (sourced by core_images.sh) (sourced helper
+# libraries). The first-install path never
 # calls the tingle.json readers, so jq stays optional there.
 #
 # Env vars:
@@ -156,6 +162,11 @@
 #                            (update mode only).
 #   TINGLE_UPDATE_CLEANUP  - "1" removes the source tree on exit (update mode
 #                            only). `tingle update` sets it.
+#   TINGLE_UPDATE_PRUNE_IMAGES
+#                          - "1" removes the old core Docker images after a
+#                            successful update (update mode only).
+#                            `tingle update --prune-images` sets it. Needs a
+#                            running Docker.
 #   TINGLE_VERIFIED_RELEASE_KEY
 #                          - The release public key line to pin, vouched for
 #                            by a verified signature. First install (set by
@@ -179,7 +190,7 @@ DEFAULT_TARGET="$HOME/.tingle"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-for helper in manifest.sh lock.sh update.sh verify.sh; do
+for helper in manifest.sh lock.sh update.sh verify.sh docker.sh core_images.sh; do
     if [ ! -f "$SCRIPT_DIR/$helper" ]; then
         echo "installer.sh: helper library '$SCRIPT_DIR/$helper' not found;" \
             "the release tree looks incomplete" >&2
@@ -261,8 +272,9 @@ if [ -n "${TINGLE_UPDATE_TARGET+set}" ]; then
             "the install folder to update" >&2
         exit 1
     fi
+    # No `|| status=$?` here: it would switch `set -e` off in every phase.
     update_main "$TINGLE_UPDATE_TARGET"
-    exit 0
+    exit "$UPDATE_STATUS"
 fi
 
 for tool in jq docker; do

@@ -84,7 +84,7 @@ tingle/
 | `tingle` | Shell | CLI hub — dispatches `tingle <command> [args...]` to the matching script under `python/`, `node/`, or `shell/` via `commands/*.json` mappings. |
 | [`install`](docs/guides/install.md) | Shell | Adds `tingle` to `PATH` and installs bash completion, by idempotently appending a marker block to `~/.bashrc` (rewritten in place if the tingle folder moved). Bash only. |
 | [`uninstall`](docs/guides/uninstall.md) | Shell | Removes the `tingle` marker block from `~/.bashrc`, leaving the tingle folder in place. |
-| [`update`](docs/guides/update.md) | Shell | Updates tingle: a web install (one with `tingle.json`) to the latest stable release or a pinned version (`tingle update [--check] [--force] [<version>]`), keeping files the user added; a git checkout with `git pull --ff-only`, then re-runs `tingle install`. |
+| [`update`](docs/guides/update.md) | Shell | Updates tingle: a web install (one with `tingle.json`) to the latest stable release or a pinned version (`tingle update [--check] [--force] [--prune-images] [<version>]`), keeping files the user added; a git checkout with `git pull --ff-only`, then re-runs `tingle install`. `--prune-images` also removes the old core Docker image tags. |
 | [`linux`](docs/guides/linux.md) | Shell | Runs real GNU/Linux command-line tools (`shell`, `sed`) inside a Docker container, mounting the current working directory in at the same path. |
 | [`module`](docs/guides/module.md) | Shell | Installs modules (extra commands) into tingle from a local directory with `tingle module install [--check] [--replace [--force]] --path <dir>`, after running the install checks. A module runs code as you; `--path` folders are not maintained by tingle. |
 
