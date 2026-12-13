@@ -817,8 +817,10 @@ def test_a_corrupt_cache_warns_once_when_a_finding_reads_the_catalog(show, modul
 
     assert result.code == 0
     assert result.stderr.splitlines() == [
-        "tingle module: warning: ignoring the cached index of source 'team' "
-        "(not valid JSON); run 'tingle module refresh team'"
+        (
+            "tingle module: warning: ignoring the cached index of source 'team' "
+            "(not valid JSON); run 'tingle module refresh team'"
+        )
     ]
     assert finding_lines(result.stdout.splitlines()) == index_changed()
 
