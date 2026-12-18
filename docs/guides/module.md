@@ -1400,6 +1400,14 @@ tingle module remove: my-module declares no images; no image was removed
 On `install --replace --prune-images`, the images of the **old** version are
 the candidates, and an image the new version still declares is kept.
 
+A module that was not installed yet has no old version, so there is nothing to
+remove and Docker is not needed. The install goes on as a plain install, and
+tingle says so on stderr:
+
+```
+tingle module install: my-module was not installed; no image was removed
+```
+
 **What is always kept.** An image is left in place, with a line on stderr
 naming the reason, when:
 

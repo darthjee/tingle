@@ -1779,12 +1779,16 @@ module_install_main() {
 
     # --prune-images: decide what to remove before anything is written, so
     # that Docker being unavailable leaves the module untouched. A module not
-    # installed yet has no old version, so no image to prune.
-    if [ -n "$MODULE_PRUNE_IMAGES" ] \
-        && { [ -n "$MODULE_HAS_MAP" ] || [ -n "$MODULE_HAS_FOLDER" ]; }; then
-        old_json=""
-        [ -n "$MODULE_HAS_FOLDER" ] && old_json="$(module_folder_to_check "$root")/module.json"
-        module_plan_images "$root" "$old_json" "$tree/module.json" || exit 1
+    # installed yet has no old version, so no image to prune: say so, and let
+    # the plain install go on (MODULE_PRUNE_REFS stays empty).
+    if [ -n "$MODULE_PRUNE_IMAGES" ]; then
+        if [ -n "$MODULE_HAS_MAP" ] || [ -n "$MODULE_HAS_FOLDER" ]; then
+            old_json=""
+            [ -n "$MODULE_HAS_FOLDER" ] && old_json="$(module_folder_to_check "$root")/module.json"
+            module_plan_images "$root" "$old_json" "$tree/module.json" || exit 1
+        else
+            module_warn "$MODULE_NAME was not installed; no image was removed"
+        fi
     fi
 
     if [ -n "$MODULE_DRY_RUN" ]; then
