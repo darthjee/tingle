@@ -587,3 +587,37 @@ def test_replace_without_the_flag_never_calls_docker(
 
     assert result.code == 0, result.stderr
     assert docker.calls() == []
+
+
+# --- install --replace --prune-images of a module that is not installed ------------------
+
+NOT_INSTALLED_LINE = msg(f"{NAME} was not installed; no image was removed")
+
+
+@pytest.mark.parametrize("images", [None, ["reg/a:1"]], ids=["no-images-key", "declared-image"])
+def test_replace_of_a_module_not_installed_says_no_image_was_removed(
+    tingle_env, docker, replace_with, images
+):
+    source, result = replace_with(images)
+
+    assert result.code == 0, result.stderr
+    assert lines(result.stdout) == [f"Installed {NAME} from path (commands: {NAME})"]
+    assert lines(result.stderr) == [notice(source.path), NOT_INSTALLED_LINE]
+    assert (tingle_env.root / "commands" / "vendor" / f"{NAME}.json").is_file()
+    assert (tingle_env.root / "vendor" / NAME).is_dir()
+    assert docker.calls() == []
+
+
+@pytest.mark.parametrize("images", [None, ["reg/a:1"]], ids=["no-images-key", "declared-image"])
+def test_replace_check_of_a_module_not_installed_says_no_image_was_removed(
+    tingle_env, docker, replace_with, images
+):
+    before = tree_state(tingle_env.root)
+
+    source, result = replace_with(images, "--check")
+
+    assert result.code == 0, result.stderr
+    assert lines(result.stdout) == [f"Would install {NAME} from path (commands: {NAME})"]
+    assert lines(result.stderr) == [notice(source.path), NOT_INSTALLED_LINE]
+    assert docker.calls() == []
+    assert tree_state(tingle_env.root) == before
