@@ -14,6 +14,7 @@ import hashlib
 import itertools
 import json
 import os
+import stat
 
 import pytest
 
@@ -658,6 +659,30 @@ def test_the_hash_is_compared_whole(catalog, curl, refused):
     catalog.cache()
 
     refused(NAME, lines=[msg(f"{NAME}: {STALE}")])
+
+
+def test_installed_modes_drop_the_write_bits_of_the_umask(
+    tingle_env, root, catalog, make_source, installed
+):
+    """A zip shipping ``0666`` and ``0777`` files installs as ``0644`` and ``0755`` under ``022``."""
+    tree = make_source(NAME, location=tingle_env.tmp / "modes")
+    entry_point = tree.entrypoint(NAME).relative_to(tree.path).as_posix()
+    entries = [
+        File(item.name, item.data, 0o777 if item.name == entry_point else item.mode)
+        for item in tree_entries(tree.path)
+    ]
+    catalog.publish(entries=[*entries, File("data.txt", b"data\n", 0o666)])
+    catalog.cache()
+
+    previous = os.umask(0o022)
+    try:
+        installed(NAME)
+    finally:
+        os.umask(previous)
+
+    folder = root / "vendor" / NAME
+    assert stat.S_IMODE((folder / "data.txt").stat().st_mode) == 0o644
+    assert stat.S_IMODE((folder / entry_point).stat().st_mode) == 0o755
 
 
 def test_an_uppercase_catalog_hash_matches(root, catalog, installed):

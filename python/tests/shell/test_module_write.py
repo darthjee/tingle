@@ -177,6 +177,57 @@ def test_replaced_map_does_not_keep_the_old_mode(root, source, old_module, insta
     assert leftovers(root) == []
 
 
+@pytest.mark.parametrize("mask", [0o022, 0o002, 0o077, 0o000], ids=["022", "002", "077", "000"])
+def test_installed_modes_drop_the_write_bits_of_the_umask(root, source, installed, mask):
+    """Files and folders get the shipped rwx bits minus ``umask & 022``; read and execute stay."""
+    lib = source.path / "lib"
+    lib.mkdir()
+    shipped = {"a": 0o777, "b": 0o666, "c": 0o775, "d": 0o644, "e": 0o555}
+    for name, mode in shipped.items():
+        (lib / name).write_text(name)
+        (lib / name).chmod(mode)
+    lib.chmod(0o777)
+    source.path.chmod(0o777)
+
+    with umask(mask):
+        installed(source)
+
+    folder = root / "vendor" / NAME
+    drop = mask & 0o022
+    assert mode_of(folder) == 0o777 & ~drop
+    assert mode_of(folder / "lib") == 0o777 & ~drop
+    for name, mode in shipped.items():
+        assert mode_of(folder / "lib" / name) == mode & ~drop
+    assert leftovers(root) == []
+
+
+def test_replace_does_not_keep_group_and_other_write(root, tingle_env, make_source, installed):
+    """A module installed under umask ``000`` is replaced under ``022`` with no such bit left."""
+    old = make_source(NAME, ["hello"], location=tingle_env.tmp / "old")
+    (old.path / "old.txt").write_text("old\n")
+    (old.path / "old.txt").chmod(0o666)
+    old.entrypoint("hello").chmod(0o777)
+    with umask(0o000):
+        installed(old)
+    folder = root / "vendor" / NAME
+    assert mode_of(folder / "old.txt") == 0o666
+
+    new = make_source(NAME, ["hello"], location=tingle_env.tmp / "new")
+    (new.path / "new.txt").write_text("new\n")
+    (new.path / "new.txt").chmod(0o666)
+    new.entrypoint("hello").chmod(0o777)
+    (new.path / "lib").mkdir()
+    (new.path / "lib").chmod(0o777)
+    with umask(0o022):
+        installed(new, replace=True)
+
+    assert not (folder / "old.txt").exists()
+    for path in [folder, *folder.rglob("*")]:
+        assert not mode_of(path) & 0o022, path
+    assert mode_of(folder / "new.txt") == 0o644
+    assert leftovers(root) == []
+
+
 # --- the integrity record -----------------------------------------------------------------
 
 
