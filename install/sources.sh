@@ -118,8 +118,10 @@
 #     on stdout, or 1 and a refusal on stderr.
 #
 #   catalog_install <root> <source> <name>
-#     Install by name: catalog_lookup, the already-installed pre-check, the
-#     fetch step (module.md, "Fetch step contract"), then module_install_main
+#     Install by name: catalog_lookup, the roll-back of an interrupted
+#     replacement (only vendor/.<name>.tingle-old left, no --replace; under
+#     the write lock, released before the download), the already-installed
+#     pre-check, the fetch step (module.md, "Fetch step contract"), then module_install_main
 #     on the chosen tree with MODULE_ORIGIN* set from the entry. Needs
 #     install/module.sh sourced first. Exits 0 or 1 (module_install_main
 #     exits), or returns 1 on a refusal before it.
@@ -787,11 +789,13 @@ CATALOG_ZIP_CURL_OPTS=(-q -fsSL --proto '=https' --proto-redir '=https'
 CATALOG_WORK=""
 
 # catalog_fetch_cleanup
-# The fetch step's EXIT trap: removes the work folder, then exits 1 on a
-# failure or a signal, 0 otherwise.
+# The fetch step's EXIT trap: releases the write lock when this process holds
+# it (the recovery step), removes the work folder, then exits 1 on a failure
+# or a signal, 0 otherwise.
 catalog_fetch_cleanup() {
     local status=$?
     trap '' INT TERM
+    tingle_lock_release
     if [ -n "$CATALOG_WORK" ]; then
         chmod -R u+rwx "$CATALOG_WORK" 2> /dev/null
         rm -rf -- "$CATALOG_WORK" 2> /dev/null
@@ -854,6 +858,28 @@ catalog_zip_root() {
     return 1
 }
 
+# catalog_recover_interrupted <root> <name>
+# Install by name without --replace, with only vendor/.<name>.tingle-old left
+# (vendor/<name> absent, a dangling symlink counting as present): rolls the
+# old folder back with module_recover, under the lock (--dry-run under
+# --check). Does nothing otherwise. Leaves the lock held for the caller to
+# release; returns 1, after a refusal, on any failure. The state is read
+# before the lock; module_recover reads it again under it.
+catalog_recover_interrupted() {
+    local root="$1" name="$2" dry=""
+    [ -z "$MODULE_REPLACE" ] || return 0
+    module_present "$root/vendor/.$name.tingle-old" || return 0
+    ! module_present "$root/vendor/$name" || return 0
+    [ -n "$MODULE_DRY_RUN" ] && dry="--dry-run"
+    module_check_root_writable "$root" || return 1
+    module_take_lock "$root" || return 1
+    if ! module_recover "$root" "$name" ${dry:+"$dry"}; then
+        tingle_lock_release
+        return 1
+    fi
+    return 0
+}
+
 catalog_install() {
     local root="$1" src="$2" name="$3" entry origin version url sha got chosen
     local status=0 saved_verb="$MODULE_VERB" check=""
@@ -879,22 +905,33 @@ EOF_CATALOG_ENTRY
         sources_sanitize "$prefix: $name: invalid catalog entry; run tingle module refresh" >&2
         return 1
     fi
-    # MODULE_NAME is read by module_check_installed, which sets the
-    # MODULE_HAS_* globals; all three are reset for the guard chain.
-    # shellcheck disable=SC2034
-    {
-        MODULE_NAME="$name"
-        module_check_installed "$root" || return 1
-        MODULE_NAME=""
-        MODULE_HAS_MAP=""
-        MODULE_HAS_FOLDER=""
-    }
-
-    # 3. The work folder, outside the install root, removed by this trap
-    # until module_install_main's replaces it.
+    # The traps come first: an interrupted run must not leave the lock that
+    # the recovery below may take. They also remove the work folder (3).
     trap catalog_fetch_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    # MODULE_NAME is read by module_check_installed, which sets the
+    # MODULE_HAS_* globals; all three (and MODULE_SIM_RECOVER, set by a
+    # simulated recovery) are reset for the guard chain. An interrupted
+    # replacement is rolled back first, under the lock, which is released
+    # before the download.
+    # shellcheck disable=SC2034
+    {
+        MODULE_NAME="$name"
+        catalog_recover_interrupted "$root" "$name" || return 1
+        if ! module_check_installed "$root"; then
+            tingle_lock_release
+            return 1
+        fi
+        tingle_lock_release
+        MODULE_NAME=""
+        MODULE_HAS_MAP=""
+        MODULE_HAS_FOLDER=""
+        MODULE_SIM_RECOVER=""
+    }
+
+    # 3. The work folder, outside the install root, removed by the trap set
+    # above until module_install_main's replaces it.
     if ! CATALOG_WORK="$(mktemp -d "${TMPDIR:-/tmp}/tingle-module.XXXXXX" 2> /dev/null)" \
         || [ -z "$CATALOG_WORK" ]; then
         CATALOG_WORK=""
