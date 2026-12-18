@@ -611,6 +611,42 @@ def test_hub_help_prints_the_long_help(tingle_env, run_tingle):
     assert result.stdout == entry["long_help"] + "\n"
 
 
+def _block_after(text, header):
+    """The lines after the line ``header``, up to the first empty line."""
+    lines = text.splitlines()
+    block = []
+    for line in lines[lines.index(header) + 1 :]:
+        if line == "":
+            break
+        block.append(line)
+    return block
+
+
+def test_hub_help_usage_matches_the_subcommands_usage(tingle_env, run_tingle):
+    """The usage of ``tingle --help module`` lists the usage of every subcommand."""
+    hub = run_tingle(["--help", "module"])
+    assert hub.code == 0
+    hub_usage = sorted(line.strip() for line in _block_after(hub.stdout, "Usage:"))
+
+    sub_usage = []
+    for sub in ["install", "list", "check", "show", "refresh", "remove", "source"]:
+        result = run_tingle(["module", sub, "--help"])
+        assert result.code == 0
+        lines = result.stdout.splitlines()
+        block = lines[: lines.index("")] if "" in lines else lines
+        sub_usage.extend(line.removeprefix("usage:").strip() for line in block)
+
+    assert hub_usage == sorted(sub_usage)
+
+
+def test_hub_help_lists_the_prune_images_option(tingle_env, run_tingle):
+    """The options of ``tingle --help module`` include ``--prune-images``."""
+    result = run_tingle(["--help", "module"])
+
+    assert result.code == 0
+    assert "    --prune-images" in _block_after(result.stdout, "Options:")
+
+
 # --- Well-formed calls reach install/module.sh ---------------------------------------
 
 
