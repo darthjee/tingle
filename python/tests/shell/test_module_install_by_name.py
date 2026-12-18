@@ -41,6 +41,7 @@ from tests.shell.support.zips import (
     zip_entries,
     zip_tree,
 )
+from tests.shell.test_module_write import leftovers, make_old_state
 
 NAME = "hello"
 INDEX_URLS = {
@@ -446,6 +447,164 @@ def test_an_orphan_map_fails_before_downloading(catalog, curl, write_map, refuse
         ],
     )
     assert curl.calls() == []
+
+
+# --- an interrupted replacement without --replace (#488) -------------------------------------
+
+ALREADY_INSTALLED = msg(f"{NAME} is already installed; use --replace to replace it")
+RECOVERED = f"Would recover {NAME} from an interrupted replacement\n"
+
+
+@pytest.fixture
+def published(catalog):
+    """Publish the module and cache the catalog, so a download would be possible."""
+    catalog.publish()
+    catalog.cache()
+    return catalog
+
+
+def test_a_lone_old_folder_is_rolled_back_then_refused(
+    tingle_env, root, published, curl, install, run_tingle, non_root
+):
+    """Map and ``.tingle-old``: rolled back, "already installed", nothing downloaded."""
+    make_old_state(root, folder_exists=False)
+
+    result = install(NAME)
+
+    assert result.code == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [ALREADY_INSTALLED]
+    assert curl.calls() == []
+    assert (root / "vendor" / NAME).is_dir()
+    assert leftovers(root) == []
+    assert not (root / LOCK).exists()
+    assert list(tingle_env.tmpdir.iterdir()) == []
+    assert run_tingle(["hello"]).stdout == "old\n"
+
+
+def test_check_reports_the_roll_back_and_writes_nothing(
+    tingle_env, root, published, curl, install, non_root
+):
+    make_old_state(root, folder_exists=False)
+    before = tree_state(root)
+
+    result = install("--check", NAME)
+
+    assert result.code == 1
+    assert result.stdout == RECOVERED
+    assert result.stderr.splitlines() == [ALREADY_INSTALLED]
+    assert curl.calls() == []
+    assert tree_state(root) == before
+    assert list(tingle_env.tmpdir.iterdir()) == []
+
+
+def test_a_lone_old_folder_without_a_map_is_rolled_back_then_refused(
+    tingle_env, root, published, curl, install, non_root
+):
+    make_old_state(root, folder_exists=False, map_exists=False)
+
+    result = install(NAME)
+
+    assert result.code == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        msg(
+            f"{NAME} has an orphan folder vendor/{NAME}/; use --replace to replace it, "
+            f"or tingle module remove {NAME}"
+        )
+    ]
+    assert curl.calls() == []
+    assert (root / "vendor" / NAME).is_dir()
+    assert leftovers(root) == []
+    assert not (root / LOCK).exists()
+
+
+def test_a_live_lock_refuses_the_recovery(tingle_env, root, published, curl, install, non_root):
+    make_old_state(root, folder_exists=False)
+    lock = root / LOCK
+    lock.mkdir()
+    (lock / "pid").write_text(f"{os.getpid()}\n")
+    before = tree_state(root)
+
+    result = install(NAME)
+
+    assert result.code == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        msg(
+            f"another tingle operation is in progress (pid {os.getpid()} holds {lock}); "
+            "nothing was changed"
+        ),
+        f"if no tingle operation is running, remove {lock} by hand",
+    ]
+    assert curl.calls() == []
+    assert tree_state(root) == before
+
+
+def test_a_symlinked_old_folder_is_refused(tingle_env, root, published, curl, install, non_root):
+    old = make_old_state(root, folder_exists=False)
+    target = tingle_env.outside / "target"
+    old.rename(target)
+    old.symlink_to(target)
+    before = tree_state(root)
+    outside = tree_state(tingle_env.outside)
+
+    result = install(NAME)
+
+    assert result.code == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        msg(f"vendor/.{NAME}.tingle-old is a symlink or not a folder; remove it by hand and retry")
+    ]
+    assert curl.calls() == []
+    assert tree_state(root) == before
+    assert tree_state(tingle_env.outside) == outside
+    assert old.is_symlink()
+    assert old.resolve() == target.resolve()
+    assert not (root / LOCK).exists()
+
+
+def test_a_failed_roll_back_keeps_the_old_folder(
+    tingle_env, root, published, curl, install, tool_rules, non_root
+):
+    old = make_old_state(root, folder_exists=False)
+    tool_rules("mv", fakes.fail_on(f"-- */vendor/.{NAME}.tingle-old */vendor/{NAME}"))
+
+    result = install(NAME)
+
+    assert result.code == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        msg(
+            f"could not restore vendor/.{NAME}.tingle-old to vendor/{NAME}; "
+            "fix the permissions of vendor/ and retry"
+        )
+    ]
+    assert curl.calls() == []
+    assert old.is_dir()
+    assert not (root / "vendor" / NAME).exists()
+    assert not (root / LOCK).exists()
+
+
+def test_replace_recovers_then_replaces(tingle_env, root, published, curl, installed, non_root):
+    make_old_state(root, folder_exists=False)
+
+    result = installed("--replace", NAME)
+
+    assert result.stdout == f"Replaced {NAME} - \u2192 1.0.0 from default (commands: {NAME})\n"
+    assert leftovers(root) == []
+    assert is_installed(root)
+
+
+def test_replace_check_reports_the_recovery_once(tingle_env, root, published, curl, install, non_root):
+    make_old_state(root, folder_exists=False)
+    before = tree_state(root)
+
+    result = install("--replace", "--check", NAME)
+
+    assert result.code == 0, result.stderr
+    assert result.stdout.splitlines().count(RECOVERED.rstrip("\n")) == 1
+    assert tree_state(root) == before
 
 
 # --- download and hash -----------------------------------------------------------------------

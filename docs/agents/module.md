@@ -741,7 +741,8 @@ by install by name) and `MODULE_CLEANUP_PATHS` (temporary paths for the trap).
 the orchestrator. It deliberately does not use `set -euo pipefail`.
 
 The only trap set before an orchestrator is the fetch step's, on its work
-folder (EXIT, INT and TERM, in `install/sources.sh`). The folder is then listed
+folder and, in the recovery state of the [recovery step](#recovery-step), on
+the lock it takes (EXIT, INT and TERM, in `install/sources.sh`). The folder is then listed
 in `MODULE_CLEANUP_PATHS` and the orchestrator's trap replaces that one, so the
 folder is never unprotected.
 
@@ -798,7 +799,9 @@ Order:
 | 10 | `vendor/` and `commands/vendor/` (or their parents) are writable. |
 | 11 | With `--replace` over a folder: the drift guard. |
 
-Checks 1 and 2 run before recovery, which needs the module name.
+Checks 1 and 2 run before recovery, which needs the module name. The only
+recovery that runs earlier is the fetch step's, for an install by name without
+`--replace`.
 
 Check 5 is deliberately stricter than the loader: an install must never create a
 collision that a later change can flip (removing one module un-skips another,
@@ -1019,12 +1022,16 @@ hosts on a network file system is not supported; a planted lock is a denial of
 service (accepted: whoever can plant it can plant code).
 
 The fetch of an install by name, check 0 and the snapshot run **outside** the
-lock, so a slow download never blocks other writers.
+lock, so a slow download never blocks other writers. The one exception is the
+short recovery of an install by name without `--replace` (see the
+[recovery step](#recovery-step)), which holds it briefly before the download and
+releases it first.
 
 ### Recovery step
 
 `module_recover` runs under the lock at the start of `install` (after checks 1
-and 2) and `remove`, for that name only.
+and 2) and `remove`, for that name only. An install by name without `--replace`
+also runs it from the fetch step, before the guard chain (see the last bullet).
 
 - A staging entry that is a symlink or of the wrong type is refused
   (`<rel> is a symlink or not a folder; remove it by hand and retry`) and
@@ -1035,10 +1042,20 @@ and 2) and `remove`, for that name only.
 - A real run prints nothing; a failure to restore or delete says what to fix
   and to retry.
 - `remove` of a name with only a `.tingle-old` restores it and then removes it.
-- An install by name without `--replace` does not get this far: the fetch step's
-  [installed pre-check](#fetch-step-contract) runs first, so after an
-  interrupted replacement it refuses with the orphan-map text and leaves
-  `.tingle-old` in place until `install --replace` or `remove`.
+- An install by name without `--replace` never reaches the guard chain on a
+  name that is already installed, so the fetch step runs the recovery itself,
+  before its [installed pre-check](#fetch-step-contract), in one state only: no
+  `--replace`, `vendor/.<name>.tingle-old` present (a symlink or wrong type
+  included) and `vendor/<name>` not present (a dangling symlink counts as
+  present). It takes the lock, calls `module_recover` and releases the lock,
+  then the pre-check refuses without downloading (exit 1): the "already
+  installed" text when the map is present, the orphan-folder text when it is
+  not. The old folder is back at `vendor/<name>/`, with no staging entry and no
+  lock. With `--check` nothing is written: it prints `Would recover <name> from
+  an interrupted replacement` on stdout, then the same refusal. A live lock
+  refuses with the usual "another tingle operation is in progress" text.
+  Leftovers beside a present `vendor/<name>/` are not cleaned by an install by
+  name without `--replace`: they still need `install --replace` or `remove`.
 
 ## Sources and catalog
 
@@ -1228,9 +1245,13 @@ same guard chain as `--path`, plus the recorded origin, version and hash.
 
 1. Require `curl`, `unzip`, `jq` and `sha256sum` or `shasum` (no `wget`).
 2. Look the name up, revalidate the entry, and refuse an already installed
-   module (without `--replace`) before downloading.
+   module (without `--replace`) before downloading. When only a
+   `.tingle-old` is left, first take the lock, run the
+   [recovery step](#recovery-step) and release the lock (held only for that, so
+   never during the download), then refuse.
 3. Create a work folder with `mktemp -d` outside the install root, removed by a
-   trap on success, failure or signal.
+   trap on success, failure or signal. The trap is set before the lock of
+   step 2, so it also releases it.
 4. Download with `curl -q -fsSL --proto '=https' --proto-redir '=https'
    --connect-timeout 10 --speed-limit 1024 --speed-time 30`.
 5. Compare the full lowercase SHA-256 with the catalog's. A mismatch is fatal,
