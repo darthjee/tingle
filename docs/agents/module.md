@@ -882,8 +882,11 @@ catalog.
 3. Ignore INT and TERM; move the existing folder (orphan folders too) to
    `vendor/.<name>.tingle-old`.
 4. Rename `.tingle-new` to `vendor/<name>`.
-5. Copy `commands.json` to `commands/vendor/.<name>.json.tingle-new` and rename
-   it onto `commands/vendor/<name>.json`. This is the registration.
+5. Copy `commands.json` onto `commands/vendor/.<name>.json.tingle-new`, set its
+   mode to `0666 & ~umask` of the installing user (never the mode of the
+   shipped `commands.json`), then rename it onto `commands/vendor/<name>.json`.
+   This is the registration. The content stays byte-identical to
+   `commands.json`.
 6. Delete `.tingle-old`. A failure is only a warning
    (`vendor/.<name>.tingle-old/ was left behind; the next install or remove of
    <name> deletes it`), exit 0.
@@ -915,7 +918,9 @@ and exits 1. INT or TERM during staging prints `interrupted` and rolls back.
 ### Integrity record
 
 `vendor/<name>/.tingle-integrity.json`, staged with the code so both are
-installed, replaced and removed together.
+installed, replaced and removed together. The record is created by tingle, so
+its mode also follows the umask (`0666 & ~umask`) and is the same as the
+installed command map's.
 
 ```json
 {

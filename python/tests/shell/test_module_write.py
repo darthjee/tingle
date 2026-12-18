@@ -11,6 +11,7 @@ The ``tingle module remove`` (#397) half of the recovery matrix is in
 ``test_module_remove.py``.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -129,6 +130,51 @@ def test_registered_map_is_the_shipped_commands_json(root, source, installed):
     paths = [entry["path"] for entry in record["files"]]
     assert "commands.json" in paths
     assert "module.json" in paths
+
+
+@contextlib.contextmanager
+def umask(value):
+    """Set the umask the install subprocess inherits; always restore it."""
+    previous = os.umask(value)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+def mode_of(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.parametrize("mask", [0o022, 0o077, 0o002], ids=["022", "077", "002"])
+@pytest.mark.parametrize("shipped", [0o600, 0o444, 0o644, 0o755], ids=oct)
+def test_map_and_record_follow_the_umask(root, source, installed, shipped, mask):
+    """The map and the record get ``0666 & ~umask``, whatever mode the module ships."""
+    source.map.chmod(shipped)
+
+    with umask(mask):
+        installed(source)
+
+    registered = root / "commands" / "vendor" / f"{NAME}.json"
+    record = root / "vendor" / NAME / ".tingle-integrity.json"
+    assert mode_of(registered) == 0o666 & ~mask
+    assert mode_of(record) == 0o666 & ~mask
+    assert registered.read_bytes() == source.map.read_bytes()
+    assert leftovers(root) == []
+
+
+def test_replaced_map_does_not_keep_the_old_mode(root, source, old_module, installed):
+    """The staged map is a new file: the mode of the installed map is not inherited."""
+    registered = root / "commands" / "vendor" / f"{NAME}.json"
+    registered.chmod(0o600)
+
+    with umask(0o022):
+        result = installed(source, replace=True)
+
+    assert result.stdout == replaced_line()
+    assert mode_of(registered) == 0o644
+    assert registered.read_bytes() == source.map.read_bytes()
+    assert leftovers(root) == []
 
 
 # --- the integrity record -----------------------------------------------------------------
