@@ -1141,6 +1141,10 @@ module_write() {
     MODULE_PHASE="map"
     MODULE_FAILED="could not write commands/vendor/$MODULE_NAME.json"
     cp -- "$tree/commands.json" "$MODULE_P_SMAP" 2>/dev/null || return 1
+    # The mode follows the umask, like the record, and not the mode of the
+    # shipped commands.json. Set explicitly: cp keeps the mode of an existing
+    # destination on GNU and macOS, but busybox cp copies the source mode over it.
+    chmod -- "$(printf '%03o' "$((0666 & ~0$(umask)))")" "$MODULE_P_SMAP" 2>/dev/null || return 1
     mv -f -- "$MODULE_P_SMAP" "$MODULE_P_MAP" 2>/dev/null || return 1
 
     MODULE_PHASE="cleanup"
