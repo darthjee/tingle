@@ -882,11 +882,11 @@ catalog.
 3. Ignore INT and TERM; move the existing folder (orphan folders too) to
    `vendor/.<name>.tingle-old`.
 4. Rename `.tingle-new` to `vendor/<name>`.
-5. Create `commands/vendor/.<name>.json.tingle-new` empty, copy `commands.json`
-   onto it and rename it onto `commands/vendor/<name>.json`. This is the
-   registration. The staged map is created empty first, so its mode follows the
-   umask of the installing user (`0666 & ~umask`), never the mode of the shipped
-   `commands.json`; its content stays byte-identical to `commands.json`.
+5. Copy `commands.json` onto `commands/vendor/.<name>.json.tingle-new`, set its
+   mode to `0666 & ~umask` of the installing user (never the mode of the
+   shipped `commands.json`), then rename it onto `commands/vendor/<name>.json`.
+   This is the registration. The content stays byte-identical to
+   `commands.json`.
 6. Delete `.tingle-old`. A failure is only a warning
    (`vendor/.<name>.tingle-old/ was left behind; the next install or remove of
    <name> deletes it`), exit 0.
