@@ -694,9 +694,10 @@ Replaced my-module 1.0.0 → 2.0.0 from default (commands: hello)
 
 ### When an install is refused
 
-A refused install writes nothing and exits 1 (2 for a usage error). The
-message on stderr starts with `tingle module install:` and says what to do.
-The main cases:
+A refused install changes nothing and exits 1 (2 for a usage error), with one
+exception: it may first put back the old copy of a module whose replacement
+was interrupted (see below). The message on stderr starts with
+`tingle module install:` and says what to do. The main cases:
 
 | Refusal | What to do |
 |---|---|
@@ -758,7 +759,10 @@ If an install is interrupted (for example with Ctrl-C):
 - a first install leaves no command registered; run the same install again
   with `--replace` to finish it;
 - a replacement is rolled back to the old module by the next
-  `tingle module install` of the same name, which then goes on as usual.
+  `tingle module install` of the same name. Without `--replace` it then
+  refuses, because the module is installed again (`<name> is already
+  installed`), and nothing is downloaded; with `--replace` it goes on and
+  replaces it.
 
 ## `tingle module list`
 
@@ -847,7 +851,7 @@ listed module appears in its block; the others appear under
 | `skipped map: commands/vendor/foo.json: <reason>` | tingle ignores this command map, for the reason shown (the same one tingle warns about when it starts). None of its commands work. | Depends on the reason. A map that is not valid, has a bad command name or an unsafe path, or declares no commands: replace the module with a fixed one (`tingle module install --replace --force --path <dir>`), or remove it. A command that clashes with a built-in one: remove the module, or replace it with a version that renames the command. A command that clashes with another module's: remove one of the two modules. |
 | `unmanaged entry: vendor/<entry>/` or `unmanaged entry: commands/vendor/<entry>.json` | A folder under `vendor/`, or a map under `commands/vendor/`, whose name is not a valid module name. tingle cannot manage it. | `tingle cannot manage this name; remove it by hand` |
 | `symlink: vendor/foo (not followed)` or `symlink: commands/vendor/foo.json (not followed)` | The module's folder or map is a symlink. tingle never follows it. | `tingle module remove foo unlinks it; the target is not touched` |
-| `interrupted install: vendor/.foo.tingle-new/` | An install, replacement or removal was cut off and left a staging folder (`.foo.tingle-new`, `.foo.tingle-trash`, or `.foo.tingle-old` next to `vendor/foo/`) or a staged map (`commands/vendor/.foo.json.tingle-new`). | `tingle module remove foo cleans it up`; installing the same module again also cleans it up. |
+| `interrupted install: vendor/.foo.tingle-new/` | An install, replacement or removal was cut off and left a staging folder (`.foo.tingle-new`, `.foo.tingle-trash`, or `.foo.tingle-old` next to `vendor/foo/`) or a staged map (`commands/vendor/.foo.json.tingle-new`). | `tingle module remove foo cleans it up`; installing the same module again with `--replace` also cleans it up (installing by name over an installed module without `--replace` does not). |
 | `interrupted replacement: vendor/.foo.tingle-old/` | A replacement was cut off after the old copy was moved aside: the module's folder is gone, and its old code is only in `vendor/.foo.tingle-old/`. | `tingle module install --replace --path <dir>, or tingle module remove foo`; both first put the old copy back. |
 | `invalid module.json: <reason>` | The module's `module.json` was edited by hand and is no longer valid. The reason is one of `not valid JSON`, `not an object`, `version is not a string` or `description is not a string`. The module's commands still work. | `tingle module install --replace --force --path <dir>` |
 | `missing integrity record: vendor/foo/.tingle-integrity.json` | The file in which tingle records what it installed is missing. The origin shows as `unknown`. | `tingle module install --replace --force --path <dir>` |
