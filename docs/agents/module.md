@@ -852,8 +852,14 @@ new list counts as empty.
   nothing is written and the old version stays.
 - Images are removed after the write succeeds, so a rolled-back write removes
   none. A failed removal exits 1 and the module stays replaced.
-- When nothing is installed under the name, pruning does nothing and prints
-  nothing (known gap, #487).
+- When, after the recovery step, neither `commands/vendor/<name>.json` nor
+  `vendor/<name>/` exists, no image can be pruned. The warning
+  `tingle module install: <name> was not installed; no image was removed` is
+  printed on stderr, after every check passed and before the write (a refused
+  install does not print it), with or without `--check`, from `--path` or by
+  name. No Docker command is called, stdout and the exit status do not change,
+  and the plain install goes on. Other messages are unchanged (`<name> declares
+  no images; ...` still covers an old version without images and orphan halves).
 
 ### Dry run
 
