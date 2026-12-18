@@ -519,8 +519,7 @@ tingle module remove [--check] [--force] [--prune-images] <name>
 tingle module source list | add <name> <url> | remove <name>
 ```
 
-`tingle --help module` (`commands/shell.json`) does not list `--prune-images`
-(known gap, #486); the subcommands' own usage text does.
+The usage lines of `tingle --help module` (`commands/shell.json`) must match the usage text of the subcommands; a test enforces it.
 
 ### Flag syntax
 
