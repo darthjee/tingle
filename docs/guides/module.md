@@ -97,7 +97,9 @@ malicious module can do anything you can.
   folder and the source files in it (`sources/default.json`, and the files in
   `sources/vendor/` and `sources/cache/`): [`tingle module check`](#tingle-module-check)
   reports the ones that other users can write to, when you run it without a
-  name. A module's files are never
+  name. Install by name and `refresh` warn about the same paths on every run
+  (see [Install by name](#install-by-name)), since they read these sources.
+  A module's files are never
   writable by more people than the installer's umask allows, whatever the
   module ships: a file shipped as writable by everyone is installed without
   the group and other write access that the umask removes. Modules installed
@@ -618,6 +620,31 @@ the zip. [`tingle module list`](#tingle-module-list) shows them.
 
 **No notice.** Installing from the default source or from a source you added
 prints no trust notice (see [Trust: a module runs as you](#trust-a-module-runs-as-you)).
+
+**A warning about the sources.** Install by name (`<name>` and
+`<source>/<name>`) checks, before it does anything else, whether other users
+could change what it downloads: the `sources/` folder, `sources/default.json`,
+and the folders and files of `sources/vendor/` and `sources/cache/`. If one of
+them is writable by other users, it prints one line on stderr:
+
+```
+tingle module: warning: other users can change the module sources; run 'tingle module check' for details
+```
+
+It is a warning, not a question: the install goes on, and the output on
+stdout and the exit status are the same as without it. The line is printed at
+most once per run, however many paths are affected, and also with `--check` and
+`--replace`. It appears before any other message of the run, including the
+refresh of a first install.
+
+What to do: run [`tingle module check`](#tingle-module-check), which lists
+each unsafe path with the `chmod` that fixes it, then follow its
+[Remedy](#remedy) section (review `tingle module source list`, then refresh).
+`--check` prints the warning too, so you can use it to look before you install
+anything. `--path` installs print no such warning, because they do not read
+the sources. There is no option to turn the warning off. Like `check`, the
+warning only reads permission bits: no warning is not a proof that nobody
+changed the sources (see [What `check` cannot tell](#remedy)).
 
 **Dry run.** `--check` never refreshes the catalog, not even the first time.
 With no catalog, it is refused with a suggestion to run
@@ -1373,7 +1400,8 @@ stays until you review the sources and refresh. If `sources/default.json` is
 missing or invalid, `tingle update` restores it (`tingle update --force` when
 it was edited; see [Editing source files by hand](#editing-source-files-by-hand)).
 
-**What `check` cannot tell.** No source finding is not a proof that nobody
+**What `check` cannot tell.** No source finding (and no warning from install
+by name or `refresh`, which use the same rule) is not a proof that nobody
 changed the sources: write access may have been removed after a change, and
 `check` has nothing to compare the source files with. It also only reads the
 permission bits of the paths above: write access given through ACLs is not
@@ -2031,6 +2059,13 @@ not found or a zip no longer matches its hash.
 `refresh` only writes to `sources/cache/`. It changes no installed module,
 takes no lock, and is not blocked by another `tingle module` command or by
 `tingle update`.
+
+**A warning about the sources.** `refresh` and `refresh <source>` print the
+same one-line warning on stderr as [install by name](#install-by-name) when
+other users can write to the `sources/` folder or the source files (once per
+run, before anything is fetched; the refresh goes on and its exit status is
+unchanged). Run [`tingle module check`](#tingle-module-check) first: a refresh
+can replace a cached file and so hide the finding about it.
 
 The index is fetched over HTTPS only, redirects included, and your
 `~/.curlrc` is ignored. A source gets 10 seconds to connect and 30 seconds to
