@@ -711,7 +711,45 @@ vendor/: writable by every user (info)
 ```
 
 These lines are about `o+w` only and are printed only when at least one
-installed module was checked; `no modules installed` stays alone.
+installed module was checked; `vendor/` and `commands/vendor/` are not reported
+when there is none.
+
+Source findings (information only, with no name only, after every line above):
+
+```
+sources/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/sources"
+sources/default.json: writable by other users (info)
+  → chmod go-w "/path/to/tingle/sources/default.json"
+sources/vendor/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/sources/vendor"
+sources/vendor/acme.json: writable by other users (info)
+  → chmod go-w "/path/to/tingle/sources/vendor/acme.json"
+sources/cache/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/sources/cache"
+sources/cache/acme.json: writable by other users (info)
+  → chmod go-w "/path/to/tingle/sources/cache/acme.json"
+sources: other users could have changed what install by name downloads (info)
+  → review the output of tingle module source list, then run tingle module refresh
+```
+
+- They describe the folders that decide what `install` by name downloads:
+  `sources/`, `sources/default.json`, `sources/vendor/` and `sources/cache/`.
+  Each pair is printed only for an unsafe path, in the order above; the files
+  of a folder come in `LC_ALL=C` order of their file names.
+- Folders are reported for `o+w` only. Files are reported for `o+w`, and for
+  `g+w` when the folder that holds them is not group-writable (hence the
+  `chmod go-w` remedy: it is the one that clears both).
+- The closing pair is printed once, only when there is at least one source
+  finding.
+- They are printed even when no module is installed: `no modules installed`
+  comes first, then the source findings.
+- `check <name>...` never prints a source finding, even when every name is
+  invalid.
+- A symlinked folder and a symlinked `sources/default.json` are judged by their
+  target. Symlinked files in `sources/vendor/` and `sources/cache/` and
+  `.tingle-*` files are not checked.
+- They do not change `<name>: ok` or the exit status.
 
 ### tingle module show
 
@@ -1457,7 +1495,10 @@ hijacking; they are **not** a security boundary.
 - Whoever can write `commands/vendor/` or `vendor/` can run code as every user
   of the install. `sources/vendor/` and `sources/cache/` are as sensitive,
   since they decide what gets downloaded. On a shared install only trusted
-  users may write them.
+  users may write them. `tingle module check` reports unsafe write access on
+  `sources/`, `sources/default.json`, `sources/vendor/` and `sources/cache/`
+  (see [tingle module check](#tingle-module-check)); the report is a hint, not
+  a security boundary.
 - A module can call `docker` if the user can, and then do anything Docker can;
   on Linux the `docker` group is root-equivalent.
 - Staging adds only the owner write bit (`u+w`), never group or other, and
