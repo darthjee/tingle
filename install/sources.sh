@@ -91,6 +91,26 @@
 #   sources/cache/, which `tingle update` never touches, never touch
 #   vendor/ or commands/vendor/, and never use the network.
 #
+#   sources_folder_has_mode <folder> <octal>
+#     0 when <folder> itself (a symlink is followed) has every bit of <octal>
+#     set; 1 otherwise, also when it is missing. One find, with -perm -<octal>,
+#     the one syntax BSD, GNU and busybox find share. Nothing on stderr.
+#
+#   sources_unsafe_paths <root>
+#     The unsafe write access of the source folders and files (the rule of
+#     docs/agents/module.md, "Sources and catalog"), shared by `tingle module
+#     check` and the install and refresh warning. Prints one NUL-terminated
+#     record "folder\t<path>" or "file\t<path>" per unsafe path, the path
+#     relative to <root>, in this order: sources, sources/default.json,
+#     sources/vendor, its files, sources/cache, its files (files in LC_ALL=C
+#     order). Folders are unsafe with o+w; files with o+w, and with g+w when
+#     the folder that holds them is not group-writable (for sources/default.json,
+#     sources/). Symlinked folders and a symlinked sources/default.json are
+#     judged by their target; symlinks, dot-files and ".tingle-*" files in
+#     sources/vendor/ and sources/cache/ are skipped. A missing or unreadable
+#     path is no finding. Always 0, nothing on stderr; a fixed number of find
+#     calls whatever the number of sources.
+#
 # The catalog (module.md, "Sources and catalog"):
 #
 #   catalog_refresh <root> [<source>]
@@ -126,7 +146,7 @@
 #     install/module.sh sourced first. Exits 0 or 1 (module_install_main
 #     exits), or returns 1 on a refusal before it.
 #
-# Dependencies: jq, wc, sort, mkdir, mktemp, chmod, mv, rm, date; curl for
+# Dependencies: jq, wc, sort, mkdir, mktemp, chmod, mv, rm, date, find; curl for
 # the catalog; unzip and sha256sum or shasum for install by name.
 #
 
@@ -507,6 +527,59 @@ sources_remove_main() {
         return 1
     fi
     echo "Removed source '$name'."
+    return 0
+}
+
+# sources_folder_has_mode <folder> <octal>
+# Succeeds when <folder> itself has every bit of <octal> set. `find -perm -<octal>`
+# is the one syntax BSD, GNU and busybox find share (stat has none).
+sources_folder_has_mode() {
+    [ -n "$(find "$1/." -prune -perm "-$2" -print 2>/dev/null)" ]
+}
+
+# sources_unsafe_files <label> <folder>
+# Prints the "file" records of the regular *.json files (no dot-files, no
+# symlinks) of <folder>, <label> being its path relative to the root, in
+# LC_ALL=C order of their names, with one find for the folder.
+sources_unsafe_files() {
+    local LC_ALL=C label="$1" dir="$2" path name file
+    local -a unsafe_test=('(' -perm -0002 -o -perm -0020 ')')
+    local -a unsafe_names=() listed=()
+    # The glob runs in a subshell: the caller's nullglob is never touched.
+    while IFS= read -r -d '' file; do
+        listed+=("$file")
+    done < <(shopt -s nullglob; for file in "$dir"/*.json; do printf '%s\0' "$file"; done)
+    [ ${#listed[@]} -gt 0 ] || return 0
+    sources_folder_has_mode "$dir" 0020 && unsafe_test=(-perm -0002)
+    while IFS= read -r -d '' path; do
+        unsafe_names+=("${path##*/}")
+    done < <(find "$dir/." -maxdepth 1 -type f -name '*.json' ! -name '.*' \
+        "${unsafe_test[@]}" -print0 2>/dev/null)
+    [ ${#unsafe_names[@]} -gt 0 ] || return 0
+    for file in "${listed[@]}"; do
+        name="${file##*/}"
+        for path in "${unsafe_names[@]}"; do
+            if [ "$path" = "$name" ]; then
+                printf 'file\t%s/%s\0' "$label" "$name"
+                break
+            fi
+        done
+    done
+    return 0
+}
+
+sources_unsafe_paths() {
+    local LC_ALL=C root="$1" file="$1/sources/default.json"
+    local -a unsafe_test=('(' -perm -0002 -o -perm -0020 ')')
+    sources_folder_has_mode "$root/sources" 0002 && printf 'folder\tsources\0'
+    sources_folder_has_mode "$root/sources" 0020 && unsafe_test=(-perm -0002)
+    if [ -n "$(find -H "$file" -type f "${unsafe_test[@]}" -print 2>/dev/null)" ]; then
+        printf 'file\tsources/default.json\0'
+    fi
+    sources_folder_has_mode "$root/sources/vendor" 0002 && printf 'folder\tsources/vendor\0'
+    sources_unsafe_files sources/vendor "$root/sources/vendor"
+    sources_folder_has_mode "$root/sources/cache" 0002 && printf 'folder\tsources/cache\0'
+    sources_unsafe_files sources/cache "$root/sources/cache"
     return 0
 }
 
