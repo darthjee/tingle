@@ -1161,7 +1161,7 @@ install by name.
 | `sources_validate_index <file>` | the normalised index on stdout, or 1 with a reason |
 | `sources_resolve <arg> <source>=<index>...` | 0 one match (`source, name, version, url, sha256`), 1 not found, 2 malformed, 3 ambiguous (candidates) |
 | `sources_list_main`, `sources_add_main`, `sources_remove_main` | the `source` verbs |
-| `sources_unsafe_paths <root>` | the unsafe source paths, one `<kind>` per path (see [tingle module check](#tingle-module-check)); returns 0 |
+| `sources_unsafe_paths <root>` | the unsafe source paths found under `<root>`, by the rule of [tingle module check](#tingle-module-check) |
 | `sources_warn_unsafe <root>` | prints the [warning](#refresh-and-storage) once when `sources_unsafe_paths` finds anything; returns 0 |
 | `catalog_refresh`, `catalog_read`, `catalog_lookup`, `catalog_install` | the catalog |
 
