@@ -154,7 +154,7 @@ check_help() {
     check_usage
     echo ""
     echo "Arguments:"
-    echo "    <name>  A module to check; with none, every installed module"
+    echo "    <name>  A module to check; with none, every installed module and the source folders"
     echo ""
     echo "Options:"
     echo "    --help  Print this help and exit"

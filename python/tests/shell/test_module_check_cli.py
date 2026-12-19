@@ -23,7 +23,7 @@ HELP = [
     *USAGE,
     "",
     "Arguments:",
-    "    <name>  A module to check; with none, every installed module",
+    "    <name>  A module to check; with none, every installed module and the source folders",
     "",
     "Options:",
     "    --help  Print this help and exit",
