@@ -111,6 +111,15 @@
 #     path is no finding. Always 0, nothing on stderr; a fixed number of find
 #     calls whatever the number of sources.
 #
+#   sources_warn_unsafe <root>
+#     When sources_unsafe_paths finds at least one unsafe path, prints on
+#     stderr, once and whatever the number of findings:
+#       tingle module: warning: other users can change the module sources; run 'tingle module check' for details
+#     Never changes stdout or the status: always 0, and a failed permission
+#     read prints nothing. Called only by shell/module/executor.sh, before
+#     install by name and refresh, never by catalog_refresh or catalog_install
+#     (an install with no catalog refreshes by itself: the line would repeat).
+#
 # The catalog (module.md, "Sources and catalog"):
 #
 #   catalog_refresh <root> [<source>]
@@ -580,6 +589,19 @@ sources_unsafe_paths() {
     sources_unsafe_files sources/vendor "$root/sources/vendor"
     sources_folder_has_mode "$root/sources/cache" 0002 && printf 'folder\tsources/cache\0'
     sources_unsafe_files sources/cache "$root/sources/cache"
+    return 0
+}
+
+# The warning of sources_warn_unsafe (one line, stderr).
+SOURCES_UNSAFE_WARNING="tingle module: warning: other users can change the module sources; run 'tingle module check' for details"
+
+sources_warn_unsafe() {
+    local first
+    # Process substitution, not a command substitution: the records hold NULs.
+    # shellcheck disable=SC2034  # only the status of the read matters
+    if IFS= read -r -d '' first < <(sources_unsafe_paths "$1"); then
+        echo "$SOURCES_UNSAFE_WARNING" >&2
+    fi
     return 0
 }
 
