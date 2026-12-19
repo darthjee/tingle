@@ -897,7 +897,9 @@ the summary that code and docs must respect.
   `commands/vendor/` and `vendor/` can run code as every user of that install,
   and `sources/vendor/` and `sources/cache/` decide what gets downloaded, so on
   a shared install those folders must be writable only by the users trusted to
-  install modules for everyone. tingle checks no signatures on modules.
+  install modules for everyone. `tingle module check` reports unsafe write
+  access on these folders (the module folders and the source folders), as a
+  hint and not a security boundary. tingle checks no signatures on modules.
 - **Sources.** Adding a source means trusting it to run code as the user: its
   index picks both the zip URL and the `sha256`. A bare name offered by several
   sources is refused, so an added source cannot silently replace a

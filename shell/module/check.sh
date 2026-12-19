@@ -22,7 +22,10 @@
 # file modes of the recorded files, of the folders that hold them, of the
 # record, of the module folder and of its command map, with one find per
 # module and one for the map, plus one find per shared folder (vendor/ and
-# commands/vendor/) for the whole run. It takes no lock, recovers nothing,
+# commands/vendor/) for the whole run. Without a name it also reads the file
+# modes of the source folders (sources/, sources/vendor/ and sources/cache/),
+# of sources/default.json and of the *.json files of the two subfolders, with a
+# fixed number of find calls whatever the number of sources. It takes no lock, recovers nothing,
 # fetches nothing and writes nothing in the install root (scratch files in a
 # private temporary folder, removed on exit).
 #
@@ -47,10 +50,28 @@
 # or "no modules installed" when there is no name and nothing to check. Every
 # untrusted string goes through module_sanitize.
 #
+# Only without a name, after every line above (and after "no modules
+# installed"; vendor/ and commands/vendor/ are not reported then), the source
+# folders, each pair printed only for an unsafe path, in this order:
+#   sources/: writable by every user (info)               then "  → chmod o-w ..."
+#   sources/default.json: writable by other users (info)  then "  → chmod go-w ..."
+#   sources/vendor/: writable by every user (info)        then "  → chmod o-w ..."
+#   sources/vendor/<file>.json: writable by other users (info)   (LC_ALL=C order)
+#   sources/cache/: writable by every user (info)
+#   sources/cache/<file>.json: writable by other users (info)
+#   sources: other users could have changed what install by name downloads (info)
+#     then "  → review the output of tingle module source list, then run
+#     tingle module refresh" (once, only when one of the lines above was printed).
+# Folders are judged for o+w only; files for o+w, and for g+w when the folder
+# that holds them is not group-writable. Symlinked folders and a symlinked
+# sources/default.json are judged by their target; symlinks and dot-files in
+# sources/vendor/ and sources/cache/ are not checked. `check <name>...` never
+# prints these lines.
+#
 # Exit status: 0 when every checked module matches its record (or nothing is
 # installed); 1 on drift, a missing or corrupt record, or an unknown or
-# invalid name. The permission lines are information only: they never change
-# a status.
+# invalid name. The permission and source lines are information only: they
+# never change a status.
 #
 # Dependencies: <tingle root>/install/module.sh (and what it sources), jq.
 #
@@ -70,6 +91,7 @@ export LC_ALL
 
 VENDOR="$TINGLE_ROOT/vendor"
 MAPS="$TINGLE_ROOT/commands/vendor"
+SOURCES="$TINGLE_ROOT/sources"
 
 # Scratch folder for the output and the stderr of one module_rehash call.
 SCRATCH=""
@@ -208,14 +230,95 @@ report_permissions() {
     print_remedy "$name" "$dir" "$force"
 }
 
+# chmod_path <path>
+# Prints <path> sanitized and escaped for the inside of double quotes.
+chmod_path() {
+    module_sanitize "$1" | sed 's/[\\"$`]/\\&/g'
+}
+
 # report_shared_folder <label> <folder>
-# Prints the finding of a shared folder that every user can write to.
+# Prints the finding of a shared folder that every user can write to. Returns 0
+# when it printed one, 1 when the folder is safe or missing.
 report_shared_folder() {
     local shown
-    folder_has_mode "$2" 0002 || return 0
-    shown="$(module_sanitize "$2" | sed 's/[\\"$`]/\\&/g')"
+    folder_has_mode "$2" 0002 || return 1
+    shown="$(chmod_path "$2")"
     printf '%s: writable by every user (info)\n' "$1"
     printf '  → chmod o-w "%s"\n' "$shown"
+}
+
+# report_source_file <label> <path>
+# Prints the finding of a source file that other users can write to.
+report_source_file() {
+    local shown
+    shown="$(chmod_path "$2")"
+    printf '%s: writable by other users (info)\n' "$(module_sanitize "$1")"
+    printf '  → chmod go-w "%s"\n' "$shown"
+}
+
+# source_file_test <folder>
+# Sets SOURCE_TEST to the find expression for an unsafe file held by <folder>:
+# o+w always, g+w when <folder> is not group-writable.
+source_file_test() {
+    SOURCE_TEST=('(' -perm -0002 -o -perm -0020 ')')
+    if folder_has_mode "$1" 0020; then
+        SOURCE_TEST=(-perm -0002)
+    fi
+}
+
+# report_source_default
+# The finding of sources/default.json, judged by its target when it is a
+# symlink. Returns 0 when it printed one.
+report_source_default() {
+    local file="$SOURCES/default.json"
+    source_file_test "$SOURCES"
+    [ -n "$(find -H "$file" -type f "${SOURCE_TEST[@]}" -print 2>/dev/null)" ] || return 1
+    report_source_file "sources/default.json" "$file"
+}
+
+# report_source_files <label> <folder>
+# The findings of the regular *.json files (no dot-files, no symlinks) of
+# <folder>, in LC_ALL=C order of their names, with one find for the folder.
+# Returns 0 when it printed one.
+report_source_files() {
+    local dir="$2" path name file printed=1
+    local -a unsafe_names=() listed=()
+    shopt -s nullglob
+    listed=("$dir"/*.json)
+    shopt -u nullglob
+    [ ${#listed[@]} -gt 0 ] || return 1
+    source_file_test "$dir"
+    while IFS= read -r -d '' path; do
+        unsafe_names+=("${path##*/}")
+    done < <(find "$dir/." -maxdepth 1 -type f -name '*.json' ! -name '.*' \
+        "${SOURCE_TEST[@]}" -print0 2>/dev/null)
+    [ ${#unsafe_names[@]} -gt 0 ] || return 1
+    for file in "${listed[@]}"; do
+        name="${file##*/}"
+        for path in "${unsafe_names[@]}"; do
+            if [ "$path" = "$name" ]; then
+                report_source_file "$1/$name" "$dir/$name"
+                printed=0
+                break
+            fi
+        done
+    done
+    return "$printed"
+}
+
+# report_sources
+# The source folder findings and, once, the closing line when there is one.
+report_sources() {
+    local found=1
+    report_shared_folder "sources/" "$SOURCES" && found=0
+    report_source_default && found=0
+    report_shared_folder "sources/vendor/" "$SOURCES/vendor" && found=0
+    report_source_files "sources/vendor" "$SOURCES/vendor" && found=0
+    report_shared_folder "sources/cache/" "$SOURCES/cache" && found=0
+    report_source_files "sources/cache" "$SOURCES/cache" && found=0
+    [ "$found" -eq 0 ] || return 0
+    echo "sources: other users could have changed what install by name downloads (info)"
+    echo "  → review the output of tingle module source list, then run tingle module refresh"
 }
 
 # check_module <name>
@@ -264,7 +367,9 @@ SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/tingle-check.XXXXXX")" || {
 }
 
 names=()
+with_names=0
 if [ "$#" -gt 0 ]; then
+    with_names=1
     for arg in "$@"; do
         if ! module_name_is_valid "$arg"; then
             printf '%s\n' "tingle module check: invalid module name '$(module_sanitize "$arg")'" >&2
@@ -290,6 +395,7 @@ else
     done
     if [ ${#names[@]} -eq 0 ]; then
         echo "no modules installed"
+        report_sources
         exit 0
     fi
     # Sorted by name, not by file name: "mid" comes before "mid-1".
@@ -310,4 +416,5 @@ if [ "$CHECKED" -gt 0 ]; then
     report_shared_folder "vendor/" "$VENDOR"
     report_shared_folder "commands/vendor/" "$MAPS"
 fi
+[ "$with_names" -eq 1 ] || report_sources
 exit "$failed"

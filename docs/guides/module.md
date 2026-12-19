@@ -21,7 +21,8 @@ with `tingle install`). No other step is needed.
 
 - [`tingle module check`](#tingle-module-check) compares the files of the
   installed modules with what tingle recorded when it installed them, and
-  reports any that changed, went missing or were added. It changes nothing;
+  reports any that changed, went missing or were added, and the install
+  folders and source files that other users can write to. It changes nothing;
 - [`tingle module install`](#tingle-module-install) installs a module, by
   name from the catalog of your sources, or from a local directory with
   `--path <dir>`;
@@ -92,7 +93,11 @@ malicious module can do anything you can.
   `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`
   folders can run code as every user of that tingle (the last two decide
   what install by name downloads). Keep them writable only by the people
-  trusted to install modules for everyone. A module's files are never
+  trusted to install modules for everyone. The same goes for the `sources/`
+  folder and the source files in it (`sources/default.json`, and the files in
+  `sources/vendor/` and `sources/cache/`): [`tingle module check`](#tingle-module-check)
+  reports the ones that other users can write to, when you run it without a
+  name. A module's files are never
   writable by more people than the installer's umask allows, whatever the
   module ships: a file shipped as writable by everyone is installed without
   the group and other write access that the umask removes. Modules installed
@@ -1169,6 +1174,29 @@ that is not installed gets no permission finding.
 `ok` is not a proof that nobody changed a module: someone with write access
 could have edited the integrity record along with the files.
 
+**Sources.** The folders and files that decide what `tingle module install
+<name>` downloads are checked too: if another user could change them, they
+could point an install by name at a zip of their own, which then runs as you.
+This is part of the run without a name only: `check <name>...` never prints a
+source finding. `check` looks at:
+
+- the folder `sources/`;
+- the file `sources/default.json`;
+- the folder `sources/vendor/` and the `*.json` files in it (the sources you
+  added);
+- the folder `sources/cache/` and the `*.json` files in it (the catalog).
+
+A folder is reported when every user can write to it (`o+w`). A file is
+reported when other users can write to it (`o+w`), or when its group can write
+to it (`g+w`) and the folder that holds it is not group-writable (a folder
+that is writable by a group is set up on purpose for that group, as for
+modules). Group write access to a folder is not reported. Source files are
+checked whether or not their content is valid, and whether or not a source of
+that name still exists. A missing folder or file prints nothing. A symlinked
+folder, and a symlinked `sources/default.json`, are judged by what they point
+to; a symlink inside `sources/vendor/` or `sources/cache/`, a file whose name
+starts with a dot and tingle's own `.tingle-*` files are not checked.
+
 Without a name, `check` covers the modules that have both a folder and a
 registered command map. A leftover folder or map that belongs to no module
 stays a finding of [`tingle module list`](#tingle-module-list). A module you
@@ -1240,6 +1268,33 @@ vendor/: writable by every user (info)
 This is printed only when at least one installed module was checked; with
 `no modules installed` it does not appear.
 
+When you give no name, the source findings come last, after every line above.
+Each unsafe path gets one line and the `chmod` that fixes it, in this order:
+`sources/`, `sources/default.json`, `sources/vendor/` and its files,
+`sources/cache/` and its files (the files of a folder in byte order of their
+names). Here everything is unsafe:
+
+```
+sources/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/sources"
+sources/default.json: writable by other users (info)
+  → chmod go-w "/path/to/tingle/sources/default.json"
+sources/vendor/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/sources/vendor"
+sources/vendor/acme.json: writable by other users (info)
+  → chmod go-w "/path/to/tingle/sources/vendor/acme.json"
+sources/cache/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/sources/cache"
+sources/cache/acme.json: writable by other users (info)
+  → chmod go-w "/path/to/tingle/sources/cache/acme.json"
+sources: other users could have changed what install by name downloads (info)
+  → review the output of tingle module source list, then run tingle module refresh
+```
+
+The last two lines are printed once, after the last finding, and only when
+there is at least one source finding. All of these lines are information
+only: they never change the status of a module or the exit status.
+
 A name that is not installed prints `<name>: not installed`. A name that is
 not a valid module name is an error on stderr, for example:
 
@@ -1248,7 +1303,8 @@ tingle module check: invalid module name 'Bad Name'
 ```
 
 When no module is installed and no name is given, `check` prints
-`no modules installed` and exits 0.
+`no modules installed` and exits 0. The source findings, if any, follow that
+line; `vendor/` and `commands/vendor/` are not reported then.
 
 All names and file names are printed with control characters made harmless,
 so a hostile file name cannot disturb your terminal.
@@ -1301,10 +1357,32 @@ vendor/: writable by every user (info)
 
 You need to own the folder (or be root) to run it.
 
+For the sources, run the `chmod` lines the findings print (as the owner of
+the folder or file, or as root). A folder gets `chmod o-w`, and a file gets
+`chmod go-w`. Then:
+
+1. Run `chmod` for each finding.
+2. Review `tingle module source list`: does it list a source you do not know?
+3. Remove an unknown source with `tingle module source remove <name>`.
+4. Run `tingle module refresh`, so that the catalog is fetched again from the
+   sources you trust.
+
+`chmod` alone does not undo a change that was already made: a user who could
+write to these files may have added a source or edited the catalog, and that
+stays until you review the sources and refresh. If `sources/default.json` is
+missing or invalid, `tingle update` restores it (`tingle update --force` when
+it was edited; see [Editing source files by hand](#editing-source-files-by-hand)).
+
+**What `check` cannot tell.** No source finding is not a proof that nobody
+changed the sources: write access may have been removed after a change, and
+`check` has nothing to compare the source files with. It also only reads the
+permission bits of the paths above: write access given through ACLs is not
+seen.
+
 ### Exit status
 
-- `0` — every checked module matches its record (extra files and unsafe
-  permissions do not count), or nothing is installed.
+- `0` — every checked module matches its record (extra files, unsafe
+  permissions and source findings do not count), or nothing is installed.
 - `1` — a module drifted, a module has a missing, corrupt or unknown-format
   record, or a name is not installed or not valid. `check` still goes on
   through the other modules and reports each one.
@@ -2056,7 +2134,8 @@ tingle module show foo
 # Show the catalog entry of one source for a module.
 tingle module show team/foo
 
-# Compare every installed module with its integrity record (read-only).
+# Compare every installed module with its integrity record, and report source
+# folders and files that other users can write to (read-only).
 tingle module check
 
 # Check only some modules.

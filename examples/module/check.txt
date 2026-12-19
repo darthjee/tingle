@@ -41,7 +41,8 @@ tingle prints.
   my-module: ok
 
   With nothing installed, "tingle module check" prints
-  "no modules installed" and also exits 0.
+  "no modules installed" and also exits 0. When no name is given, it may
+  be followed by findings on the source folders (see section 5).
 
 
 3. Change a file and add one at run time
@@ -109,6 +110,38 @@ tingle prints.
   vendor/ folder itself is writable by every user, tingle also prints, once
   after all modules, a "vendor/: writable by every user (info)" line with a
   chmod o-w command to fix it.
+
+  Source folders. The folders that tell "tingle module install" what to
+  download by name (sources/, sources/vendor/ and sources/cache/) and the
+  files in them are checked the same way, but only when you run
+  "tingle module check" without a name. If another user could change
+  them, they could change what an install by name downloads. Each unsafe
+  folder or file gets an information line and a chmod remedy, printed
+  after the module lines, in this order: sources/, sources/default.json,
+  sources/vendor/ and its files, then sources/cache/ and its files.
+  Example, where sources/ and sources/default.json can be written to:
+
+  $ tingle module check
+  my-module: ok
+  sources/: writable by every user (info)
+    -> chmod o-w "/home/you/.tingle/sources"
+  sources/default.json: writable by other users (info)
+    -> chmod go-w "/home/you/.tingle/sources/default.json"
+  sources: other users could have changed what install by name
+  downloads (info)
+    -> review the output of tingle module source list, then run
+    tingle module refresh
+
+  (tingle prints each of those as one line, and a real arrow; here long
+  lines are wrapped and the arrow is written "->" to keep this file plain
+  ASCII. The last pair is printed once, after the last finding.
+  "/home/you/.tingle" stands in for the folder where tingle is installed.)
+
+  Folders are reported when writable by every user; files, when writable
+  by other users, or by the group when their folder is not group writable.
+  This is information only: the report and the exit status do not change.
+  With no modules installed, "no modules installed" comes first, then
+  these lines. "tingle module check my-module" never prints them.
 
   A name that is not installed prints "<name>: not installed" and the
   exit status is 1. A name that is not a valid module name is an error on
