@@ -12,8 +12,7 @@ import json
 
 import pytest
 
-from tests.shell.support.install import CONTROL_RE, LOCK
-from tests.shell.support.modules import RECORD_NAME, tree_state, write_record
+from tests.shell.support.modules import RECORD_NAME
 
 EMPTY = "no modules installed"
 REPLACE = "tingle module install --replace --force"
@@ -22,47 +21,6 @@ REPLACE = "tingle module install --replace --force"
 def remedy(target):
     """Return the remedy line of a missing or corrupt record."""
     return f"  → {REPLACE} {target}"
-
-
-@pytest.fixture
-def check(tingle_env, run_tingle):
-    """Return ``check(*names, env=None) -> Result``: run ``tingle module check`` read-only.
-
-    Asserts that nothing was written under the root or outside it, that no
-    lock or temporary file is left, and that stdout has no control character.
-    The exit status is left to the test.
-    """
-
-    def _check(*names, env=None):
-        before = tree_state(tingle_env.root)
-        outside = tree_state(tingle_env.outside)
-
-        result = run_tingle(["module", "check", *names], env=env)
-
-        assert tree_state(tingle_env.root) == before
-        assert tree_state(tingle_env.outside) == outside
-        assert not (tingle_env.root / LOCK).exists()
-        assert list(tingle_env.tmpdir.iterdir()) == []
-        assert not CONTROL_RE.search(result.stdout)
-        return result
-
-    return _check
-
-
-@pytest.fixture
-def module(make_module):
-    """Return ``module(name, files=None, **origin)``: a module whose record matches its tree."""
-
-    def _module(name, files=None, **origin):
-        made = make_module(name)
-        for path, text in (files or {}).items():
-            target = made.folder / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
-        write_record(made.folder, **origin)
-        return made
-
-    return _module
 
 
 def lines(result):

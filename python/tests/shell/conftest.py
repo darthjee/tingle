@@ -10,7 +10,7 @@ import pytest
 
 from tests.shell.support import completion, fakes, hub, modules, run, signing
 from tests.shell.support.env import SYSTEM_PATH
-from tests.shell.support.install import LOCK, notice
+from tests.shell.support.install import CONTROL_RE, LOCK, notice
 from tests.shell.support.repo import REPO_ROOT_VAR
 from tests.shell.support.root import build_template, make_layout, make_writable
 
@@ -344,3 +344,46 @@ def complete(tingle_env):
     returns ``Completion(code, words, stderr)`` with ``COMPREPLY`` as ``words``.
     """
     return functools.partial(completion.complete, tingle_env)
+
+
+@pytest.fixture
+def check(tingle_env, run_tingle):
+    """Return ``check(*names, env=None) -> Result``: run ``tingle module check`` read-only.
+
+    Shared by ``test_module_check.py`` and ``test_module_check_permissions.py``.
+
+    Asserts that nothing was written under the root or outside it, that no
+    lock or temporary file is left, and that stdout has no control character.
+    The exit status is left to the test.
+    """
+
+    def _check(*names, env=None):
+        before = modules.tree_state(tingle_env.root)
+        outside = modules.tree_state(tingle_env.outside)
+
+        result = run_tingle(["module", "check", *names], env=env)
+
+        assert modules.tree_state(tingle_env.root) == before
+        assert modules.tree_state(tingle_env.outside) == outside
+        assert not (tingle_env.root / LOCK).exists()
+        assert list(tingle_env.tmpdir.iterdir()) == []
+        assert not CONTROL_RE.search(result.stdout)
+        return result
+
+    return _check
+
+
+@pytest.fixture
+def module(make_module):
+    """Return ``module(name, files=None, **origin)``: a module whose record matches its tree."""
+
+    def _module(name, files=None, **origin):
+        made = make_module(name)
+        for path, text in (files or {}).items():
+            target = made.folder / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        modules.write_record(made.folder, **origin)
+        return made
+
+    return _module
