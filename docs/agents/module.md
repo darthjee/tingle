@@ -674,6 +674,45 @@ no lock and writes nothing under the root.
 - Extra files are information only, since a module may write run-time files.
 - Exit 1 on drift, a bad record or a module not installed.
 
+Permission finding (information only, after the module's other lines, `extra`
+included):
+
+```
+foo: ok
+  unsafe permissions (info): 12 files or folders writable by other users, e.g. lib/x.sh
+  → tingle module install --replace foo
+```
+
+- With a count of 1 the line is
+  `  unsafe permissions (info): 1 file or folder writable by other users: lib/x.sh`.
+- Paths are relative to the module folder. The module folder itself is shown as
+  `vendor/<name>/` and the command map as `commands/vendor/<name>.json`. The
+  path shown is the first of: the module folder, then the paths inside it in
+  `LC_ALL=C` order, then the command map.
+- Write access for others is always unsafe. Write access for the group is
+  unsafe only when the parent shared folder (`vendor/` for the module folder
+  and its content, `commands/vendor/` for the map) is not group-writable.
+- Checked: the recorded files, the folders that contain them up to the module
+  folder, the integrity record and the command map. Not checked: extra
+  (run-time) files, folders that hold only such files, and symlinks.
+- A module with a missing or corrupt record, a symlinked module folder or a
+  module not installed gets no permission finding.
+- Remedy: `tingle module install --replace <name>`, with `--force` after
+  `--replace` when the module drifted, and `--path <dir>` instead of the name
+  when the recorded origin is `path`.
+- The finding does not change `<name>: ok` or the exit status (0).
+
+Once per run, after all modules, each shared folder writable by others
+(`vendor/` first, then `commands/vendor/`) gets:
+
+```
+vendor/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/vendor"
+```
+
+These lines are about `o+w` only and are printed only when at least one
+installed module was checked; `no modules installed` stays alone.
+
 ### tingle module show
 
 `show <name>|<source>/<name>` reads only: no hashing, lock, write or network
@@ -938,7 +977,9 @@ installed command map's.
 - `version` and `zip_sha256` are `null` when `source` is `path`.
 - `files` lists every regular file of the accepted tree (`commands.json` and
   `module.json` included, the record itself not), paths relative to the module
-  folder, sorted with `LC_ALL=C`. Only contents are hashed, not modes.
+  folder, sorted with `LC_ALL=C`. Only contents are hashed, not modes; `check`
+  reads the modes from disk (see
+  [tingle module check](#tingle-module-check)).
 - Fields may be added within a `format`; removing or redefining one bumps it,
   as does another hash algorithm. An unknown `format` reads as a corrupt
   record (an older tingle after a downgrade then needs `--force`).
@@ -1422,7 +1463,9 @@ hijacking; they are **not** a security boundary.
 - Staging adds only the owner write bit (`u+w`), never group or other, and
   never leaves a group or other write bit that the installing user's umask
   masks. Modules installed before this change keep their modes until
-  `--replace`.
+  `--replace`, and `tingle module check` reports them (see
+  [tingle module check](#tingle-module-check)). The report is a hint, not a
+  security boundary.
 - A symlinked module folder or map is never followed; a symlinked or
   wrong-typed staging entry is refused.
 
