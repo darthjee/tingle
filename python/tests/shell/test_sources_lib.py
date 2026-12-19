@@ -847,9 +847,7 @@ def test_unsafe_paths_with_no_sources_folder(tingle_env, lib):
     assert (result.code, result.stdout, result.stderr) == (0, "", "")
 
 
-def test_unsafe_paths_with_unreadable_folders_prints_nothing_on_stderr(
-    lib, unsafe_root, non_root
-):
+def test_unsafe_paths_with_unreadable_folders_prints_nothing_on_stderr(lib, unsafe_root, non_root):
     (unsafe_root / "sources" / "vendor").chmod(0)
     try:
         result = lib("sources_unsafe_paths", unsafe_root)

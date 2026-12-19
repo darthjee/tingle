@@ -313,9 +313,7 @@ def test_a_failed_refresh_prints_the_warning_first(root, catalog, curl, run):
     assert result.stdout.splitlines() == refresh_lines("default")
 
 
-def test_an_unsafe_cache_file_is_reported_even_though_refresh_rewrites_it(
-    root, catalog, curl, run
-):
+def test_an_unsafe_cache_file_is_reported_even_though_refresh_rewrites_it(root, catalog, curl, run):
     path = cache_path(root, "default")
     path.chmod(0o646)
 
