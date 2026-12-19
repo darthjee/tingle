@@ -90,6 +90,26 @@ tingle prints.
   with the command that repairs it (the same install --replace --force
   shown above, with --path <dir> when the module came from a folder).
 
+  A module whose installed files or folders can be written to by other
+  users (or by the group, when the shared vendor/ folder is not group
+  writable) gets an information line and its remedy:
+
+  $ tingle module check
+  my-module: ok
+    unsafe permissions (info): 12 files or folders writable by other
+    users, e.g. lib/greet.sh
+    -> tingle module install --replace --path /home/you/src/my-module
+
+  (tingle prints the info line on one line, and a real arrow on the
+  remedy line; here the line is wrapped and the arrow is written "->" to
+  keep this file plain ASCII. The source folder stands in for <dir>.)
+  Installing again with --replace restores safe
+  permissions. Like "extra (info)", this line is information only: the
+  report stays "my-module: ok" and the exit status stays 0. If the shared
+  vendor/ folder itself is writable by every user, tingle also prints, once
+  after all modules, a "vendor/: writable by every user (info)" line with a
+  chmod o-w command to fix it.
+
   A name that is not installed prints "<name>: not installed" and the
   exit status is 1. A name that is not a valid module name is an error on
   stderr, also with exit status 1.
