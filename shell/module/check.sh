@@ -17,9 +17,14 @@
 #
 # What it reads (and nothing else): vendor/<name>/ through module_rehash (one
 # call per module), and vendor/<name>/.tingle-integrity.json (one jq, only to
-# learn the origin for the remedy, never through a symlink). It takes no
-# lock, recovers nothing, fetches nothing and writes nothing in the install
-# root (two scratch files in a private temporary folder, removed on exit).
+# learn the origin for the remedy, never through a symlink; for a module whose
+# record is accepted, a second jq reads the recorded paths). It also reads the
+# file modes of the recorded files, of the folders that hold them, of the
+# record, of the module folder and of its command map, with one find per
+# module and one for the map, plus one find per shared folder (vendor/ and
+# commands/vendor/) for the whole run. It takes no lock, recovers nothing,
+# fetches nothing and writes nothing in the install root (scratch files in a
+# private temporary folder, removed on exit).
 #
 # Output (stdout), per module:
 #   <name>: ok                          (then "  extra (info): <file>" lines)
@@ -29,12 +34,23 @@
 #   <name>: no integrity record         (then the remedy line)
 #   <name>: corrupt integrity record    (then the remedy line)
 #   <name>: not installed
+# For an "ok" or "drifted" module, after those lines, when something is
+# writable by other users (the group counts too when the shared folder is not
+# group-writable):
+#     unsafe permissions (info): <n> files or folders writable by other users, e.g. <path>
+#     (or "1 file or folder writable by other users: <path>"), then the remedy
+#     line (one only, with --force for a drifted module).
+# Once per run, after every module, when at least one installed module was
+# checked and a shared folder is writable by others:
+#   vendor/: writable by every user (info)           then "  → chmod o-w ..."
+#   commands/vendor/: writable by every user (info)  then "  → chmod o-w ..."
 # or "no modules installed" when there is no name and nothing to check. Every
 # untrusted string goes through module_sanitize.
 #
 # Exit status: 0 when every checked module matches its record (or nothing is
 # installed); 1 on drift, a missing or corrupt record, or an unknown or
-# invalid name.
+# invalid name. The permission lines are information only: they never change
+# a status.
 #
 # Dependencies: <tingle root>/install/module.sh (and what it sources), jq.
 #
@@ -81,11 +97,14 @@ record_origin() {
     return 0
 }
 
-# print_remedy <name> <dir>
+# print_remedy <name> <dir> <force>
+# <force> is 1 when the remedy needs --force (the module drifted or has no
+# usable record), 0 otherwise.
 print_remedy() {
     local name="$1" origin install
     origin="$(record_origin "$2")"
-    install="tingle module install --replace --force"
+    install="tingle module install --replace"
+    [ "$3" = 1 ] && install="$install --force"
     if [ "$origin" = "path" ]; then
         install="$install --path <dir>"
     else
@@ -115,6 +134,90 @@ print_records() {
     done < "$1"
 }
 
+# Whether the shared folders are group-writable: set once per run.
+VENDOR_GROUP_WRITABLE=""
+MAPS_GROUP_WRITABLE=""
+# Number of installed modules checked, for the shared folder lines.
+CHECKED=0
+
+# folder_has_mode <folder> <octal>
+# Succeeds when <folder> itself has every bit of <octal> set. `find -perm -<octal>`
+# is the one syntax BSD, GNU and busybox find share (stat has none).
+folder_has_mode() {
+    [ -n "$(find "$1/." -prune -perm "-$2" -print 2>/dev/null)" ]
+}
+
+# print_candidates <record>
+# The paths (find style, "./...") that the record vouches for: the module
+# folder, the record, every recorded path and every folder above it. Extra
+# (run-time) files and the folders that hold only them are not candidates.
+# The record was just accepted by module_rehash: its paths hold no newline.
+print_candidates() {
+    local header path sha parent
+    printf '%s\n' . ./.tingle-integrity.json
+    {
+        if IFS= read -r -d '' header && [ "$header" = "ok" ]; then
+            while IFS= read -r -d '' path && IFS= read -r -d '' sha; do
+                printf './%s\n' "$path"
+                parent="$path"
+                while [ "${parent%/*}" != "$parent" ]; do
+                    parent="${parent%/*}"
+                    printf './%s\n' "$parent"
+                done
+            done
+        fi
+    } < <(jq -s -j "$MODULE_RECORD_PROGRAM" "$1" 2>/dev/null)
+}
+
+# report_permissions <name> <dir> <force>
+# Prints the "unsafe permissions (info)" line and its remedy, when the
+# recorded content of <dir> or its command map can be written by others.
+report_permissions() {
+    local name="$1" dir="$2" force="$3" cand="$SCRATCH/cand" found="$SCRATCH/found"
+    local map="$MAPS/$1.json" count=0 first="" line
+    local -a dir_test=('(' -perm -0002 -o -perm -0020 ')')
+    local -a map_test=('(' -perm -0002 -o -perm -0020 ')')
+    [ -n "$VENDOR_GROUP_WRITABLE" ] && dir_test=(-perm -0002)
+    [ -n "$MAPS_GROUP_WRITABLE" ] && map_test=(-perm -0002)
+    print_candidates "$dir/.tingle-integrity.json" | sort -u > "$cand"
+    (cd -- "$dir" && find . ! -type l "${dir_test[@]}" -print 2>/dev/null) \
+        | sort > "$found"
+    while IFS= read -r line; do
+        count=$((count + 1))
+        if [ -z "$first" ]; then
+            if [ "$line" = "." ]; then
+                first="vendor/$name/"
+            else
+                first="${line#./}"
+            fi
+        fi
+    done < <(comm -12 "$cand" "$found")
+    if [ ! -L "$map" ] && [ -e "$map" ] \
+        && [ -n "$(find "$map" ! -type l "${map_test[@]}" -print 2>/dev/null)" ]; then
+        count=$((count + 1))
+        [ -n "$first" ] || first="commands/vendor/$name.json"
+    fi
+    [ "$count" -gt 0 ] || return 0
+    if [ "$count" -eq 1 ]; then
+        printf '  unsafe permissions (info): 1 file or folder writable by other users: %s\n' \
+            "$(module_sanitize "$first")"
+    else
+        printf '  unsafe permissions (info): %s files or folders writable by other users, e.g. %s\n' \
+            "$count" "$(module_sanitize "$first")"
+    fi
+    print_remedy "$name" "$dir" "$force"
+}
+
+# report_shared_folder <label> <folder>
+# Prints the finding of a shared folder that every user can write to.
+report_shared_folder() {
+    local shown
+    folder_has_mode "$2" 0002 || return 0
+    shown="$(module_sanitize "$2" | sed 's/[\\"$`]/\\&/g')"
+    printf '%s: writable by every user (info)\n' "$1"
+    printf '  → chmod o-w "%s"\n' "$shown"
+}
+
 # check_module <name>
 # Checks one valid name and prints its report. Returns 0 when it matches.
 check_module() {
@@ -124,6 +227,7 @@ check_module() {
         printf '%s: not installed\n' "$shown"
         return 1
     fi
+    CHECKED=$((CHECKED + 1))
     out="$SCRATCH/out"
     err="$SCRATCH/err"
     module_rehash "$dir" > "$out" 2> "$err" || status=$?
@@ -131,11 +235,13 @@ check_module() {
         0)
             printf '%s: ok\n' "$shown"
             print_records "$out" only_extra
+            report_permissions "$name" "$dir" 0
             return 0
             ;;
         1)
             printf '%s: drifted\n' "$shown"
             print_records "$out"
+            report_permissions "$name" "$dir" 1
             return 1
             ;;
         *)
@@ -144,7 +250,7 @@ check_module() {
             else
                 printf '%s: corrupt integrity record\n' "$shown"
             fi
-            print_remedy "$name" "$dir"
+            print_remedy "$name" "$dir" 1
             return 1
             ;;
     esac
@@ -195,7 +301,13 @@ else
 fi
 
 failed="${failed:-0}"
+folder_has_mode "$VENDOR" 0020 && VENDOR_GROUP_WRITABLE=1
+folder_has_mode "$MAPS" 0020 && MAPS_GROUP_WRITABLE=1
 for name in ${names[@]+"${names[@]}"}; do
     check_module "$name" || failed=1
 done
+if [ "$CHECKED" -gt 0 ]; then
+    report_shared_folder "vendor/" "$VENDOR"
+    report_shared_folder "commands/vendor/" "$MAPS"
+fi
 exit "$failed"
