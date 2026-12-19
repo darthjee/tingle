@@ -742,3 +742,163 @@ def test_malformed_argument(indexes, resolve, arg):
 
     assert result.code == 2
     assert result.stdout == ""
+
+
+# --- unsafe write access (#502) ----------------------------------------------------
+
+
+def records(result):
+    """Return the NUL-terminated records of ``sources_unsafe_paths`` as ``kind\\tpath`` strings."""
+    assert result.stdout.endswith("\0") or result.stdout == ""
+    return result.stdout.split("\0")[:-1]
+
+
+@pytest.fixture
+def unsafe_root(tingle_env):
+    """Return the copied root, its source folders and files all at safe modes."""
+    root = tingle_env.root
+    for relative in ("sources/vendor", "sources/cache"):
+        (root / relative).mkdir(parents=True, exist_ok=True)
+    for folder in ("sources", "sources/vendor", "sources/cache"):
+        (root / folder).chmod(0o755)
+    for relative in (
+        "sources/default.json",
+        "sources/vendor/b.json",
+        "sources/vendor/a.json",
+        "sources/cache/b.json",
+        "sources/cache/a.json",
+    ):
+        write_file(root / relative, {})
+        (root / relative).chmod(0o644)
+    return root
+
+
+def test_unsafe_paths_prints_nothing_when_every_mode_is_safe(lib, unsafe_root):
+    result = lib("sources_unsafe_paths", unsafe_root)
+
+    assert (result.code, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_unsafe_paths_lists_every_finding_in_the_documented_order(lib, unsafe_root):
+    for relative in ("sources", "sources/vendor", "sources/cache"):
+        (unsafe_root / relative).chmod(0o757)
+    for relative in (
+        "sources/default.json",
+        "sources/vendor/b.json",
+        "sources/vendor/a.json",
+        "sources/cache/b.json",
+        "sources/cache/a.json",
+    ):
+        (unsafe_root / relative).chmod(0o646)
+
+    result = lib("sources_unsafe_paths", unsafe_root)
+
+    assert result.code == 0
+    assert result.stderr == ""
+    assert records(result) == [
+        "folder\tsources",
+        "file\tsources/default.json",
+        "folder\tsources/vendor",
+        "file\tsources/vendor/a.json",
+        "file\tsources/vendor/b.json",
+        "folder\tsources/cache",
+        "file\tsources/cache/a.json",
+        "file\tsources/cache/b.json",
+    ]
+
+
+def test_unsafe_paths_skips_symlinks_dot_files_and_temporary_files(lib, unsafe_root):
+    vendor = unsafe_root / "sources" / "vendor"
+    for name in (".hidden.json", ".tingle-x.json", "c.json.tmp"):
+        write_file(vendor / name, {})
+        (vendor / name).chmod(0o666)
+    (vendor / "link.json").symlink_to(vendor / "a.json")
+    (vendor / "a.json").chmod(0o666)
+
+    result = lib("sources_unsafe_paths", unsafe_root)
+
+    assert records(result) == ["file\tsources/vendor/a.json"]
+
+
+def test_unsafe_paths_judges_symlinked_folders_and_default_by_their_target(
+    tingle_env, lib, unsafe_root
+):
+    real = tingle_env.tmp / "real_vendor"
+    (unsafe_root / "sources" / "vendor").rename(real)
+    (unsafe_root / "sources" / "vendor").symlink_to(real)
+    real.chmod(0o757)
+    target = tingle_env.tmp / "default_target.json"
+    write_file(target, {})
+    target.chmod(0o666)
+    (unsafe_root / "sources" / "default.json").unlink()
+    (unsafe_root / "sources" / "default.json").symlink_to(target)
+
+    result = lib("sources_unsafe_paths", unsafe_root)
+
+    assert records(result) == ["file\tsources/default.json", "folder\tsources/vendor"]
+
+
+def test_unsafe_paths_with_no_sources_folder(tingle_env, lib):
+    root = tingle_env.tmp / "empty_root"
+    root.mkdir()
+
+    result = lib("sources_unsafe_paths", root)
+
+    assert (result.code, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_unsafe_paths_with_unreadable_folders_prints_nothing_on_stderr(
+    lib, unsafe_root, non_root
+):
+    (unsafe_root / "sources" / "vendor").chmod(0)
+    try:
+        result = lib("sources_unsafe_paths", unsafe_root)
+    finally:
+        (unsafe_root / "sources" / "vendor").chmod(0o755)
+
+    assert (result.code, result.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("unsafe", [True, False], ids=["unsafe", "safe"])
+def test_warn_unsafe_prints_one_line_on_stderr_and_returns_zero(lib, unsafe_root, unsafe):
+    if unsafe:
+        (unsafe_root / "sources" / "vendor" / "a.json").chmod(0o666)
+        (unsafe_root / "sources" / "cache").chmod(0o757)
+
+    result = lib("sources_warn_unsafe", unsafe_root)
+
+    assert result.code == 0
+    assert result.stdout == ""
+    assert result.stderr == (
+        "tingle module: warning: other users can change the module sources; "
+        "run 'tingle module check' for details\n"
+        if unsafe
+        else ""
+    )
+
+
+UNSAFE_PROBE = """
+probe_unsafe() {
+    local before after
+    before="$(set +o; shopt -p; echo "flags=$-"; echo "LC_ALL=${LC_ALL-unset}"; trap -p)"
+    sources_unsafe_paths "$1" > /dev/null 2>&1
+    sources_warn_unsafe "$1" > /dev/null 2>&1
+    after="$(set +o; shopt -p; echo "flags=$-"; echo "LC_ALL=${LC_ALL-unset}"; trap -p)"
+    [ "$before" = "$after" ] || echo "state changed"
+    echo done
+}
+"""
+
+
+def test_unsafe_paths_leave_the_callers_shell_options_unchanged(
+    tingle_env, call_fn, sources_lib, unsafe_root
+):
+    """No option, ``nullglob``, locale or trap is left changed for the caller."""
+    (unsafe_root / "sources" / "vendor" / "a.json").chmod(0o666)
+    probe = tingle_env.tmp / "unsafe_probe.sh"
+    probe.write_text("#!/usr/bin/env bash\n. " + f'"{sources_lib}"\n' + UNSAFE_PROBE)
+
+    result = call_fn(probe, "probe_unsafe", unsafe_root)
+
+    assert result.stdout == "done\n"
+    assert result.stderr == ""
