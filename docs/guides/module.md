@@ -96,8 +96,10 @@ malicious module can do anything you can.
   writable by more people than the installer's umask allows, whatever the
   module ships: a file shipped as writable by everyone is installed without
   the group and other write access that the umask removes. Modules installed
-  by an older tingle keep the permissions they were installed with; reinstall
-  them with [`--replace`](#replacing-and-downgrading) to apply this.
+  by an older tingle keep the permissions they were installed with;
+  [`tingle module check`](#tingle-module-check) lists the ones that other users
+  can write to, and reinstalling them with
+  [`--replace`](#replacing-and-downgrading) applies this.
 
 **Docker.** A module's code can call `docker` if you can, whether or not the
 module declares any image, and can then do anything Docker can. On Linux,
@@ -1149,7 +1151,23 @@ record. It reports:
 - **extra**: a file under the module's folder that the record does not list
   (for example a cache or a database the module creates while it runs). Extra
   files are shown as information only: they never make a module count as
-  drifted.
+  drifted;
+- **unsafe permissions** (information only): an installed file or folder that
+  other users can write to, so that they could change code you run.
+
+For the permissions, `check` looks at the recorded files, the folders that
+contain them up to the module's folder, the integrity record and the module's
+command map. Write access for other users (`o+w`) is always reported. Write
+access for the group is reported only when the shared folder above (`vendor/`
+for the module's folder and its content, `commands/vendor/` for the map) is not
+group-writable: a shared install whose `vendor/` is writable by a group is set
+up on purpose for that group, so the group's write access to a module is not
+reported. Extra files, folders that hold only extra files and symlinks are not
+checked, and a module with a missing or corrupt record, a symlinked folder, or
+that is not installed gets no permission finding.
+
+`ok` is not a proof that nobody changed a module: someone with write access
+could have edited the integrity record along with the files.
 
 Without a name, `check` covers the modules that have both a folder and a
 registered command map. A leftover folder or map that belongs to no module
@@ -1195,6 +1213,33 @@ foo: ok
   extra (info): cache.db
 ```
 
+A module whose files or folders can be written to by users who should not be
+able to is still `ok` (or whatever else it was), followed by one
+`unsafe permissions (info):` line and the remedy:
+
+```
+foo: ok
+  unsafe permissions (info): 12 files or folders writable by other users, e.g. lib/x.sh
+  → tingle module install --replace foo
+```
+
+With a single one, the line names it: `unsafe permissions (info): 1 file or folder
+writable by other users: lib/x.sh`. Paths are relative to the module's folder;
+the folder itself is shown as `vendor/<name>/` and the command map as
+`commands/vendor/<name>.json`. The line is information only: it never changes
+the status of the module or the exit status.
+
+Once all modules are done, `check` also prints one line for each shared folder
+that every user can write to (`vendor/` first, then `commands/vendor/`):
+
+```
+vendor/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/vendor"
+```
+
+This is printed only when at least one installed module was checked; with
+`no modules installed` it does not appear.
+
 A name that is not installed prints `<name>: not installed`. A name that is
 not a valid module name is an error on stderr, for example:
 
@@ -1227,10 +1272,39 @@ folder instead: `tingle module install --replace --force --path <dir>`, where
 
 Extra files need no remedy: they are information only.
 
+For unsafe permissions, the line under the module names the remedy: install the
+module again with `--replace`, which writes every file again with permissions
+that follow your umask:
+
+```
+tingle module install --replace <name>
+```
+
+The remedy adds `--force` after `--replace` when the module also drifted, and
+uses `--path <dir>` instead of the name when the module was installed from a
+folder (origin `path`). Two things to know before you run it:
+
+- A reinstall deletes the files the module created in its own folder while
+  running (a cache or a database, the `extra` files above). Copy them first if
+  you need them.
+- Run it under umask `022`. A more permissive umask, such as `000`, can leave
+  the finding in place, because the new files are written with the write access
+  that umask allows.
+
+For a shared folder that is writable by every user, the line under it gives a
+`chmod` that removes the write access of other users:
+
+```
+vendor/: writable by every user (info)
+  → chmod o-w "/path/to/tingle/vendor"
+```
+
+You need to own the folder (or be root) to run it.
+
 ### Exit status
 
-- `0` — every checked module matches its record (extra files do not count),
-  or nothing is installed.
+- `0` — every checked module matches its record (extra files and unsafe
+  permissions do not count), or nothing is installed.
 - `1` — a module drifted, a module has a missing, corrupt or unknown-format
   record, or a name is not installed or not valid. `check` still goes on
   through the other modules and reports each one.
