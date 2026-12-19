@@ -22,7 +22,7 @@ from tests.shell.support.install import (
     LIST_USAGE,
     LOCK,
     MODULE_USAGE,
-    REFRESH_USAGE,
+    REFRESH_HELP,
     REMOVE_HELP,
     SOURCE_USAGE,
     SOURCE_VERB_USAGE,
@@ -336,7 +336,7 @@ def test_refresh_usage_errors(usage_error, args, lines):
 def test_refresh_help_wins(tingle_env, run_tingle, marker, args):
     before = tree_state(tingle_env.root)
 
-    _assert_help(run_tingle(["module", "refresh", *args]), REFRESH_USAGE)
+    _assert_help(run_tingle(["module", "refresh", *args]), REFRESH_HELP)
     assert tree_state(tingle_env.root) == before
     assert not marker.exists()
 

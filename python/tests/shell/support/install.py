@@ -52,6 +52,9 @@ INSTALL_HELP = [
         " and the new one does not"
     ),
     "    --help          Print this help and exit",
+    "",
+    "Installing by name prints a warning on stderr when other users can write to the module",
+    "sources (see tingle module check); it never blocks the install.",
 ]
 MODULE_USAGE = [
     "usage: tingle module <subcommand> [<args>]",
@@ -71,6 +74,12 @@ MODULE_USAGE = [
 
 LIST_USAGE = ["usage: tingle module list"]
 REFRESH_USAGE = ["usage: tingle module refresh [<source>]"]
+REFRESH_HELP = [
+    *REFRESH_USAGE,
+    "",
+    "Prints a warning on stderr when other users can write to the module sources",
+    "(see tingle module check); it never blocks the refresh.",
+]
 
 REMOVE_PREFIX = "tingle module remove: "
 REMOVE_USAGE = ["usage: tingle module remove [--check] [--force] [--prune-images] <name>"]

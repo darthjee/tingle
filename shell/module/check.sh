@@ -73,7 +73,8 @@
 # invalid name. The permission and source lines are information only: they
 # never change a status.
 #
-# Dependencies: <tingle root>/install/module.sh (and what it sources), jq.
+# Dependencies: <tingle root>/install/module.sh (and what it sources),
+# <tingle root>/install/sources.sh (the rule for the source folders), jq.
 #
 # No `set -euo pipefail` here, on purpose: install/module.sh is written to
 # run with the caller's shell options unset, as for executor.sh and list.sh.
@@ -85,13 +86,14 @@ TINGLE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 
 # shellcheck source=SCRIPTDIR/../../install/module.sh disable=SC1091
 . "$TINGLE_ROOT/install/module.sh"
+# shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
+. "$TINGLE_ROOT/install/sources.sh"
 
 LC_ALL=C
 export LC_ALL
 
 VENDOR="$TINGLE_ROOT/vendor"
 MAPS="$TINGLE_ROOT/commands/vendor"
-SOURCES="$TINGLE_ROOT/sources"
 
 # Scratch folder for the output and the stderr of one module_rehash call.
 SCRATCH=""
@@ -161,13 +163,6 @@ VENDOR_GROUP_WRITABLE=""
 MAPS_GROUP_WRITABLE=""
 # Number of installed modules checked, for the shared folder lines.
 CHECKED=0
-
-# folder_has_mode <folder> <octal>
-# Succeeds when <folder> itself has every bit of <octal> set. `find -perm -<octal>`
-# is the one syntax BSD, GNU and busybox find share (stat has none).
-folder_has_mode() {
-    [ -n "$(find "$1/." -prune -perm "-$2" -print 2>/dev/null)" ]
-}
 
 # print_candidates <record>
 # The paths (find style, "./...") that the record vouches for: the module
@@ -240,8 +235,14 @@ chmod_path() {
 # Prints the finding of a shared folder that every user can write to. Returns 0
 # when it printed one, 1 when the folder is safe or missing.
 report_shared_folder() {
+    sources_folder_has_mode "$2" 0002 || return 1
+    print_shared_folder "$1" "$2"
+}
+
+# print_shared_folder <label> <folder>
+# Prints the finding of a folder already known to be writable by every user.
+print_shared_folder() {
     local shown
-    folder_has_mode "$2" 0002 || return 1
     shown="$(chmod_path "$2")"
     printf '%s: writable by every user (info)\n' "$1"
     printf '  → chmod o-w "%s"\n' "$shown"
@@ -256,66 +257,22 @@ report_source_file() {
     printf '  → chmod go-w "%s"\n' "$shown"
 }
 
-# source_file_test <folder>
-# Sets SOURCE_TEST to the find expression for an unsafe file held by <folder>:
-# o+w always, g+w when <folder> is not group-writable.
-source_file_test() {
-    SOURCE_TEST=('(' -perm -0002 -o -perm -0020 ')')
-    if folder_has_mode "$1" 0020; then
-        SOURCE_TEST=(-perm -0002)
-    fi
-}
-
-# report_source_default
-# The finding of sources/default.json, judged by its target when it is a
-# symlink. Returns 0 when it printed one.
-report_source_default() {
-    local file="$SOURCES/default.json"
-    source_file_test "$SOURCES"
-    [ -n "$(find -H "$file" -type f "${SOURCE_TEST[@]}" -print 2>/dev/null)" ] || return 1
-    report_source_file "sources/default.json" "$file"
-}
-
-# report_source_files <label> <folder>
-# The findings of the regular *.json files (no dot-files, no symlinks) of
-# <folder>, in LC_ALL=C order of their names, with one find for the folder.
-# Returns 0 when it printed one.
-report_source_files() {
-    local dir="$2" path name file printed=1
-    local -a unsafe_names=() listed=()
-    shopt -s nullglob
-    listed=("$dir"/*.json)
-    shopt -u nullglob
-    [ ${#listed[@]} -gt 0 ] || return 1
-    source_file_test "$dir"
-    while IFS= read -r -d '' path; do
-        unsafe_names+=("${path##*/}")
-    done < <(find "$dir/." -maxdepth 1 -type f -name '*.json' ! -name '.*' \
-        "${SOURCE_TEST[@]}" -print0 2>/dev/null)
-    [ ${#unsafe_names[@]} -gt 0 ] || return 1
-    for file in "${listed[@]}"; do
-        name="${file##*/}"
-        for path in "${unsafe_names[@]}"; do
-            if [ "$path" = "$name" ]; then
-                report_source_file "$1/$name" "$dir/$name"
-                printed=0
-                break
-            fi
-        done
-    done
-    return "$printed"
-}
-
 # report_sources
 # The source folder findings and, once, the closing line when there is one.
+# The unsafe paths come from sources_unsafe_paths (install/sources.sh), the
+# rule shared with the install and refresh warning.
 report_sources() {
-    local found=1
-    report_shared_folder "sources/" "$SOURCES" && found=0
-    report_source_default && found=0
-    report_shared_folder "sources/vendor/" "$SOURCES/vendor" && found=0
-    report_source_files "sources/vendor" "$SOURCES/vendor" && found=0
-    report_shared_folder "sources/cache/" "$SOURCES/cache" && found=0
-    report_source_files "sources/cache" "$SOURCES/cache" && found=0
+    local record kind path found=1
+    while IFS= read -r -d '' record; do
+        kind="${record%%$'\t'*}"
+        path="${record#*$'\t'}"
+        if [ "$kind" = folder ]; then
+            print_shared_folder "$path/" "$TINGLE_ROOT/$path"
+        else
+            report_source_file "$path" "$TINGLE_ROOT/$path"
+        fi
+        found=0
+    done < <(sources_unsafe_paths "$TINGLE_ROOT")
     [ "$found" -eq 0 ] || return 0
     echo "sources: other users could have changed what install by name downloads (info)"
     echo "  → review the output of tingle module source list, then run tingle module refresh"
@@ -407,8 +364,8 @@ else
 fi
 
 failed="${failed:-0}"
-folder_has_mode "$VENDOR" 0020 && VENDOR_GROUP_WRITABLE=1
-folder_has_mode "$MAPS" 0020 && MAPS_GROUP_WRITABLE=1
+sources_folder_has_mode "$VENDOR" 0020 && VENDOR_GROUP_WRITABLE=1
+sources_folder_has_mode "$MAPS" 0020 && MAPS_GROUP_WRITABLE=1
 for name in ${names[@]+"${names[@]}"}; do
     check_module "$name" || failed=1
 done

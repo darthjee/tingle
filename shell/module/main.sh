@@ -144,6 +144,9 @@ install_help() {
     echo "    --force         With --replace: go ahead over local edits to the module"
     echo "    --prune-images  With --replace: also remove the images the old version declared and the new one does not"
     echo "    --help          Print this help and exit"
+    echo ""
+    echo "Installing by name prints a warning on stderr when other users can write to the module"
+    echo "sources (see tingle module check); it never blocks the install."
 }
 
 check_usage() {
@@ -187,6 +190,13 @@ show_help() {
 
 refresh_usage() {
     echo "usage: tingle module refresh [<source>]"
+}
+
+refresh_help() {
+    refresh_usage
+    echo ""
+    echo "Prints a warning on stderr when other users can write to the module sources"
+    echo "(see tingle module check); it never blocks the refresh."
 }
 
 remove_usage() {
@@ -553,7 +563,7 @@ run_refresh() {
     for arg in "$@"; do
         [ "$arg" = "--" ] && break
         if [ "$arg" = "--help" ]; then
-            refresh_usage
+            refresh_help
             exit 0
         fi
     done

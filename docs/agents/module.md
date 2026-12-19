@@ -750,6 +750,9 @@ sources: other users could have changed what install by name downloads (info)
   target. Symlinked files in `sources/vendor/` and `sources/cache/` and
   `.tingle-*` files are not checked.
 - They do not change `<name>: ok` or the exit status.
+- The rule is implemented once, in `sources_unsafe_paths` (`install/sources.sh`).
+  `check` prints its findings and install by name and `refresh` use the same
+  function for the [warning](#refresh-and-storage).
 
 ### tingle module show
 
@@ -1158,6 +1161,8 @@ install by name.
 | `sources_validate_index <file>` | the normalised index on stdout, or 1 with a reason |
 | `sources_resolve <arg> <source>=<index>...` | 0 one match (`source, name, version, url, sha256`), 1 not found, 2 malformed, 3 ambiguous (candidates) |
 | `sources_list_main`, `sources_add_main`, `sources_remove_main` | the `source` verbs |
+| `sources_unsafe_paths <root>` | the unsafe source paths found under `<root>`, by the rule of [tingle module check](#tingle-module-check) |
+| `sources_warn_unsafe <root>` | prints the [warning](#refresh-and-storage) once when `sources_unsafe_paths` finds anything; returns 0 |
 | `catalog_refresh`, `catalog_read`, `catalog_lookup`, `catalog_install` | the catalog |
 
 ### Source files
@@ -1310,6 +1315,24 @@ after another and writes only `sources/cache/`.
   `index rejected (<reason>)`, suggesting `tingle update` for an unknown
   format. Exit 1 when any source failed, the named source is unknown or there
   is no valid source.
+
+**Warning about unsafe sources.** `install <name>`, `install <source>/<name>`,
+`refresh` and `refresh <source>` print one line on stderr when other users can
+write the module sources (the rule of
+[tingle module check](#tingle-module-check)):
+
+```
+tingle module: warning: other users can change the module sources; run 'tingle module check' for details
+```
+
+- `executor.sh` prints it as soon as the command runs: before the tool check,
+  the catalog lookup and any fetch, and also with `--check` and `--replace`.
+- At most once per run, whatever the number of findings, also when the install
+  refreshes the catalog by itself.
+- Every source path is checked, even when the command uses a single source.
+- Never printed by `install --path`, usage errors or any other subcommand.
+- It never changes stdout, the exit status or what the command does, and a
+  failed permission read prints nothing. There is no option to silence it.
 
 ### Reading the catalog
 
@@ -1497,8 +1520,10 @@ hijacking; they are **not** a security boundary.
   since they decide what gets downloaded. On a shared install only trusted
   users may write them. `tingle module check` reports unsafe write access on
   `sources/`, `sources/default.json`, `sources/vendor/` and `sources/cache/`
-  (see [tingle module check](#tingle-module-check)); the report is a hint, not
-  a security boundary.
+  (see [tingle module check](#tingle-module-check)), and install by name and
+  `refresh` print a one-line warning about it (see
+  [Refresh and storage](#refresh-and-storage)); both are a hint, not a security
+  boundary.
 - A module can call `docker` if the user can, and then do anything Docker can;
   on Linux the `docker` group is root-equivalent.
 - Staging adds only the owner write bit (`u+w`), never group or other, and

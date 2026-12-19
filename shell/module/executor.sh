@@ -5,7 +5,9 @@
 # install/module.sh, which holds the only implementation of the guard chain
 # and the write procedure (and of `remove`), over install/sources.sh for
 # `source`, and over list.sh for the read-only listing: the executor adds no
-# check, no write and no message of its own.
+# check and no write of its own. The only message it triggers is the warning
+# about source folders that other users can write to, printed by
+# sources_warn_unsafe (the text and the rule stay in the library).
 #
 # Usage (called only by main.sh, never by the user):
 #   executor.sh check [<name>...]
@@ -49,11 +51,17 @@
 # catalog_install, which looks the name up in the catalog (refreshing
 # once when there is none), runs the fetch step outside the lock and hands
 # the chosen tree to module_install_main with MODULE_ORIGIN set to the
-# entry's source. It exits 0 or 1.
+# entry's source. It exits 0 or 1. Just before catalog_install, it calls
+# sources_warn_unsafe (see refresh below). The warning is printed here, once per
+# run, and not by catalog_refresh or catalog_install: an install with no catalog
+# refreshes by itself and the line would repeat. `install --path` never warns.
 #
 # `refresh` sources install/sources.sh and calls catalog_refresh, which
 # fetches every source's index (or <source>'s) into sources/cache/ and
-# returns 0, or 1 when any source failed. It takes no lock.
+# returns 0, or 1 when any source failed. It takes no lock. Just before it,
+# `refresh` calls sources_warn_unsafe, which prints one warning line on stderr
+# when a source folder or file can be written by other users; it never changes
+# the status or what the command does.
 #
 # `check` runs check.sh (same directory) with the raw names, which validates
 # them itself, re-hashes the modules and prints the report on stdout. It takes
@@ -136,6 +144,7 @@ if [ "$1" = "refresh" ]; then
     esac
     # shellcheck source=SCRIPTDIR/../../install/sources.sh disable=SC1091
     . "$INSTALL_ROOT/install/sources.sh"
+    sources_warn_unsafe "$INSTALL_ROOT"
     catalog_refresh "$INSTALL_ROOT" "${2:-}"
     exit $?
 fi
@@ -200,6 +209,7 @@ fi
 
 if [ "$mode" = "name" ]; then
     MODULE_ORIGIN=""
+    sources_warn_unsafe "$INSTALL_ROOT"
     catalog_install "$INSTALL_ROOT" "$7" "$8"
     exit $?
 fi

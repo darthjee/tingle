@@ -50,12 +50,23 @@ takes `--path <dir>` or a catalog name (`<name>` or `<source>/<name>`), with
     `install/module.sh`, sets the request globals and calls
     `module_install_main`;
   - `install <check> <replace> <force> <prune> name <source> <name>` also
-    sources `install/sources.sh` and calls `catalog_install`;
+    sources `install/sources.sh`, calls `sources_warn_unsafe` and then
+    `catalog_install`;
   - `remove <check> <force> <prune> <name>` calls `module_remove_main`;
-  - `refresh [<source>]` calls `catalog_refresh` and `source ...` the
-    `sources_*_main` bodies, both from `install/sources.sh`;
+  - `refresh [<source>]` calls `sources_warn_unsafe` and then
+    `catalog_refresh`, and `source ...` calls the `sources_*_main` bodies, all
+    from `install/sources.sh`;
   - `list`, `check [<name>...]` and `show <arg>` run `list.sh`, `check.sh` and
     `show.sh`, which source what they need.
+
+  `sources_warn_unsafe` prints the one-line stderr warning about source
+  folders that other users can write to (see
+  [the module doc](module.md#refresh-and-storage)). The executor calls it, not
+  `catalog_install` or `catalog_refresh`, so that it is printed once per run
+  and before the tool check, whatever the path that follows (an install that
+  refreshes the catalog by itself calls `catalog_refresh` from inside
+  `catalog_install`); `install --path`, `remove` and the read-only verbs never
+  call it.
 
   Each flag is `0` or `1`. It deliberately does not use `set -euo pipefail`.
 - `shell/module/list.sh`: the read-only `tingle module list`. It reads the
@@ -66,7 +77,10 @@ takes `--path <dir>` or a catalog name (`<name>` or `<source>/<name>`), with
   each name, calls `module_rehash` per module (which returns and never exits, so
   the check continues across modules) and prints `ok` / `drifted` /
   no-record / corrupt-record reports with their remedies, sanitizing every
-  printed name. It exits 0 when every module matches, 1 otherwise. See
+  printed name. It exits 0 when every module matches, 1 otherwise. It sources
+  `install/module.sh` and `install/sources.sh`: the rule for the unsafe source
+  paths lives once in `sources_unsafe_paths` (`install/sources.sh`), shared with
+  the warning of the executor. See
   [the module doc](module.md#module-surface).
 - `shell/module/show.sh`: the read-only `tingle module show`. It validates the
   name (`<name>` or `<source>/<name>`), prints the integrity record, the
