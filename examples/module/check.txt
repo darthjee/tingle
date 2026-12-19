@@ -143,6 +143,17 @@ tingle prints.
   With no modules installed, "no modules installed" comes first, then
   these lines. "tingle module check my-module" never prints them.
 
+  Warning on install and refresh. "tingle module install" by name and
+  "tingle module refresh" print one line on stderr, once per run, when this
+  check would report something on the source folders:
+
+  tingle module: warning: other users can change the module sources;
+  run 'tingle module check' for details
+
+  (tingle prints it as one line; here it is wrapped. It does not change
+  the output, the exit status or what the command does, and it cannot be
+  turned off. "tingle module install --path" never prints it.)
+
   A name that is not installed prints "<name>: not installed" and the
   exit status is 1. A name that is not a valid module name is an error on
   stderr, also with exit status 1.
