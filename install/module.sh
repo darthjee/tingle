@@ -402,16 +402,19 @@ module_rm_tree() {
     [ ! -e "$path" ] && [ ! -L "$path" ]
 }
 
-# module_copy_tree <from> <to>
-# cp -RP <from> <to> under umask 0, so the rwx bits are kept as shipped.
+# module_copy_tree <from> <to> <mask>
+# cp -RP <from> <to> under umask <mask> (octal), then restores the caller's
+# umask, also when cp fails. A mask of 0 keeps the rwx bits as shipped; a mask
+# with write bits (022) stops cp from creating them, so they are never there
+# to be removed afterwards.
 # cp runs from this shell (no subshell), so a test's PATH shim of cp signals
 # the caller itself.
 module_copy_tree() {
-    local mask status=0
-    mask="$(umask)"
-    umask 0
+    local old status=0
+    old="$(umask)"
+    umask "$3"
     cp -RP -- "$1" "$2" 2>/dev/null || status=$?
-    umask "$mask"
+    umask "$old"
     return "$status"
 }
 
@@ -447,7 +450,7 @@ module_snapshot() {
         fi
     done < <(find "$src" -print0 2>/dev/null)
     # umask 0: the copy keeps the rwx bits as shipped (the folder is private).
-    if ! module_copy_tree "$src" "$dest"; then
+    if ! module_copy_tree "$src" "$dest" 0; then
         module_refuse "could not copy $source into a temporary folder; nothing was changed"
         return 1
     fi
@@ -1089,10 +1092,15 @@ module_write_record() {
 # Step 2: copies <tree> into vendor/.<name>.tingle-new/ keeping only the rwx
 # bits (setuid, setgid and sticky stripped), adds u+w to every staged folder,
 # then writes the integrity record inside it.
+# The copy is made under the write bits of the installing user's umask
+# (umask & 022), so a group or other write bit the umask does not allow is
+# never created: removing it afterwards would leave the file writable by
+# others for a moment. Read and execute bits stay as shipped.
 module_stage() {
-    local tree="$1"
+    local tree="$1" mask
     module_present "$MODULE_P_NEW" && return 1
-    module_copy_tree "$tree" "$MODULE_P_NEW" || return 1
+    mask="$(printf '%03o' "$((0$(umask) & 022))")"
+    module_copy_tree "$tree" "$MODULE_P_NEW" "$mask" || return 1
     chmod -R a-st "$MODULE_P_NEW" 2>/dev/null || return 1
     module_dirs_owner_writable "$MODULE_P_NEW" || return 1
     module_write_record "$MODULE_P_NEW"

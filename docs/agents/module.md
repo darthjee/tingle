@@ -877,8 +877,11 @@ catalog.
 ### Write procedure
 
 1. Create `vendor/` and `commands/vendor/` as needed.
-2. Stage: copy the snapshot to `vendor/.<name>.tingle-new`, strip setuid,
-   setgid and sticky bits, add `u+w` to folders, write the integrity record.
+2. Stage: copy the snapshot to `vendor/.<name>.tingle-new` under `umask & 022`
+   of the installing user, so a group or other write bit that the umask masks
+   is never created and the other `rwx` bits are kept as shipped; strip
+   setuid, setgid and sticky bits, add `u+w` to folders, write the integrity
+   record.
 3. Ignore INT and TERM; move the existing folder (orphan folders too) to
    `vendor/.<name>.tingle-old`.
 4. Rename `.tingle-new` to `vendor/<name>`.
@@ -1416,7 +1419,10 @@ hijacking; they are **not** a security boundary.
   users may write them.
 - A module can call `docker` if the user can, and then do anything Docker can;
   on Linux the `docker` group is root-equivalent.
-- Staging adds only the owner write bit (`u+w`), never group or other.
+- Staging adds only the owner write bit (`u+w`), never group or other, and
+  never leaves a group or other write bit that the installing user's umask
+  masks. Modules installed before this change keep their modes until
+  `--replace`.
 - A symlinked module folder or map is never followed; a symlinked or
   wrong-typed staging entry is refused.
 

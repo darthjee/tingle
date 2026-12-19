@@ -92,7 +92,12 @@ malicious module can do anything you can.
   `vendor/`, `commands/vendor/`, `sources/vendor/` and `sources/cache/`
   folders can run code as every user of that tingle (the last two decide
   what install by name downloads). Keep them writable only by the people
-  trusted to install modules for everyone.
+  trusted to install modules for everyone. A module's files are never
+  writable by more people than the installer's umask allows, whatever the
+  module ships: a file shipped as writable by everyone is installed without
+  the group and other write access that the umask removes. Modules installed
+  by an older tingle keep the permissions they were installed with; reinstall
+  them with [`--replace`](#replacing-and-downgrading) to apply this.
 
 **Docker.** A module's code can call `docker` if you can, whether or not the
 module declares any image, and can then do anything Docker can. On Linux,
