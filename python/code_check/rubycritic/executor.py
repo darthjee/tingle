@@ -10,6 +10,14 @@ File selection follows `file_size`: default and `--exclude` directory names,
 `.gitignore` (unless `--no-gitignore`), `--ignore` and `--include` globs and
 the fixed `.rb` filter. Symlinks resolving outside the mount root are skipped.
 
+With `--web`, the container also writes RubyCritic's HTML report into a
+temporary folder; after the table, that folder is served on
+`http://127.0.0.1:<port>/` (`--port`, default 8080) until Ctrl+C, then
+deleted. `--fail-on` cannot be given with `--web` (a config `fail_on` is
+ignored), `--port` needs `--web`, and neither has a config key. `--min-level`,
+`--top` and `--details` apply to the table only. The image must support
+`--html`.
+
 Personal defaults are read from the `rubycritic` section of
 `~/.tingle/code_check/config.json` (keys: warn, error, critical, top, exclude,
 ignore, include, no_default_excludes, gitignore, fail_on, min_level, image,
@@ -26,7 +34,9 @@ Example config:
 Exit status: 0 on success (also when no `.rb` file is selected), 1 on errors
 (bad option, invalid config, path missing or unreadable, Docker missing or
 failing, image pull failure, unparsable output) and 2 when `--fail-on` is set
-and any file reaches that level.
+and any file reaches that level. With `--web` it is 0 after Ctrl+C, when no
+`.rb` file is selected or none can be parsed, 1 on errors (also a busy port,
+an image too old or a report that did not reach the host) and never 2.
 
 Dependencies: standard library only; Docker on the host at run time.
 
@@ -48,12 +58,15 @@ Examples
     tingle code_check rubycritic . --include 'app/**' --include 'lib/**'
     tingle code_check rubycritic . --no-gitignore
     tingle code_check rubycritic . --no-config
+    tingle code_check rubycritic ./app --web
+    tingle code_check rubycritic ./app --web --port 9000
 
 """
 
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -69,6 +82,7 @@ from code_check.rubycritic.errors import RubycriticError
 from code_check.rubycritic.flags import FLAGS
 from code_check.rubycritic.image import resolve_image
 from code_check.rubycritic.output_parser import FileResult, OutputFormatError, ParsedOutput, parse
+from code_check.rubycritic.report_server import ReportServer
 from code_check.rubycritic.reporter import Reporter
 from code_check.rubycritic.selection import Selection, select_files
 
@@ -98,6 +112,12 @@ THRESHOLD_KEYS = ("warn", "error", "critical")
 
 # Highest port `--port` accepts.
 MAX_PORT = 65535
+
+# Name prefix of the temporary folder the HTML report is written to.
+REPORT_DIR_PREFIX = "tingle-rubycritic-"
+
+# Printed (then exit 0) in web mode when RubyCritic did not run.
+NO_REPORT_MESSAGE = "No HTML report to serve: no file could be parsed."
 
 
 class CheckRubycritic(DockerCheck):
@@ -181,6 +201,33 @@ class CheckRubycritic(DockerCheck):
                 "--details needs a newer tingle_rubycritic image"
             )
 
+    def _analyse(
+        self, runner: DockerRunner, root: Path, lines: list[str], details: int | None
+    ) -> ParsedOutput:
+        """Run the container on the selected `lines` and return its checked output."""
+        proc = runner.run(root, lines)
+        runner.check_outcome(proc, root)
+        parsed = self._parse_output(proc, lines, runner.image)
+        self._check_methods(parsed, details, runner.image)
+        return parsed
+
+    def _report(
+        self, parsed: ParsedOutput, options: dict, target: Path, root: Path, out: Palette
+    ) -> FileAnalyzer:
+        """Print the parse warnings and the table; return the analyzer that classified them."""
+        analyzer = FileAnalyzer(options["warn"], options["error"], options["critical"])
+        reporter = Reporter(analyzer, target, root, out)
+        for line, message in sorted(parsed.parse_errors.items()):
+            self._warn(f"cannot parse {reporter.display_path(line)}: {message}")
+        reporter.report(parsed, options["min_level"], options["top"], options["details"])
+        return analyzer
+
+    @staticmethod
+    def _prepare(runner: DockerRunner) -> None:
+        """Check that Docker is usable and that the image is there."""
+        runner.preflight()
+        runner.ensure_image()
+
     def _execute(self, options: dict, config_file: Path | None = None) -> int:
         """Run the whole analysis for validated `options`; return the exit status.
 
@@ -193,20 +240,62 @@ class CheckRubycritic(DockerCheck):
         out = Palette(sys.stdout)
         self._print_header(out, target, options, image, config_file)
         selection = self._select(out, target, root, options)
+        if options["web"]:
+            self._execute_web(options, target, selection, image, out)
+            return 0
 
         runner = DockerRunner(image)
-        runner.preflight()
-        runner.ensure_image()
-        proc = runner.run(root, selection.lines)
-        runner.check_outcome(proc, root)
-        parsed = self._parse_output(proc, selection.lines, image)
-        self._check_methods(parsed, options["details"], image)
-
-        analyzer = FileAnalyzer(options["warn"], options["error"], options["critical"])
-        reporter = Reporter(analyzer, target, root, out)
-        for line, message in sorted(parsed.parse_errors.items()):
-            self._warn(f"cannot parse {reporter.display_path(line)}: {message}")
-        reporter.report(parsed, options["min_level"], options["top"], options["details"])
+        self._prepare(runner)
+        parsed = self._analyse(runner, root, selection.lines, options["details"])
+        analyzer = self._report(parsed, options, target, root, out)
         # The gate uses every file, not only the displayed rows.
         failed = self._gate_failed(analyzer, parsed.results.values(), options["fail_on"])
         return 2 if failed else 0
+
+    def _execute_web(
+        self, options: dict, target: Path, selection: Selection, image: str, out: Palette
+    ) -> None:
+        """Analyse once, print the table and serve the HTML report until Ctrl+C.
+
+        The port is bound before any Docker call. The server is closed and the
+        report folder deleted on every way out; Ctrl+C is a normal end.
+        """
+        root = selection.root
+        server = None
+        try:
+            server = ReportServer(options["port"])
+            self._prepare(DockerRunner(image))
+            with tempfile.TemporaryDirectory(
+                prefix=REPORT_DIR_PREFIX, ignore_cleanup_errors=True
+            ) as folder:
+                report_dir = Path(folder)
+                runner = DockerRunner(image, report_dir=report_dir)
+                parsed = self._analyse(runner, root, selection.lines, options["details"])
+                if parsed.html_report is None:
+                    raise RubycriticError(
+                        f"the RubyCritic output from {image} has no HTML report; "
+                        "--web needs a newer tingle_rubycritic image"
+                    )
+                self._report(parsed, options, target, root, out)
+                self._serve(server, parsed.html_report, report_dir, out)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if server is not None:
+                server.close()
+
+    @staticmethod
+    def _serve(server: ReportServer, html_report: bool, report_dir: Path, out: Palette) -> None:
+        """Print the URL and serve `report_dir`, unless the image wrote no report."""
+        if not html_report:
+            print(f"{out.YELLOW}{NO_REPORT_MESSAGE}{out.RESET}")
+            return
+        if not (report_dir / Constants.ENTRY_PAGE).is_file():
+            raise RubycriticError(
+                f"the HTML report did not reach {report_dir}; Docker may not share this "
+                "folder with the host: set TMPDIR to a shared folder, then retry"
+            )
+        print(f"{out.BOLD}Web:{out.RESET} {server.url}")
+        # The command blocks from here on: buffered output would not appear.
+        sys.stdout.flush()
+        server.serve(report_dir)
