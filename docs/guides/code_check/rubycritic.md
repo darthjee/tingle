@@ -273,6 +273,9 @@ Error: port 8080 is already in use on 127.0.0.1; pick another with --port
 Runs on different ports are independent, each with its own report.
 `--port` is valid only together with `--web`.
 
+With no `.rb` files to analyse, `--web` behaves like a normal run: it prints
+`No Ruby files found for analysis.` and exits `0`, without serving anything.
+
 **Stopping early.** The URL is printed only when the report is ready. If you
 press `Ctrl+C` while the analysis is still running, the command stops, deletes
 the temporary folder and exits `0`, with no URL. If the analysis fails, the
@@ -960,6 +963,7 @@ Errors are printed on **standard error** as `Error: <message>`.
 | `--port` below `1` or above `65535` | `Error: --port must be an integer between 1 and 65535` | `1` |
 | `--fail-on` with `--web` | `Error: --fail-on cannot be used with --web` | `1` |
 | `--web` and the port is busy | `Error: port <N> is already in use on 127.0.0.1; pick another with --port` | `1` |
+| `--web` and the port cannot be opened for another reason (e.g. no permission) | `Error: cannot serve the report on 127.0.0.1:<N>: <reason>` | `1` |
 | `<path>` does not exist | `Error: path not found: <absolute path>` | `1` |
 | `<path>` cannot be read | `Error: path not readable: <absolute path>` | `1` |
 | The folder to mount contains `:` | `Error: cannot mount <folder>: Docker volume paths cannot contain ':'` | `1` |
@@ -974,6 +978,8 @@ Errors are printed on **standard error** as `Error: <message>`.
 | RubyCritic or the container failed | The container's error output, then `Error: RubyCritic failed in <image> (exit <status>)` | `1` |
 | Unexpected output from the container | The container's error output, then `Error: could not parse the RubyCritic output from <image>: <reason>` | `1` |
 | `--details` with an image too old to report per-method scores (e.g. an older custom `--image`) | `Error: the RubyCritic output from <image> has no per-method data; --details needs a newer tingle_rubycritic image` | `1` |
+| `--web` and the temporary folder path contains `:` | `Error: cannot mount <tmp>: Docker volume paths cannot contain ':'; set TMPDIR to another folder, then retry` | `1` |
+| `--web` and Docker cannot mount the temporary folder | Docker's error, then `Error: Docker could not mount <tmp>; set TMPDIR to a folder shared with Docker, then retry` | `1` |
 | `--web` with an image too old to write the HTML report | `Error: the RubyCritic output from <image> has no HTML report; --web needs a newer tingle_rubycritic image` | `1` |
 | `--web`, but the report is missing from the temporary folder | `Error: the HTML report did not reach <tmp>; Docker may not share this folder with the host: set TMPDIR to a shared folder, then retry` | `1` |
 | `--web` and no file can be parsed | The report, then `No HTML report to serve: no file could be parsed.` | `0` |
@@ -1018,8 +1024,14 @@ For a short summary of the command's options, run:
 tingle code_check rubycritic --help
 ```
 
-The list includes `--web` and `--port`, described in
-[`--web` and `--port`](#--web-and---port).
+For web mode, it lists:
+
+```
+  --web                 Serve RubyCritic's HTML report on 127.0.0.1 until Ctrl+C
+  --port PORT           Port for --web (default: 8080)
+```
+
+See [`--web` and `--port`](#--web-and---port).
 
 `tingle --help code_check` shows the options of every `code_check`
 subcommand, together with their list.
