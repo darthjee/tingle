@@ -1,6 +1,7 @@
 """output_parser.py — Check and parse the JSON the RubyCritic image prints.
 
-The container prints RubyCritic's `report.json` plus a `parse_errors` key.
+The container prints RubyCritic's `report.json` plus a `parse_errors` key and,
+when run with `--html`, a boolean `html_report` key.
 `parse` checks its structure, maps every path back to a line tingle sent on
 stdin and returns one `FileResult` per sent file (a file missing from the
 output counts as complexity 0), the parse errors, the overall score and,
@@ -57,6 +58,7 @@ class ParsedOutput:
     parse_errors: dict[str, str] = field(default_factory=dict)
     score: float | None = None
     methods: dict[str, list[MethodResult]] | None = None
+    html_report: bool | None = None
 
 
 def _is_number(value: Any) -> bool:
@@ -130,6 +132,16 @@ def _parse_errors(data: dict) -> list[dict]:
     return errors
 
 
+def _html_report(data: dict) -> bool | None:
+    """Return the checked `html_report` flag (`None` when the key is absent)."""
+    if "html_report" not in data:
+        return None
+    html_report = data["html_report"]
+    if not isinstance(html_report, bool):
+        raise OutputFormatError("unexpected html_report")
+    return html_report
+
+
 def _valid_method(entry: Any) -> bool:
     """Return True when a `methods` entry has the fields with the right types."""
     return (
@@ -185,9 +197,10 @@ def parse(stdout: str, sent_lines: list[str]) -> ParsedOutput:
     score = _score(data)
     errors = _parse_errors(data)
     methods = _methods(data)
+    html_report = _html_report(data)
 
     sent = set(sent_lines)
-    parsed = ParsedOutput(score=score)
+    parsed = ParsedOutput(score=score, html_report=html_report)
     for error in errors:
         path = normalize_path(error["path"])
         if path in sent:

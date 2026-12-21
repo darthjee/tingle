@@ -135,3 +135,20 @@ def test_missing_parse_errors_means_none():
 
     assert parsed.parse_errors == {}
     assert parsed.results["broken.rb"] == MISSING_RESULT
+
+
+# --- html_report -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_html_report_is_exposed(value):
+    assert parse(dumps(sample(html_report=value)), SENT).html_report is value
+
+
+def test_html_report_absent_is_none():
+    assert parse(dumps(), SENT).html_report is None
+
+
+@pytest.mark.parametrize("value", [None, 1, 0, "true", [], {}])
+def test_bad_html_report(value):
+    assert _reason(dumps(sample(html_report=value))) == "unexpected html_report"
