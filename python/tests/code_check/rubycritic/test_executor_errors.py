@@ -50,6 +50,8 @@ def test_run_help_exits_zero(capsys):
         [".", "--details", "x"],
         [".", "--min-level", "bad"],
         [".", "--fail-on", "ok"],
+        [".", "--web", "--port", "x"],
+        [".", "--web", "--port", "1.5"],
         [".", "--unknown"],
     ],
 )
@@ -69,9 +71,15 @@ def test_run_argparse_usage_errors_exit_one(capsys, args):
         (["--top", "-1"], "Error: --top must be an integer >= 0"),
         (["--details", "-1"], "Error: --details must be an integer >= 0"),
         (["--image", ""], "Error: --image must not be empty"),
+        (["--port", "8080"], "Error: --port needs --web"),
+        (["--port", "0"], "Error: --port needs --web"),
+        (["--web", "--port", "0"], "Error: --port must be an integer between 1 and 65535"),
+        (["--web", "--port", "-1"], "Error: --port must be an integer between 1 and 65535"),
+        (["--web", "--port", "65536"], "Error: --port must be an integer between 1 and 65535"),
+        (["--web", "--fail-on", "warn"], "Error: --fail-on cannot be used with --web"),
     ],
 )
-def test_run_validation_errors_exit_one(tmp_path, capsys, args, message):
+def test_run_validation_errors_exit_one(tmp_path, capsys, no_docker, args, message):
     missing = tmp_path / "missing"
 
     assert run([str(missing), *args]) == 1
@@ -80,6 +88,7 @@ def test_run_validation_errors_exit_one(tmp_path, capsys, args, message):
     # Validation runs before the path is resolved.
     assert captured.err.strip() == message
     assert captured.out == ""
+    assert no_docker == []
 
 
 # --- path and version errors -------------------------------------------------------------
@@ -121,6 +130,8 @@ def test_run_unreadable_version_file_exits_one(tmp_path, capsys, monkeypatch):
         ("[1, 2]", "top level must be an object"),
         ({"rubycritic": []}, "'rubycritic' must be an object"),
         ({"rubycritic": {"ext": [".rb"]}}, "unknown key 'ext'"),
+        ({"rubycritic": {"web": True}}, "unknown key 'web'"),
+        ({"rubycritic": {"port": 9000}}, "unknown key 'port'"),
         ({"rubycritic": {"warn": -1}}, "'warn' must be a number >= 0"),
         ({"rubycritic": {"warn": True}}, "'warn' must be a number >= 0"),
         ('{"rubycritic": {"critical": NaN}}', "'critical' must be a number >= 0"),

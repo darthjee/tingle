@@ -10,7 +10,7 @@ from code_check.file_size.constants import Constants as FileSizeConstants
 
 
 class Constants:
-    """Immutable configuration: thresholds, excludes, image and RubyCritic details."""
+    """Immutable configuration: thresholds, excludes, image, web mode and RubyCritic details."""
 
     # Default thresholds on the file's total Flog complexity
     DEFAULT_WARN: ClassVar[float] = 100
@@ -33,6 +33,16 @@ class Constants:
 
     # Runtime source of truth for the tingle version (from the repo root)
     VERSION_FILE: ClassVar[Path] = DockerCheckConstants.VERSION_FILE
+
+    # Web mode (`--web`): the port used without `--port` and the only address bound
+    DEFAULT_PORT: ClassVar[int] = 8080
+    LOOPBACK_HOST: ClassVar[str] = "127.0.0.1"
+
+    # Web mode: where the report folder is mounted, the argument asking the image
+    # for the HTML report and RubyCritic's entry page (it writes no index.html)
+    CONTAINER_REPORT_DIR: ClassVar[str] = "/report"
+    HTML_ARGUMENT: ClassVar[str] = "--html"
+    ENTRY_PAGE: ClassVar[str] = "overview.html"
 
     # Seconds to wait for `docker info`
     DOCKER_INFO_TIMEOUT: ClassVar[int] = DockerCheckConstants.DOCKER_INFO_TIMEOUT

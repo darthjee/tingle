@@ -46,7 +46,8 @@ def test_merge_without_config_fills_unset_values():
     assert options == {"path": "x", "warn": 100, "error": 5.0, "critical": 400, "top": 0,
                        "min_level": "ok", "fail_on": None, "image": None, "details": None,
                        "ignore": [], "include": [], "exclude": [],
-                       "no_default_excludes": False, "gitignore": True}
+                       "no_default_excludes": False, "gitignore": True,
+                       "web": False, "port": None}
 
 
 # --- single values: default < config < CLI -----------------------------------------------
@@ -128,6 +129,40 @@ def test_config_fail_on_gates_the_run(monkeypatch):
     assert run(["app"]) == 0
     assert seen["options"]["fail_on"] == "warn"
     assert seen["config_file"] == config_path()
+
+
+# --- web mode ----------------------------------------------------------------------------
+
+
+def test_web_and_port_come_from_the_command_line_only():
+    merged = CheckRubycritic._merge(cli_options(), {"web": True, "port": 9000})
+
+    assert merged["web"] is False
+    assert merged["port"] is None
+
+
+def test_web_drops_a_config_fail_on():
+    merged = CheckRubycritic._merge(cli_options(web=True, port=9000), {"fail_on": "warn"})
+
+    assert merged["fail_on"] is None
+    assert merged["web"] is True
+    assert merged["port"] == 9000
+
+
+@pytest.mark.parametrize(("args", "port"), [(["--web"], 8080), (["--web", "--port", "1"], 1),
+                                            (["--web", "--port", "65535"], 65535)])
+def test_web_options_reach_execute(monkeypatch, args, port):
+    write_config({"rubycritic": {"fail_on": "warn"}})
+    seen = {}
+
+    def fake_execute(self, options, config_file=None):
+        seen.update(options)
+        return 0
+
+    monkeypatch.setattr(CheckRubycritic, "_execute", fake_execute)
+
+    assert run(["app", *args]) == 0
+    assert (seen["web"], seen["port"], seen["fail_on"]) == (True, port, None)
 
 
 # --- lists and booleans ------------------------------------------------------------------

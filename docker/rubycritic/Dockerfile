@@ -2,8 +2,10 @@
 # (published as darthjee/tingle_rubycritic).
 #
 # Tingle sends the files to analyse on stdin (one path per line, relative to
-# /src) and reads one JSON object on stdout: RubyCritic's report.json plus a
-# `parse_errors` key. See entrypoint.rb.
+# /src) and reads one JSON object on stdout: RubyCritic's report.json plus the
+# `parse_errors` and `methods` keys. With the `--html` argument the entrypoint
+# also writes RubyCritic's HTML report into /report (mounted writable by the
+# caller) and adds the boolean `html_report` key. See entrypoint.rb.
 #
 # Reproducibility:
 #   - the base image is pinned by its multi-platform index digest

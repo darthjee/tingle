@@ -273,18 +273,28 @@ reference for the full rules):
   inside a container itself.
 
 `python/code_check/rubycritic/` follows the same layout, built on
-`docker_check`:
+`docker_check`, and adds a report server for its web mode (`--web`). Web mode
+is local to this package: `docker_check` is not involved and does not change.
 
 - `executor.py` — `CheckRubycritic(DockerCheck)`
   (`PROG = "tingle code_check rubycritic"`), with `_parse_output` (and its
   `could not parse the RubyCritic output` message), `_check_methods` and
   `_execute`. `run` comes from `DockerCheck`, which catches
-  `RubycriticError` in one place, printing it and exiting 1.
+  `RubycriticError` in one place, printing it and exiting 1. It overrides
+  `_merge` (`--web` and `--port` come from the command line only; `--fail-on`
+  is rejected with `--web` and a config `fail_on` is ignored) and `_validate`
+  (the `--port` rules and the default port). Batch and web mode share
+  `_analyse` and `_report`. `_execute_web` binds the server before any Docker
+  call, runs the container with a temporary folder (`tempfile`), fails on an
+  image with no `html_report` key, prints the table and then, through
+  `_serve`, serves the folder until `Ctrl+C`, which exits 0. The server is
+  closed and the folder deleted on every way out.
 - `constants.py` — thresholds, default details, default excludes,
   `EXTENSIONS` (`.rb`), the image repository (`darthjee/tingle_rubycritic`)
-  and the smell types that are not counted. It keeps `VERSION_FILE`,
-  `DOCKER_INFO_TIMEOUT` and `MOUNT_ERROR_MARKERS`, assigned from
-  `docker_check`.
+  and the smell types that are not counted, plus the web-mode values (default
+  port, loopback host, container report folder, `--html` argument and entry
+  page). It keeps `VERSION_FILE`, `DOCKER_INFO_TIMEOUT` and
+  `MOUNT_ERROR_MARKERS`, assigned from `docker_check`.
 - `errors.py` — `RubycriticError(DockerCheckError)`, the user-facing error.
 - `config.py` — the `rubycritic` config section schema and `validate`.
 - `flags.py` — the import-light `FLAGS` list (shared by the parser and
@@ -297,13 +307,27 @@ reference for the full rules):
   excludes=None, ignore=None, include=None, gitignore=True)` binds the `.rb`
   extension and the default excludes; it re-exports `Selection`,
   `unsendable_reason` and `build_selection`.
-- `docker_runner.py` — thin wrapper: a `DockerRunner(image)` subclass that
+- `docker_runner.py` — a `DockerRunner(image, report_dir=None)` subclass that
   binds `RubycriticError`, `"tingle code_check rubycritic"` and
-  `"RubyCritic"`; it re-exports `decode` and `write_stderr`.
+  `"RubyCritic"`; it re-exports `decode` and `write_stderr`. Without
+  `report_dir` it adds nothing to the shared runner. With it (web mode),
+  `run_args` mounts that folder at `/report` and appends `--html` (a folder
+  whose path holds `:` is refused), and `check_outcome` reports a mount failure
+  that names the folder, suggesting `TMPDIR`. See
+  [the image contract](tingle-rubycritic-image.md#contract).
 - `output_parser.py` — checks the container's JSON and maps its paths back to
-  the sent lines (`OutputFormatError` on a contract break). The JSON shape is
+  the sent lines (`OutputFormatError` on a contract break). It returns
+  `html_report` as `True`, `False` or `None` (key absent). The JSON shape is
   pinned in
   [tingle-rubycritic-image.md](tingle-rubycritic-image.md#rubycritic-json-contract).
+- `report_server.py` — `ReportServer`, the web mode's HTTP server, built on
+  the standard library's `http.server`: it binds `127.0.0.1:<port>` when
+  created (a busy port fails before any Docker call), then `serve`s one folder
+  until interrupted, and `close` is safe to repeat. `/` redirects to
+  `/overview.html`, directory listings are refused, no request logs are
+  printed, and a request whose `Host` header is missing or is not `127.0.0.1`
+  or `localhost` gets `403` (against DNS rebinding, since the report holds
+  source code).
 - `reporter.py` — the header, table, summary and `Score:` line, plus its
   display filtering.
 
@@ -578,7 +602,9 @@ The `docker_check` tests (`python/tests/code_check/docker_check/`, one file
 per module, driving `DockerCheck` through a minimal fake check) and the
 `rubycritic` tests mock `shutil.which` and `subprocess.run`, so Docker never
 runs in the test suite; a shared container output sample lives in
-`python/tests/code_check/rubycritic/sample_output.py`.
+`python/tests/code_check/rubycritic/sample_output.py`. The report server
+tests (`python/tests/code_check/rubycritic/test_report_server.py`) use a real
+loopback socket on a free port.
 
 ### `bin/`
 

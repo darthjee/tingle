@@ -2,8 +2,9 @@
 
 This is the implementation view of the image that runs RubyCritic for
 `tingle code_check rubycritic`. Tingle sends a list of files on stdin and
-reads one JSON object on stdout. The `darthjee/tingle` image (`tingle linux`)
-is described in [tingle-linux-image.md](tingle-linux-image.md), the
+reads one JSON object on stdout; in web mode (`--web`, #505) the image also
+writes RubyCritic's HTML report into a mounted folder. The `darthjee/tingle`
+image (`tingle linux`) is described in [tingle-linux-image.md](tingle-linux-image.md), the
 `darthjee/tingle_js_complexity` image in
 [tingle-js-complexity-image.md](tingle-js-complexity-image.md) and the
 `darthjee/tingle_php_complexity` image in
@@ -75,19 +76,32 @@ images are released by the same script and the same CircleCI workflow.
 
 ## Contract
 
-Tingle (and the smoke test) runs the image with the canonical line:
+Tingle (and the smoke test) runs the image with one of two canonical lines.
+Batch mode:
 
 ```sh
 docker run --rm -i --pull never --network none --security-opt no-new-privileges \
   --user <uid>:<gid> -v <root>:/src:ro -w /src <image>
 ```
 
+Web mode (`--web`) adds one mount before the image and one argument after it:
+
+```sh
+docker run --rm -i --pull never --network none --security-opt no-new-privileges \
+  --user <uid>:<gid> -v <root>:/src:ro -w /src -v <tmp>:/report <image> --html
+```
+
 `<root>` is the resolved path for a directory, or its parent directory for a
-single file. Tingle pulls the image beforehand when it is missing.
+single file. `<tmp>` is a temporary folder on the host, created by tingle for
+the run. Tingle pulls the image beforehand when it is missing.
 
 - **stdin**: the files to analyse, one path per line, relative to `/src`,
   UTF-8. Blank lines are ignored. Duplicates are kept once, at their first
-  position. The entrypoint takes no arguments.
+  position. stdin is the same in both modes.
+- **Arguments**: the only argument the entrypoint knows is `--html`; any
+  other argument is ignored. With `--html`, it puts the full HTML report in
+  `/report` (see [HTML report](#html-report---html)). Without it, stdout has
+  no `html_report` key and nothing is written outside `/tmp`.
 - **stdout**: exactly one JSON object followed by `\n`: the object read from
   RubyCritic's `/tmp/out/report.json`, with two extra top-level keys:
   - `parse_errors`: each entry is
@@ -104,9 +118,13 @@ single file. Tingle pulls the image beforehand when it is missing.
     interpolation). Flog keys methods by name, so a method reopened in two
     files is one entry, attributed to the location Flog reports.
 
+  With `--html`, the object has one more top-level key, the boolean
+  `html_report` (see [HTML report](#html-report---html)).
+
   When no path survives the pre-parse (or stdin had no paths), RubyCritic is
   not run and the entrypoint prints
-  `{"metadata":null,"analysed_modules":[],"score":null,"parse_errors":[...],"methods":[]}`.
+  `{"metadata":null,"analysed_modules":[],"score":null,"parse_errors":[...],"methods":[]}`,
+  plus `"html_report":false` with `--html`.
   Nothing else is ever written to stdout.
 - **stderr**: everything else. RubyCritic prints its progress lines, the
   "Churn will not be calculated" notice and `Score: NN.NN` on stdout, so the
@@ -117,14 +135,16 @@ single file. Tingle pulls the image beforehand when it is missing.
   |--------|------|
   | `0` | The JSON was printed, including when some or all files are in `parse_errors`. |
   | RubyCritic's status (non-zero) | RubyCritic exited non-zero. Nothing is printed on stdout. |
-  | `1` | `report.json` is missing or not valid JSON after a successful RubyCritic run, or any other entrypoint failure. A one-line reason goes to stderr. Nothing is printed on stdout. |
+  | `1` | `report.json` is missing or not valid JSON after a successful RubyCritic run, the HTML report cannot be written (`--html`), or any other entrypoint failure. A one-line reason goes to stderr. Nothing is printed on stdout. |
 
 - **Run**: with at least one surviving path, the entrypoint runs
   `bundle exec rubycritic --format json --no-browser -p /tmp/out --coverage-path /tmp/coverage <paths>`
   in `/src`, under the locked bundle, with the paths as separate arguments in
   input order, and with `RUBYOPT` set to the existing `RUBYOPT` (if any) plus
   `-r/opt/tingle_rubycritic/coverage_path_patch.rb`. RubyCritic is never run
-  with zero paths, because it would then analyse `.`.
+  with zero paths, because it would then analyse `.`. With `--html`, the same
+  single run uses `--format json --format html`; the other options do not
+  change.
 - **Why `--coverage-path` and the preload patch**: RubyCritic reads SimpleCov
   data from `./coverage` by default, that is the analysed project's
   `/src/coverage`. When that folder holds a `.resultset.json`, SimpleCov opens
@@ -158,11 +178,36 @@ single file. Tingle pulls the image beforehand when it is missing.
 - The JSON field paths and meanings used by tingle are pinned in
   [RubyCritic JSON contract](#rubycritic-json-contract).
 
+### HTML report (`--html`)
+
+With `--html`, the entrypoint puts RubyCritic's full HTML report in `/report`.
+The entry page is `/report/overview.html` (there is no `index.html`), the
+assets are under `/report/assets/`, and every link is relative, so any static
+file server can serve the folder.
+
+RubyCritic still generates into `/tmp/out`, and the entrypoint copies the
+finished report into `/report` afterwards. It cannot generate straight into
+`/report`: the entrypoint deletes the output folder before each run, which
+fails on a mount point.
+
+The `html_report` key says what happened:
+
+| Value | Meaning |
+|-------|---------|
+| `true` | The report was written to `/report`. |
+| `false` | No file survived the pre-parse (or stdin was empty), so RubyCritic did not run and there is no report. |
+| absent | The image is too old to know `--html` (it ignores arguments). |
+
+`true` is set only after the copy succeeded. If the report cannot be written,
+the entrypoint exits non-zero and prints nothing on stdout, as for any other
+failure.
+
 ## RubyCritic JSON contract
 
 The entrypoint prints RubyCritic's `report.json` plus a `parse_errors` key
 and a `methods` key (per-method Flog scores, added by #291; see
-[Contract](#contract)). This trimmed sample comes
+[Contract](#contract)). With `--html` it also adds `html_report` (#505). This
+trimmed sample of a batch run comes
 from a real run of `rubycritic 5.0.0` on the fixture (smell lists cut to one
 entry, `simple.rb`, `dup_b.rb` and `constants_only.rb` removed, the
 `broken.rb` entry from the entrypoint run):
@@ -254,6 +299,7 @@ entry, `simple.rb`, `dup_b.rb` and `constants_only.rb` removed, the
 | `Duplication` | `m.duplication` | number | Flay mass for the file (integer in practice). |
 | `PARSE` rows | `parse_errors[].path`, `parse_errors[].message` | list of objects | Added by the entrypoint. |
 | `Score:` | `score` (top level) | number or `null` | RubyCritic's overall score, 0–100. `null` when RubyCritic did not run (every file failed to parse). |
+| Web mode | `html_report` (top level) | bool, or absent | Added by the entrypoint with `--html` (#505); see [HTML report](#html-report---html). Only web mode acts on the value. |
 | `--details` lines | `methods[].path`, `methods[].name`, `methods[].line`, `methods[].score` | list of objects | Added by the entrypoint (#291). One entry per method Flog scored: `path` as sent on stdin, `name` as `Class#method` / `Class::method` (Flog's `#none` buckets excluded), `line` the method's first line (int), `score` rounded to 2 decimals. Sorted by score descending, then `path`, then `name`. `[]` when RubyCritic did not run. |
 
 Fields not used: `name` (derived from the file name, e.g. `Empty`),
@@ -281,7 +327,12 @@ The output is unparsable (see [Contract](#contract)) when any of these fail; the
   (str), `line` (int) and `score` (number) (`unexpected methods`). A present
   but malformed `methods` key always fails, whether or not `--details` is
   set. A missing `methods` key is ignored without `--details`; with
-  `--details` it is an error (see below).
+  `--details` it is an error (see below);
+- `html_report`, when present, is a boolean (`unexpected html_report`). An
+  absent key is valid JSON for the parser: it is the normal batch output, and
+  in web mode it means the image is too old to know `--html`, so tingle fails
+  with exit 1 and asks for a newer image (the message lives in the code, under
+  `python/code_check/rubycritic/`).
 
 JSON booleans are not numbers here.
 
@@ -326,14 +377,20 @@ older image), the run fails with exit 1 (the messages live in the code, under
 - **Arbitrary uid**: the image ends with `USER 1000:1000`, but tingle always
   overrides it with `--user <uid>:<gid>` (the host user, for example `501:20`
   on macOS). The image works for any uid without a passwd entry: it writes
-  only under `/tmp` (world-writable), and the run needs no extra environment
-  (checked with `--user 501:20` and the inherited `HOME=/`).
+  only under `/tmp` (world-writable) and, with `--html`, into the mounted
+  `/report`, and the run needs no extra environment (checked with
+  `--user 501:20` and the inherited `HOME=/`).
 - **Read-only `/src`**: the sources are mounted with `:ro`. RubyCritic writes
   its report to `/tmp/out` (`-p /tmp/out`), never under `/src`, and reads
   coverage from `/tmp/coverage` (never created) instead of the project's
   `coverage/` (see [Contract](#contract)).
-- **No network**: the canonical line uses `--network none`; the image needs
-  no network at runtime. `--security-opt no-new-privileges` is always set.
+- **One writable host path, in web mode only**: `-v <tmp>:/report` is the only
+  writable mount. It is a temporary folder that tingle creates for the run,
+  and the batch line has no writable host path at all.
+- **No network**: both canonical lines use `--network none`; the image needs
+  no network at runtime, and web mode publishes no port (the report is served
+  from the host, not from the container). `--security-opt no-new-privileges`
+  is always set.
 - **No git**: neither stage installs git and the base image has none
   (`command -v git` fails). Without git, RubyCritic skips version control:
   it computes no churn, and git's "dubious ownership" error cannot happen
@@ -431,6 +488,7 @@ checks the JSON with `python3`. The fixture:
 It asserts that:
 
 - the exit status is 0 and stdout parses as one JSON object;
+- the object has no `html_report` key (a run without `--html`);
 - `metadata.rubycritic.version` is `"5.0.0"`;
 - the set of `analysed_modules[].path` is exactly the six non-broken files;
 - `parse_errors[].path` is exactly `["broken.rb"]`;
@@ -445,6 +503,20 @@ It asserts that:
 - empty stdin prints the empty object (`metadata` null, empty
   `analysed_modules`, `score` null, empty `parse_errors`, empty `methods`)
   with exit 0.
+
+The `--html` mode is checked by `smoke_test_rubycritic_html`, which
+`smoke_test_rubycritic` calls last. It runs the image with a temporary folder
+mounted at `/report` and `--html` after the image name. These runs use
+`--user "$(id -u):$(id -g)"`, not `501:20`, because files owned by a foreign
+uid could not be deleted afterwards on the Linux CI machine. The temporary
+folders are deleted on success and on failure. It asserts that:
+
+- the full fixture run exits 0 and stdout is one JSON object with
+  `html_report` exactly `true`;
+- the folder holds `overview.html`, `complex.html` and a non-empty `assets/`,
+  and every file in it belongs to the calling user;
+- a second run, with only `broken.rb` on stdin and another empty folder,
+  exits 0 with `html_report` exactly `false` and leaves the folder empty.
 
 Any failed check prints `<reason> on <platform>` on stderr and exits 1.
 
@@ -484,9 +556,9 @@ ones (`/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/`) and
 - `docker/rubycritic/DOCKERHUB_SHORT_DESCRIPTION.txt`: one line, 1 to 100
   characters after trimming.
 - `docker/rubycritic/DOCKERHUB_DESCRIPTION.md`: what the image is for, the
-  stdin/stdout contract, the canonical run line, the pinned Ruby and
-  RubyCritic versions, the tag strategy (same tag as tingle, no `latest`) and
-  a link to the tingle repository. Links must be absolute URLs, because
+  stdin/stdout contract, the canonical run line, the `--html` argument with
+  its `/report` mount, the pinned Ruby and RubyCritic versions, the tag
+  strategy (same tag as tingle, no `latest`) and a link to the tingle repository. Links must be absolute URLs, because
   Docker Hub cannot resolve paths relative to the repository.
 - Both files are excluded from the build context by
   `docker/rubycritic/.dockerignore`.
