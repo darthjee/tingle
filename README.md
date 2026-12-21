@@ -8,8 +8,8 @@ Personal repository of everyday utility scripts — a code "Swiss Army knife".
 
 ![tingle](https://raw.githubusercontent.com/darthjee/tingle/master/tingle.png)
 
-**Current Version:** [1.0.0](https://github.com/darthjee/tingle/releases/tag/1.0.0)
-**Next Release:** [1.0.1](https://github.com/darthjee/tingle/compare/1.0.0...main)
+**Current Version:** [1.0.1](https://github.com/darthjee/tingle/releases/tag/1.0.1)
+**Next Release:** [1.0.2](https://github.com/darthjee/tingle/compare/1.0.1...main)
 
 Scripts in **shell**, **Python** and **Node.js** for simple, recurring tasks:
 file scraping, bulk renaming, copying files between git branches,
