@@ -23,6 +23,9 @@ The label comes from the file's **total Flog complexity** compared with
 thresholds you can configure. RubyCritic's rating (A to F) is shown too, for
 information only: it never changes the label or the exit status.
 
+With [`--web`](#--web-and---port), you can also read RubyCritic's own HTML
+report in your browser, after the terminal table.
+
 ## Requirements
 
 - **Docker**, with the `docker` command on your `PATH` and a running daemon.
@@ -38,6 +41,18 @@ information only: it never changes the label or the exit status.
 
 The container runs sandboxed: with no network, with your folder mounted
 read-only, and as your own user and group id, so it cannot change your files.
+
+In [web mode](#--web-and---port), the container also writes the HTML report
+into one temporary folder, created in your system's temporary directory and
+deleted when the command exits. Docker must be able to share that folder with
+the container. If your setup shares only some folders (for example Colima,
+which may share only your home folder), set `TMPDIR` to an existing folder
+that Docker can share:
+
+```
+mkdir -p ~/.cache/tingle
+TMPDIR=~/.cache/tingle tingle code_check rubycritic ./app --web
+```
 
 ## Usage
 
@@ -69,6 +84,8 @@ tingle code_check rubycritic <path> [options]
 | `--min-level LEVEL` | `ok` | Show only files at `LEVEL` or higher. `LEVEL` is `ok`, `warn`, `error` or `critical`. |
 | `--fail-on LEVEL` | off | Exit with status `2` if any file is at `LEVEL` or higher. `LEVEL` is `warn`, `error` or `critical`. |
 | `--image IMAGE` | `darthjee/tingle_rubycritic:<tingle version>` | Docker image to run. |
+| `--web` | off | After the table, serve RubyCritic's HTML report on `127.0.0.1` until `Ctrl+C` (see [`--web` and `--port`](#--web-and---port)). |
+| `--port N` | `8080` | Port for `--web`, from `1` to `65535`. Needs `--web`. |
 | `--details [N]` | off | Under each shown file, list its `N` most complex methods. `--details` alone means `5`; `0` lists every method. |
 | `--exclude LIST` | none | Extra directory names to skip (comma-separated), added to the [default excludes](#--exclude). |
 | `--no-default-excludes` | off | Do not skip the default directories; only `--exclude` names apply. |
@@ -87,7 +104,7 @@ There is no `--ext` option: only `.rb` files are ever analysed. The file
 selection options are described in [File selection](#file-selection).
 
 The defaults in this table are the built-in ones. Every option except
-`--no-config` can also be set in the
+`--web`, `--port` and `--no-config` can also be set in the
 [configuration file](#configuration-file); an option given on the command
 line wins over it.
 
@@ -132,6 +149,9 @@ analysis always exits `0`.
 - `⛔ PARSE` rows never trigger the gate: a file that cannot be parsed does
   not fail the build.
 - If there are no `.rb` files to analyse, the command exits `0`.
+- `--fail-on` cannot be combined with [`--web`](#--web-and---port): on the
+  command line, it fails with `Error: --fail-on cannot be used with --web`.
+  A `fail_on` value set in the configuration file is ignored in web mode.
 
 ### `--details`
 
@@ -189,6 +209,89 @@ read its version file (and you did not pass `--image` or set `image` in the
 
 ```
 Error: cannot read the tingle version from /path/to/tingle/shell/linux/VERSION; use --image to choose the image
+```
+
+### `--web` and `--port`
+
+`--web` lets you read RubyCritic's own HTML report in your browser:
+
+```
+tingle code_check rubycritic ./app --web
+```
+
+The command prints the usual header, table, `Summary:` and `Score:` lines,
+then one extra line:
+
+```
+Web: http://127.0.0.1:8080/
+```
+
+Open that URL in your browser (the command does not open it for you). The
+command keeps running while it serves the report: press `Ctrl+C` to stop it.
+The temporary folder that holds the report is then deleted, and the command
+exits with status `0`.
+
+**What the report shows.** It is RubyCritic's own report, with an overview,
+the score and, for each file, its smells, its duplication and its source
+code. It covers every file RubyCritic analysed. `--min-level`, `--top` and
+`--details` affect only the terminal table, so a file hidden from the table
+is still in the browser report. Tingle's thresholds and its OK / WARN /
+ERROR / CRITICAL labels do not appear in it.
+
+Files that cannot be parsed (`⛔ PARSE` rows) are **not** in the browser
+report. If no file at all can be parsed, there is no report to serve: the
+table is printed, followed by this line, and the command exits `0` without
+printing a URL:
+
+```
+No HTML report to serve: no file could be parsed.
+```
+
+**One analysis, no live reload.** RubyCritic runs once per command. The
+report does not change when you edit your files: press `Ctrl+C` and run the
+command again.
+
+**This machine only.** The server listens on `127.0.0.1` only, so the report
+cannot be reached from another machine. It also refuses (`403`) requests
+whose `Host` header is not `127.0.0.1` or `localhost`, so another website
+open in your browser cannot read your code through it. It lists no
+directories and prints no request logs.
+
+**Port.** The default port is `8080`; `--port N` picks another one, from `1`
+to `65535`:
+
+```
+tingle code_check rubycritic ./app --web --port 9000
+```
+
+If the port is busy, the command fails before calling Docker:
+
+```
+Error: port 8080 is already in use on 127.0.0.1; pick another with --port
+```
+
+Runs on different ports are independent, each with its own report.
+`--port` is valid only together with `--web`.
+
+**Stopping early.** The URL is printed only when the report is ready. If you
+press `Ctrl+C` while the analysis is still running, the command stops, deletes
+the temporary folder and exits `0`, with no URL. If the analysis fails, the
+command exits `1`, with no URL.
+
+**Image.** `--web` needs an image that can write the HTML report. The default
+image matches your tingle version; an older one, including
+`darthjee/tingle_rubycritic:1.0.0`, fails with:
+
+```
+Error: the RubyCritic output from <image> has no HTML report; --web needs a newer tingle_rubycritic image
+```
+
+In that case, build the image from your tingle checkout and pass it with
+`--image`:
+
+```
+make rubycritic-image
+tingle code_check rubycritic ./app --web --image tingle_rubycritic:dev
 ```
 
 ## File selection
@@ -461,6 +564,8 @@ Notes:
 - There is **no `ext` key**: only `.rb` files are analysed, so `"ext"` is
   reported as `unknown key 'ext'`. The path to analyse is not a config key
   either: you always give it on the command line.
+- There is **no `web` or `port` key**: `--web` and `--port` are command-line
+  only, so `"web"` and `"port"` are reported as unknown keys.
 - The order of the thresholds is not checked, as on the command line.
 
 ### How the config and the command line combine
@@ -476,6 +581,8 @@ Notes:
 - **`no_default_excludes` and `gitignore`**: the config can set either
   value. `--no-default-excludes` and `--no-gitignore` can only turn the
   behaviour off, and they win over the config.
+- **Web mode**: with [`--web`](#--web-and---port), a `fail_on` value from the
+  config is ignored, while `--fail-on` on the command line is rejected.
 
 For example, with this file:
 
@@ -701,6 +808,9 @@ path.
 Both lines always cover every selected file, even when `--top` or
 `--min-level` hide some rows.
 
+With [`--web`](#--web-and---port), a `Web:` line with the URL of the HTML
+report follows the `Score:` line.
+
 ### Parse warnings
 
 Each file RubyCritic cannot parse (a syntax error, or a file that is not
@@ -759,6 +869,19 @@ Show the 5 most complex files, each with its 3 most complex methods:
 
 ```
 tingle code_check rubycritic ./app --top 5 --details 3
+```
+
+Browse the HTML report at `http://127.0.0.1:8080/`, until `Ctrl+C`:
+
+```
+tingle code_check rubycritic ./app --web
+```
+
+Serve it on another port, showing only the 10 most complex files in the
+terminal:
+
+```
+tingle code_check rubycritic ./app --web --port 9000 --top 10
 ```
 
 Run a locally built image:
@@ -833,6 +956,10 @@ Errors are printed on **standard error** as `Error: <message>`.
 | Negative `--top` | `Error: --top must be an integer >= 0` | `1` |
 | Negative `--details` | `Error: --details must be an integer >= 0` | `1` |
 | Empty `--image` | `Error: --image must not be empty` | `1` |
+| `--port` without `--web` | `Error: --port needs --web` | `1` |
+| `--port` below `1` or above `65535` | `Error: --port must be an integer between 1 and 65535` | `1` |
+| `--fail-on` with `--web` | `Error: --fail-on cannot be used with --web` | `1` |
+| `--web` and the port is busy | `Error: port <N> is already in use on 127.0.0.1; pick another with --port` | `1` |
 | `<path>` does not exist | `Error: path not found: <absolute path>` | `1` |
 | `<path>` cannot be read | `Error: path not readable: <absolute path>` | `1` |
 | The folder to mount contains `:` | `Error: cannot mount <folder>: Docker volume paths cannot contain ':'` | `1` |
@@ -847,6 +974,10 @@ Errors are printed on **standard error** as `Error: <message>`.
 | RubyCritic or the container failed | The container's error output, then `Error: RubyCritic failed in <image> (exit <status>)` | `1` |
 | Unexpected output from the container | The container's error output, then `Error: could not parse the RubyCritic output from <image>: <reason>` | `1` |
 | `--details` with an image too old to report per-method scores (e.g. an older custom `--image`) | `Error: the RubyCritic output from <image> has no per-method data; --details needs a newer tingle_rubycritic image` | `1` |
+| `--web` with an image too old to write the HTML report | `Error: the RubyCritic output from <image> has no HTML report; --web needs a newer tingle_rubycritic image` | `1` |
+| `--web`, but the report is missing from the temporary folder | `Error: the HTML report did not reach <tmp>; Docker may not share this folder with the host: set TMPDIR to a shared folder, then retry` | `1` |
+| `--web` and no file can be parsed | The report, then `No HTML report to serve: no file could be parsed.` | `0` |
+| `--web` stopped with `Ctrl+C`, while analysing or serving | No URL if the report was not being served yet | `0` |
 | Analysis completed, no `--fail-on` | The report | `0` |
 | Analysis completed, `--fail-on` gate passed | The report | `0` |
 | Analysis completed, `--fail-on` gate failed | The report | `2` |
@@ -861,6 +992,7 @@ In short:
 
 Unparsable Ruby files (`⛔ PARSE` rows) never change the exit status. The
 report always goes to standard output and error messages to standard error.
+With `--web`, the exit status is never `2`.
 
 ## Limitations
 
@@ -868,6 +1000,15 @@ report always goes to standard output and error messages to standard error.
   [`tingle linux`](../linux.md)) has no `docker` command, so running this
   subcommand inside it fails with `docker not found on PATH`. Run it on a
   host with Docker.
+- **The browser report** ([`--web`](#--web-and---port)) does not include
+  files that cannot be parsed, does not reload when your files change, and is
+  only reachable from the machine that runs the command. It cannot be saved
+  to a folder of your choice.
+- **Leftover temporary folder.** If the command is killed forcibly (for
+  example with `kill -9`) in web mode, its temporary folder may be left
+  behind.
+- **Rootless Docker on Linux.** The container may not be able to write to the
+  temporary folder, so `--web` fails with the image's own error.
 
 ## Quick help
 
@@ -876,6 +1017,9 @@ For a short summary of the command's options, run:
 ```
 tingle code_check rubycritic --help
 ```
+
+The list includes `--web` and `--port`, described in
+[`--web` and `--port`](#--web-and---port).
 
 `tingle --help code_check` shows the options of every `code_check`
 subcommand, together with their list.
