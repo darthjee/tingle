@@ -122,6 +122,11 @@ def test_ext_is_an_unknown_key():
     assert _reason({"ext": [".rb"]}) == "unknown key 'ext'"
 
 
+@pytest.mark.parametrize(("key", "value"), [("web", True), ("port", 8080)])
+def test_web_options_are_unknown_keys(key, value):
+    assert _reason({key: value}) == f"unknown key '{key}'"
+
+
 def test_unknown_key():
     assert _reason({"no_config": True}) == "unknown key 'no_config'"
 

@@ -96,6 +96,9 @@ LIST_KEYS = ("ignore", "include")
 # Threshold options validated as numbers >= 0.
 THRESHOLD_KEYS = ("warn", "error", "critical")
 
+# Highest port `--port` accepts.
+MAX_PORT = 65535
+
 
 class CheckRubycritic(DockerCheck):
     """Orchestrate the flow: parse → validate → resolve → select → run → report."""
@@ -121,6 +124,37 @@ class CheckRubycritic(DockerCheck):
     def _select_files(target: Path, root: Path, **kwargs) -> Selection:
         """Select the `.rb` files through this module's `select_files`."""
         return select_files(target, root, **kwargs)
+
+    @classmethod
+    def _merge(cls, cli: dict, config: dict) -> dict:
+        """Merge as the base does, adding the command-line-only `web` and `port`.
+
+        A command-line `--fail-on` is rejected together with `--web`, while a
+        config `fail_on` is dropped in web mode.
+        """
+        web = bool(cli.get("web"))
+        if web and cli.get("fail_on") is not None:
+            raise cls.error_class("--fail-on cannot be used with --web")
+        merged = super()._merge(cli, config)
+        if web:
+            merged["fail_on"] = None
+        merged["web"] = web
+        merged["port"] = cli.get("port")
+        return merged
+
+    @classmethod
+    def _validate(cls, options: dict) -> dict:
+        """Add the `--port` rules to the base ones and apply the default port in web mode."""
+        options = super()._validate(options)
+        port = options.get("port")
+        if port is not None:
+            if not options.get("web"):
+                raise cls.error_class("--port needs --web")
+            if not 1 <= port <= MAX_PORT:
+                raise cls.error_class(f"--port must be an integer between 1 and {MAX_PORT}")
+        elif options.get("web"):
+            options["port"] = Constants.DEFAULT_PORT
+        return options
 
     @staticmethod
     def _gate_value(result: FileResult) -> float:

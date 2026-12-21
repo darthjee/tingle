@@ -9,6 +9,9 @@ The file-selection flags (`--exclude`, `--no-default-excludes`,
 filter is fixed, so there is no `--ext`. Their parsing lives in
 `code_check.excludes` and `rubycritic.selection`, never here.
 
+`--web` and `--port` are command-line only: they have no config key. The rules
+between them and `--fail-on` are enforced by the executor.
+
 `--no-config` skips the `rubycritic` section of
 `~/.tingle/code_check/config.json`. The file is read and validated by the
 executor (`rubycritic.config`), which this module never imports.
@@ -91,6 +94,17 @@ FLAGS: list[dict] = [
         "help": (
             f"Docker image to run (default: {Constants.IMAGE_REPO}:<tingle version>)"
         ),
+    },
+    {
+        "name": "--web",
+        "action": "store_true",
+        "help": "Serve RubyCritic's HTML report on 127.0.0.1 until Ctrl+C",
+    },
+    {
+        "name": "--port",
+        "type": int,
+        "default": None,
+        "help": f"Port for --web (default: {Constants.DEFAULT_PORT})",
     },
     {
         "name": "--exclude",

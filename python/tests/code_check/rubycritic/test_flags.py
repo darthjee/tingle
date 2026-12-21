@@ -15,7 +15,7 @@ def _flag(name):
 def test_flag_names_in_order():
     assert [f["name"] for f in FLAGS] == [
         "path", "--warn", "--error", "--critical", "--top",
-        "--min-level", "--fail-on", "--details", "--image",
+        "--min-level", "--fail-on", "--details", "--image", "--web", "--port",
         "--exclude", "--no-default-excludes", "--no-gitignore", "--ignore", "--include",
         "--no-config",
     ]
@@ -34,6 +34,8 @@ def test_single_value_flags_default_to_none():
         "fail_on": None,
         "details": None,
         "image": None,
+        "web": False,
+        "port": None,
         "exclude": None,
         "no_default_excludes": False,
         "no_gitignore": False,
@@ -75,6 +77,8 @@ def test_choices():
             ),
         ),
         ("--image", "Docker image to run (default: darthjee/tingle_rubycritic:<tingle version>)"),
+        ("--web", "Serve RubyCritic's HTML report on 127.0.0.1 until Ctrl+C"),
+        ("--port", "Port for --web (default: 8080)"),
         (
             "--exclude",
             (
@@ -112,6 +116,13 @@ def test_help_texts_match_spec(name, text):
 )
 def test_details_values(args, expected):
     assert ArgParser(FLAGS).parse(args)["details"] == expected
+
+
+def test_web_and_port_parse():
+    parsed = ArgParser(FLAGS).parse(["app", "--web", "--port", "9000"])
+
+    assert parsed["web"] is True
+    assert parsed["port"] == 9000
 
 
 def test_exclude_is_not_repeatable_last_wins():
