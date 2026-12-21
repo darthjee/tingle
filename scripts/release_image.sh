@@ -460,8 +460,9 @@ RUBYCRITIC_FIXTURE_FILES=(simple.rb complex.rb dup_a.rb dup_b.rb broken.rb empty
 # run line (--network none, read-only /src, foreign uid 501:20): the full
 # fixture run (JSON checked with python3, "methods" included; the fixture's
 # coverage/ holds a leftover .resultset.json.lock, which must neither crash the
-# read-only run nor show up in the report), no git in the image, and the empty
-# object on empty stdin. Any failure prints "<reason> on <platform>" on stderr and exits 1.
+# read-only run nor show up in the report; no "html_report" key), no git in the
+# image, the empty object on empty stdin, and the --html runs of
+# smoke_test_rubycritic_html(). Any failure prints "<reason> on <platform>" on stderr and exits 1.
 smoke_test_rubycritic() {
   local image="$1"
   local platform="$2"
@@ -490,6 +491,8 @@ except ValueError as error:
     fail(f"Fixture output is not valid JSON ({error})")
 if not isinstance(report, dict):
     fail("Fixture output is not a JSON object")
+if "html_report" in report:
+    fail("Fixture run without --html has an html_report key")
 
 version = ((report.get("metadata") or {}).get("rubycritic") or {}).get("version")
 if version != "5.0.0":
@@ -580,7 +583,75 @@ if report != expected:
     print(f"Empty stdin did not print the empty object on {platform}", file=sys.stderr)
     sys.exit(1)
 ' "$platform" <<< "$output"
+
+  smoke_test_rubycritic_html "$image" "$platform"
 }
+
+# Checks the --html mode of a tingle_rubycritic image, with a temporary folder
+# mounted at /report: the full fixture run (html_report true; overview.html,
+# complex.html and a non-empty assets/ in the folder, all owned by the calling
+# user) and a run with only broken.rb (html_report false, exit 0, folder left
+# empty). Runs as the calling user, not $FOREIGN_USER: files owned by a foreign
+# uid could not be deleted afterwards on Linux. The body is a subshell, so the
+# EXIT trap removes the folders on success and on failure.
+smoke_test_rubycritic_html() (
+  image="$1"
+  platform="$2"
+  run=(docker run --rm -i --pull never --network none --security-opt no-new-privileges
+    --platform "$platform" --user "$(id -u):$(id -g)"
+    -v "$PWD/$RUBYCRITIC_FIXTURE_DIR:/src:ro" -w /src)
+
+  report_dir=""
+  empty_dir=""
+  trap 'rm -rf ${report_dir:+"$report_dir"} ${empty_dir:+"$empty_dir"}' EXIT
+  report_dir=$(mktemp -d)
+  empty_dir=$(mktemp -d)
+
+  check_html_report='
+import json, sys
+
+platform, expected = sys.argv[1], sys.argv[2] == "true"
+try:
+    report = json.loads(sys.stdin.read())
+except ValueError:
+    report = None
+if not isinstance(report, dict) or report.get("html_report") is not expected:
+    print(f"--html output is not one JSON object with html_report {sys.argv[2]} on {platform}",
+          file=sys.stderr)
+    sys.exit(1)
+'
+
+  status=0
+  output=$(printf '%s\n' "${RUBYCRITIC_FIXTURE_FILES[@]}" |
+    "${run[@]}" -v "$report_dir:/report" "$image" --html) || status=$?
+  if [ "$status" -ne 0 ]; then
+    smoke_fail "--html fixture run exited with status $status on $platform"
+  fi
+  python3 -c "$check_html_report" "$platform" true <<< "$output"
+
+  for page in overview.html complex.html; do
+    if [ ! -f "$report_dir/$page" ]; then
+      smoke_fail "--html did not write $page on $platform"
+    fi
+  done
+  if [ -z "$(ls -A "$report_dir/assets" 2>/dev/null)" ]; then
+    smoke_fail "--html did not write a non-empty assets/ on $platform"
+  fi
+  foreign=$(find "$report_dir" -mindepth 1 ! -user "$(id -u)")
+  if [ -n "$foreign" ]; then
+    smoke_fail "--html files not owned by the calling user on $platform: $foreign"
+  fi
+
+  status=0
+  output=$(printf '%s\n' broken.rb | "${run[@]}" -v "$empty_dir:/report" "$image" --html) || status=$?
+  if [ "$status" -ne 0 ]; then
+    smoke_fail "--html run with only broken.rb exited with status $status on $platform"
+  fi
+  python3 -c "$check_html_report" "$platform" false <<< "$output"
+  if [ -n "$(ls -A "$empty_dir")" ]; then
+    smoke_fail "--html run with only broken.rb wrote to /report on $platform"
+  fi
+)
 
 JS_COMPLEXITY_FIXTURE_DIR="docker/js_complexity/fixture"
 JS_COMPLEXITY_FIXTURE_FILES=(simple.js complex.ts component.tsx widget.jsx dup_a.js dup_b.js broken.js

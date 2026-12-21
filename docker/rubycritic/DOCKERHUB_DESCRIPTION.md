@@ -36,8 +36,31 @@ no churn.
   non-zero otherwise.
 
 The image works under any `--user <uid>:<gid>`, with no network and a
-read-only `/src`. It only writes under `/tmp`. The project's own `coverage/`
-folder (SimpleCov data) is ignored, so coverage is not reported.
+read-only `/src`. It only writes under `/tmp` (and under `/report` with
+`--html`). The project's own `coverage/` folder (SimpleCov data) is ignored,
+so coverage is not reported.
+
+## HTML report (`--html`)
+
+With the `--html` argument, the image also writes RubyCritic's HTML report:
+
+- **mount:** a writable folder at `/report`, writable by the `--user` uid. The
+  entry page is `overview.html`, the assets are under `assets/` and every link
+  is relative.
+- **argument:** `--html`, after the image name. Other arguments are ignored.
+- **extra key:** stdout has one more top-level boolean, `html_report`: `true`
+  when the report was written to `/report`, `false` when there is no
+  analysable file (nothing is written). If the report can't be written, the
+  exit status is non-zero and nothing is printed on stdout.
+
+```bash
+report_dir="$(mktemp -d)"
+find . -name '*.rb' | docker run --rm -i --pull never --network none \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  -v "$PWD:/src:ro" -w /src -v "$report_dir:/report" \
+  darthjee/tingle_rubycritic:<tag> --html
+echo "$report_dir/overview.html"
+```
 
 ## Usage
 
