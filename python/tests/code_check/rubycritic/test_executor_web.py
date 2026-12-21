@@ -30,6 +30,7 @@ class WebDocker(FakeDocker):
         changes = {} if html_report is None else {"html_report": html_report}
         kwargs.setdefault("stdout", json.dumps({**FIXTURE_OUTPUT, **changes}))
         super().__init__(**kwargs)
+        self.statuses.update(ps=0, rm=0)
         self.entry_page = entry_page
         self.during_run = during_run
         self.report_dir = None
@@ -336,6 +337,7 @@ def test_interrupt_during_the_analysis_exits_zero(
 
     assert "Web:" not in capsys.readouterr().out
     assert served == []
+    assert fake.subcommands[-1] == "ps"  # the interrupted container is looked for
     assert not fake.report_dir.exists()
     assert_cleaned_up(scratch, port)
 

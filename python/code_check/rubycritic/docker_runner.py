@@ -7,8 +7,9 @@ files on stdin (`run`) and turns a failed container run into an error
 user-facing message. Commands are list-form, never through a shell.
 
 With a `report_dir` (web mode) the container also gets that host folder,
-writable, at `/report` and the `--html` argument, and a mount failure naming
-the folder is reported for it.
+writable, at `/report` and the `--html` argument, a mount failure naming the
+folder is reported for it and Ctrl+C during the run also removes the
+container.
 
 The logic lives in `code_check.docker_check.docker_runner`; this module binds
 the RubyCritic error class and message parameters. `shutil` and `subprocess`
@@ -61,6 +62,52 @@ class DockerRunner(docker_check_runner.DockerRunner):
             )
         mount = f"{self.report_dir}:{Constants.CONTAINER_REPORT_DIR}"
         return [*args[:-1], "-v", mount, args[-1], Constants.HTML_ARGUMENT]
+
+    def run(self, root: Path, lines: list[str]) -> subprocess.CompletedProcess:
+        """Run as the base does; in web mode, Ctrl+C also removes the container."""
+        try:
+            return super().run(root, lines)
+        except KeyboardInterrupt:
+            self._remove_report_container()
+            raise
+
+    def _remove_report_container(self) -> None:
+        """Remove the container of an interrupted web run, which outlives its client.
+
+        The argument list gives it no name, so it is the one whose mounts hold
+        the report folder's (unique) name; Docker Desktop prefixes the source
+        path, so the whole path cannot be compared. Docker failures are
+        ignored: Ctrl+C must still end the run cleanly.
+        """
+        if self.report_dir is None:
+            return
+        listing = [
+            DOCKER, "ps", "--all", "--no-trunc",
+            "--filter", f"volume={Constants.CONTAINER_REPORT_DIR}",
+            "--format", "{{.ID}} {{.Mounts}}",
+        ]
+        try:
+            found = subprocess.run(  # nosec B603 - fixed binary, list-form args, no shell
+                listing,
+                capture_output=True,
+                timeout=Constants.DOCKER_INFO_TIMEOUT,
+                check=False,
+            )
+            containers = [
+                line.split(" ", 1)[0]
+                for line in decode(found.stdout).splitlines()
+                if self.report_dir.name in line
+            ]
+            if containers:
+                subprocess.run(  # nosec B603 - fixed binary, list-form args, no shell
+                    [DOCKER, "rm", "--force", *containers],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=Constants.DOCKER_INFO_TIMEOUT,
+                    check=False,
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def check_outcome(self, proc: subprocess.CompletedProcess, root: Path) -> None:
         """Raise for a failed run, naming the report folder when Docker could not mount it."""

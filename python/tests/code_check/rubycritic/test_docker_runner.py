@@ -234,6 +234,64 @@ def test_run_oserror(monkeypatch, tmp_path):
         DockerRunner(IMAGE).run(tmp_path, ["a.rb"])
 
 
+# --- Ctrl+C during the run ---------------------------------------------------------
+
+REPORT = Path("/var/T/tingle-rubycritic-abc123")
+
+LISTING = [
+    "docker", "ps", "--all", "--no-trunc", "--filter", "volume=/report",
+    "--format", "{{.ID}} {{.Mounts}}",
+]
+
+
+def _listed(*lines):
+    stdout = "".join(f"{line}\n" for line in lines).encode()
+    return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
+
+
+def test_interrupted_web_run_removes_its_container(monkeypatch, tmp_path):
+    listed = _listed(
+        "other /host_mnt/private/var/T/tingle-rubycritic-zzz,/src",
+        "mine /host_mnt/private/var/T/tingle-rubycritic-abc123,/src",
+    )
+    recorder = _install(monkeypatch, KeyboardInterrupt(), listed, 0)
+
+    with pytest.raises(KeyboardInterrupt):
+        DockerRunner(IMAGE, report_dir=REPORT).run(tmp_path, ["a.rb"])
+
+    assert recorder.argvs[1:] == [LISTING, ["docker", "rm", "--force", "mine"]]
+
+
+def test_interrupted_web_run_without_a_container_removes_nothing(monkeypatch, tmp_path):
+    recorder = _install(monkeypatch, KeyboardInterrupt(), _listed())
+
+    with pytest.raises(KeyboardInterrupt):
+        DockerRunner(IMAGE, report_dir=REPORT).run(tmp_path, ["a.rb"])
+
+    assert recorder.argvs[1:] == [LISTING]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [OSError("boom"), subprocess.TimeoutExpired(["docker"], 30)],
+    ids=["oserror", "timeout"],
+)
+def test_interrupt_survives_a_failing_removal(monkeypatch, tmp_path, failure):
+    _install(monkeypatch, KeyboardInterrupt(), failure)
+
+    with pytest.raises(KeyboardInterrupt):
+        DockerRunner(IMAGE, report_dir=REPORT).run(tmp_path, ["a.rb"])
+
+
+def test_interrupted_batch_run_calls_docker_no_further(monkeypatch, tmp_path):
+    recorder = _install(monkeypatch, KeyboardInterrupt())
+
+    with pytest.raises(KeyboardInterrupt):
+        DockerRunner(IMAGE).run(tmp_path, ["a.rb"])
+
+    assert len(recorder.calls) == 1
+
+
 # --- check_outcome -----------------------------------------------------------------
 
 
