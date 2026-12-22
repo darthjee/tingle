@@ -29,6 +29,10 @@ can choose. The other columns (cyclomatic complexity, lines, duplicated
 lines and FTA's own assessment) and the per-function lines are shown for
 information only: they never change the label or the exit status.
 
+With [`--web`](#--web-and---port), you can also read the same results as an
+HTML report in your browser, with every file, its functions and a link to
+jscpd's duplication report, after the terminal table.
+
 ## Requirements
 
 - **Docker**, with the `docker` command on your `PATH` and a running daemon.
@@ -47,6 +51,19 @@ read-only, and as your own user and group id, so it cannot change your files.
 The image copies the selected files into its own temporary folder before
 analysing them, so a very large selection needs as much temporary space
 inside the container.
+
+In [web mode](#--web-and---port), the container also writes jscpd's HTML
+report into one temporary folder, created in your system's temporary
+directory and deleted when the command exits. Docker must be able to share
+that folder with the container. If your setup shares only some folders (for
+example Colima, which may share only your home folder, or Docker Desktop with
+a limited file-sharing list), set `TMPDIR` to an existing folder that Docker
+can share:
+
+```
+mkdir -p ~/.cache/tingle
+TMPDIR=~/.cache/tingle tingle code_check js_complexity ./src --web
+```
 
 ## Usage
 
@@ -83,6 +100,8 @@ limit on the number of files, and the run has no timeout.
 | `--fail-on LEVEL` | off | Exit with status `2` if any file is at `LEVEL` or higher. `LEVEL` is `warn`, `error` or `critical`. |
 | `--details [N]` | off | Under each shown file, list its `N` most complex functions. `--details` alone means `5`; `0` lists every function. |
 | `--image IMAGE` | `darthjee/tingle_js_complexity:<tingle version>` | Docker image to run. |
+| `--web` | off | After the table, serve an HTML report on `127.0.0.1` until `Ctrl+C` (see [`--web` and `--port`](#--web-and---port)). |
+| `--port N` | `8080` | Port for `--web`, from `1` to `65535`. Needs `--web`. |
 | `--exclude a,b` | none | Extra directory names to skip (comma-separated), **added** to the [default excludes](#--exclude). |
 | `--no-default-excludes` | off | Do not skip the default directories or minified bundles; only `--exclude` names apply. |
 | `--no-gitignore` | off | Do not skip files ignored by git (`.gitignore`, `.git/info/exclude`, global excludes). |
@@ -100,7 +119,7 @@ The file selection options are described in
 extensions (no `--ext`).
 
 The defaults in this table are the built-in ones. Every option except
-`--no-config` can also be set in the
+`--web`, `--port` and `--no-config` can also be set in the
 [configuration file](#configuration-file); an option given on the command
 line wins over it.
 
@@ -146,6 +165,9 @@ analysis always exits `0`.
   not fail the build.
 - If there are no JavaScript/TypeScript files to analyse, the command exits
   `0`.
+- `--fail-on` cannot be combined with [`--web`](#--web-and---port): on the
+  command line, it fails with `Error: --fail-on cannot be used with --web`.
+  A `fail_on` value set in the configuration file is ignored in web mode.
 
 ### `--details`
 
@@ -204,6 +226,111 @@ read its version file (and you did not pass `--image` or set `image` in the
 
 ```
 Error: cannot read the tingle version from /path/to/tingle/shell/linux/VERSION; use --image to choose the image
+```
+
+### `--web` and `--port`
+
+`--web` lets you read the results as an HTML report in your browser:
+
+```
+tingle code_check js_complexity ./src --web
+```
+
+The command prints the usual header, table, `Summary:` and `FTA score:`
+lines, then one extra line:
+
+```
+Web: http://127.0.0.1:8080/
+```
+
+Open that URL in your browser (the command does not open it for you). The
+command keeps running while it serves the report: press `Ctrl+C` to stop it.
+The temporary folder that holds the report is then deleted, and the command
+exits with status `0`.
+
+**What the report shows.** One page, with:
+
+- a summary: the number of files at each level, and the thresholds used;
+- a table with **every** analysed file: its level, FTA score, cyclomatic
+  complexity, lines, duplicated lines and FTA's assessment, sorted by FTA
+  score, highest first. The levels follow your `--warn`, `--error` and
+  `--critical` thresholds, as in the terminal table;
+- under each file, a collapsible block with its functions (cyclomatic
+  complexity, length and where each starts), most complex first, or the note
+  `(per-function data unavailable)` when that data is missing (see
+  [Function lines](#function-lines));
+- the files that could not be parsed, with their message, and the same
+  warnings the terminal prints (parse, jscpd and escomplex);
+- **one link** to jscpd's own duplication report, which shows the copied
+  blocks side by side. The link is on the page once, not on every file. When
+  jscpd failed or found nothing to report, the page has no link and says that
+  the duplication detail is not available.
+
+`--top`, `--min-level` and `--details` affect only the terminal table: the
+page always lists every file, and shows the functions of every file.
+
+**One analysis, no live reload.** The analysis runs once per command. The
+report does not change when you edit your files: press `Ctrl+C` and run the
+command again.
+
+**This machine only.** The server listens on `127.0.0.1` only, so the report
+cannot be reached from another machine. It also refuses (`403`) requests
+whose `Host` header is not `127.0.0.1` or `localhost`, so another website
+open in your browser cannot read your code through it. It lists no
+directories and prints no request logs.
+
+**Port.** The default port is `8080`; `--port N` picks another one, from `1`
+to `65535`:
+
+```
+tingle code_check js_complexity ./src --web --port 9000
+```
+
+If the port is busy, the command fails before calling Docker:
+
+```
+Error: port 8080 is already in use on 127.0.0.1; pick another with --port
+```
+
+Runs on different ports are independent, each with its own report.
+`--port` is valid only together with `--web`.
+
+With no JavaScript/TypeScript files to analyse, `--web` behaves like a normal
+run: it prints `No JavaScript/TypeScript files found for analysis.` and exits
+`0`, without serving anything. When no file at all can be parsed, there is
+nothing to show: the table is printed, followed by this line, and the command
+exits `0` without printing a URL:
+
+```
+No HTML report to serve: no file could be parsed.
+```
+
+**Stopping early.** The URL is printed only when the report is ready. If you
+press `Ctrl+C` while the analysis is still running, the command stops, deletes
+the temporary folder and exits `0`, with no URL. If the analysis fails, the
+command exits `1`, with no URL. In web mode the exit status is never `2`.
+
+**Docker Desktop and `TMPDIR`.** The report is written into a temporary
+folder that Docker mounts into the container, so Docker must be allowed to
+share it (see [Requirements](#requirements)). When Docker cannot mount it,
+the command fails with a hint to set `TMPDIR` to a shared folder:
+
+```
+Error: Docker could not mount <tmp>; set TMPDIR to a folder shared with Docker, then retry
+```
+
+**Image.** `--web` needs an image that can write the HTML report. The default
+image matches your tingle version; an older one fails with:
+
+```
+Error: the output from <image> has no HTML report; --web needs a newer tingle_js_complexity image
+```
+
+In that case, build the image from your tingle checkout and pass it with
+`--image`:
+
+```
+tingle code_check js_complexity ./src --web --image tingle_js_complexity:dev
 ```
 
 ## File selection
@@ -615,6 +742,8 @@ Notes:
   [Extensions](#extensions)), so `"ext"` is reported as
   `unknown key 'ext'`. The path to analyse is not a config key either: you
   always give it on the command line.
+- There is **no `web` or `port` key**: `--web` and `--port` are command-line
+  only, so `"web"` and `"port"` are reported as unknown keys.
 - The order of the thresholds is not checked, as on the command line.
 
 ### How the config and the command line combine
@@ -632,6 +761,8 @@ Notes:
   behaviour off, and they win over the config: `--no-gitignore` skips the
   `.gitignore` step even when the config says `"gitignore": true`, but there
   is no option to turn it back on when the config says `"gitignore": false`.
+- **Web mode**: with [`--web`](#--web-and---port), a `fail_on` value from the
+  config is ignored, while `--fail-on` on the command line is rejected.
 
 For example, with this file:
 
@@ -964,6 +1095,9 @@ file's row shows the note under `--details`.
 Both lines always cover every selected file, even when `--top` or
 `--min-level` hide some rows.
 
+With [`--web`](#--web-and---port), a `Web:` line with the URL of the HTML
+report follows the `FTA score:` line.
+
 ### Colours
 
 The output is coloured with ANSI escape codes only when it is written to a
@@ -1036,6 +1170,19 @@ Run a locally built image:
 tingle code_check js_complexity ./src --image tingle_js_complexity:dev
 ```
 
+Browse the HTML report at `http://127.0.0.1:8080/`, until `Ctrl+C`:
+
+```
+tingle code_check js_complexity ./src --web
+```
+
+Serve it on another port, showing only the 10 most complex files in the
+terminal (the page still lists every file):
+
+```
+tingle code_check js_complexity ./src --web --port 9000 --top 10
+```
+
 Show the 3 most complex functions of each of the 5 most complex files:
 
 ```
@@ -1086,6 +1233,11 @@ Errors are printed on **standard error** as `Error: <message>`.
 | Negative `--top` | `Error: --top must be an integer >= 0` | `1` |
 | Negative `--details` | `Error: --details must be an integer >= 0` | `1` |
 | Empty `--image` | `Error: --image must not be empty` | `1` |
+| `--port` without `--web` | `Error: --port needs --web` | `1` |
+| `--port` below `1` or above `65535` | `Error: --port must be an integer between 1 and 65535` | `1` |
+| `--fail-on` with `--web` | `Error: --fail-on cannot be used with --web` | `1` |
+| `--web` and the port is busy | `Error: port <N> is already in use on 127.0.0.1; pick another with --port` | `1` |
+| `--web` and the port cannot be opened for another reason (e.g. no permission) | `Error: cannot serve the report on 127.0.0.1:<N>: <reason>` | `1` |
 | Invalid configuration file (unreadable, bad JSON, unknown key, wrong value, ...) | `Error: <config file>: <reason>` (see [Config errors](#config-errors)) | `1` |
 | `<path>` does not exist | `Error: path not found: <absolute path>` | `1` |
 | `<path>` cannot be read | `Error: path not readable: <absolute path>` | `1` |
@@ -1099,6 +1251,12 @@ Errors are printed on **standard error** as `Error: <message>`.
 | Folder not shared with Docker Desktop | Docker's error, then `Error: Docker could not mount <folder>; on Docker Desktop, share it (or a parent folder) under Settings > Resources > File sharing, then retry` | `1` |
 | FTA or the container failed | The container's error output, then `Error: FTA failed in <image> (exit <status>)` | `1` |
 | Unexpected output from the container | The container's error output, then `Error: could not parse the output of <image>: <reason>` | `1` |
+| `--web` and the temporary folder path contains `:` | `Error: cannot mount <tmp>: Docker volume paths cannot contain ':'; set TMPDIR to another folder, then retry` | `1` |
+| `--web` and Docker cannot mount the temporary folder | Docker's error, then `Error: Docker could not mount <tmp>; set TMPDIR to a folder shared with Docker, then retry` | `1` |
+| `--web` with an image too old to write the HTML report | `Error: the output from <image> has no HTML report; --web needs a newer tingle_js_complexity image` | `1` |
+| `--web`, but the report is missing from the temporary folder | `Error: the HTML report did not reach <tmp>; Docker may not share this folder with the host: set TMPDIR to a shared folder, then retry` | `1` |
+| `--web` and no file can be parsed | The report, then `No HTML report to serve: no file could be parsed.` | `0` |
+| `--web` stopped with `Ctrl+C`, while analysing or serving | No URL if the report was not being served yet | `0` |
 | Analysis completed, no `--fail-on` | The report | `0` |
 | Analysis completed, `--fail-on` gate passed | The report | `0` |
 | Analysis completed, `--fail-on` gate failed | The report | `2` |
@@ -1115,7 +1273,7 @@ Unparsable files (`⛔ PARSE` rows), files shown as `OK 0.0`, the `Dup`
 column, the function lines of `--details`, the
 `(per-function data unavailable)` note and a jscpd or escomplex failure
 warning never change the exit status on their own. The report always goes to standard output and
-error messages to standard error.
+error messages to standard error. With `--web`, the exit status is never `2`.
 
 ## Limitations
 
@@ -1134,6 +1292,14 @@ error messages to standard error.
 - **Generated code is analysed** unless it is skipped by the selection
   rules. Keep it out with `.gitignore`, `--exclude` or `--ignore` (for
   example `--ignore '*.generated.ts'`).
+- **The browser report** ([`--web`](#--web-and---port)) does not reload when
+  your files change, is only reachable from the machine that runs the
+  command, and cannot be saved to a folder of your choice.
+- **Leftover temporary folder.** If the command is killed forcibly (for
+  example with `kill -9`) in web mode, its temporary folder may be left
+  behind.
+- **Rootless Docker on Linux.** The container may not be able to write to the
+  temporary folder, so `--web` fails with the image's own error.
 
 ## Quick help
 
@@ -1142,6 +1308,8 @@ For a short summary of the command's options, run:
 ```
 tingle code_check js_complexity --help
 ```
+
+It also lists `--web` and `--port` (see [`--web` and `--port`](#--web-and---port)).
 
 `tingle --help code_check` shows the options of every `code_check`
 subcommand, together with their list. Its `js_complexity` part groups the
