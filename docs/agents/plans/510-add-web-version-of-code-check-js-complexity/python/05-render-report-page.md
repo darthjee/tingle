@@ -1,0 +1,8 @@
+# Render the report page
+
+New module `python/code_check/js_complexity/web_report.py` with `render(parsed, analyzer, display_path, *, jscpd_link)` returning the HTML of `index.html` (standard library only, `html.escape` on every value, inline CSS, no external assets, no JavaScript). Content: title and tool versions; a summary (files per level, thresholds); a table of every analysed file (ignoring `--top`, `--min-level` and `--details`), sorted by FTA score descending like the table, with level label (the `FileAnalyzer` classification of the rounded score), FTA score, cyclomatic complexity, lines, duplicated lines and FTA's assessment; per file a collapsible `<details>` block with its functions (cyclomatic, source lines, `path:line`, sorted by cyclomatic descending) or `(per-function data unavailable)`; files that could not be parsed listed with their message; the parse/jscpd/escomplex warnings; and a link `jscpd-report.html` (relative) to the duplication report only when `jscpd_link` is true, else a line saying duplication detail is not available. Reuse the `Reporter`'s path display and level logic instead of duplicating them (extract a small shared helper if needed, without changing the table output).
+
+## Files to Change
+- `python/code_check/js_complexity/web_report.py` — new renderer.
+- `python/code_check/js_complexity/reporter.py` — only if a helper must be shared; the table output stays identical.
+- `python/tests/code_check/js_complexity/test_web_report.py` — new: levels follow the thresholds, sort order, every file present regardless of the table filters, escaping of `<script>`/`&`/quotes in paths, function names and messages, collapsible functions, missing per-function data, with and without the jscpd link.
