@@ -6,7 +6,8 @@ defaults, validate the options, resolve the target and its mount root, print
 the header, select the files and gate the exit status on `--fail-on`. Each
 check subclasses it and supplies its own values through class attributes
 (`PROG`, `FLAGS`, `CONFIG_SECTION`, `SINGLE_DEFAULTS`, `LIST_KEYS`,
-`THRESHOLD_KEYS`, `DEFAULT_EXCLUDES`, `NO_FILES_MESSAGE`, `error_class`) and
+`THRESHOLD_KEYS`, `DEFAULT_EXCLUDES`, `NO_FILES_MESSAGE`, `error_class`,
+`WEB`) and
 hooks (`validate_config`, `_load_section`, `_select_files`, `_gate_value`,
 `_execute`).
 
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from code_check.config import ConfigError, default_path, load_section
+from code_check.docker_check.constants import Constants
 from code_check.docker_check.errors import DockerCheckError
 from code_check.docker_check.selection import Selection, select_files
 from code_check.excludes import parse_excludes, resolve_excludes
@@ -62,6 +64,9 @@ class DockerCheck:
 
     # The error class raised by the check (a `DockerCheckError` subclass).
     error_class: ClassVar[type[DockerCheckError]] = DockerCheckError
+
+    # True when the check supports `--web`/`--port` (command-line only options).
+    WEB: ClassVar[bool] = False
 
     @staticmethod
     def validate_config(section: Any, path: Path) -> dict:
@@ -142,7 +147,14 @@ class DockerCheck:
         unset). Lists: config then CLI, concatenated and deduplicated.
         `--no-default-excludes` and `--no-gitignore` only turn behaviour off
         and win over the config.
+
+        With `WEB`, the command-line-only `web` and `port` are added: a
+        command-line `--fail-on` is rejected together with `--web`, while a
+        config `fail_on` is dropped in web mode.
         """
+        web = cls.WEB and bool(cli.get("web"))
+        if web and cli.get("fail_on") is not None:
+            raise cls.error_class("--fail-on cannot be used with --web")
         merged = {"path": cli["path"]}
         for key, default in cls.SINGLE_DEFAULTS.items():
             if cli.get(key) is not None:
@@ -157,6 +169,11 @@ class DockerCheck:
             "no_default_excludes", False
         )
         merged["gitignore"] = not cli.get("no_gitignore") and config.get("gitignore", True)
+        if cls.WEB:
+            if web:
+                merged["fail_on"] = None
+            merged["web"] = web
+            merged["port"] = cli.get("port")
         return merged
 
     @classmethod
@@ -164,6 +181,8 @@ class DockerCheck:
         """Reject negative (or NaN) thresholds, a negative `--top`/`--details` and an empty `--image`.
 
         The `--details` check runs only when the check has a `details` option.
+        With `WEB`, also the `--port` rules: it needs `--web` and must be an
+        integer from 1 to 65535; web mode defaults it to 8080.
         """
         for key in cls.THRESHOLD_KEYS:
             value = options[key]
@@ -179,7 +198,23 @@ class DockerCheck:
             raise cls.error_class("--details must be an integer >= 0")
         if options["image"] is not None and not options["image"]:
             raise cls.error_class("--image must not be empty")
+        if cls.WEB:
+            cls._validate_port(options)
         return options
+
+    @classmethod
+    def _validate_port(cls, options: dict) -> None:
+        """Check `--port` against `--web` and apply the default port in web mode."""
+        port = options.get("port")
+        if port is not None:
+            if not options.get("web"):
+                raise cls.error_class("--port needs --web")
+            if not 1 <= port <= Constants.MAX_PORT:
+                raise cls.error_class(
+                    f"--port must be an integer between 1 and {Constants.MAX_PORT}"
+                )
+        elif options.get("web"):
+            options["port"] = Constants.DEFAULT_PORT
 
     @classmethod
     def _resolve_target(cls, path: str) -> tuple[Path, Path]:

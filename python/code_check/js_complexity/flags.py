@@ -13,6 +13,9 @@ JavaScript/TypeScript extension filter (core extensions plus the .vue,
 .svelte and .astro single-file components) is fixed, so there is no `--ext`.
 Their parsing lives in `code_check.excludes` and `docker_check`, never here.
 
+`--web` and `--port` are command-line only: they have no config key. The rules
+between them and `--fail-on` are enforced by the executor.
+
 `--no-config` skips the `js_complexity` section of
 `~/.tingle/code_check/config.json`. The file is read and validated by the
 executor (`js_complexity.config`), which this module never imports.
@@ -75,6 +78,17 @@ FLAGS: list[dict] = [
         "choices": ["warn", "error", "critical"],
         "default": None,
         "help": "Exit with status 2 if any file reaches this level or higher",
+    },
+    {
+        "name": "--web",
+        "action": "store_true",
+        "help": "Serve an HTML report on 127.0.0.1 until Ctrl+C",
+    },
+    {
+        "name": "--port",
+        "type": int,
+        "default": None,
+        "help": f"Port for --web (default: {Constants.DEFAULT_PORT})",
     },
     {
         "name": "--details",

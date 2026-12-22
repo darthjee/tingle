@@ -96,3 +96,9 @@ def resolved_options(**overrides) -> dict:
     options = {"warn": 1, "error": 2, "critical": 3, "top": 0, "image": None}
     options.update(overrides)
     return options
+
+
+class WebCheck(FakeCheck):
+    """The fake check with the command-line-only `--web` and `--port` options."""
+
+    WEB = True

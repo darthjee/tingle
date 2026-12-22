@@ -15,6 +15,9 @@ class Constants:
     # Web mode (`--web`): the port used without `--port`
     DEFAULT_PORT: ClassVar[int] = 8080
 
+    # Highest port `--port` accepts
+    MAX_PORT: ClassVar[int] = 65535
+
     # Web mode: where the report folder is mounted in the container and the
     # argument asking the image for the HTML report
     CONTAINER_REPORT_DIR: ClassVar[str] = "/report"

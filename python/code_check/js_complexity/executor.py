@@ -135,6 +135,7 @@ class CheckJsComplexity(DockerCheck):
     DEFAULT_EXCLUDES = Constants.DEFAULT_EXCLUDES
     NO_FILES_MESSAGE = "No JavaScript/TypeScript files found for analysis."
     error_class = JsComplexityError
+    WEB = True
 
     validate_config = staticmethod(validate)
 
