@@ -50,9 +50,13 @@ def _install(monkeypatch, *results):
     return recorder
 
 
-def _runner(image=IMAGE):
+def _runner(image=IMAGE, report_dir=None):
     return DockerRunner(
-        image, error_class=OtherError, command="tingle code_check other", tool="OtherTool"
+        image,
+        error_class=OtherError,
+        command="tingle code_check other",
+        tool="OtherTool",
+        report_dir=report_dir,
     )
 
 
@@ -175,6 +179,96 @@ def test_run_oserror(monkeypatch, tmp_path):
     assert exc_info.value.message == "could not run docker: no exec"
 
 
+# --- web mode: the report folder ---------------------------------------------------
+
+
+def test_web_run_args_add_the_report_mount_and_html(tmp_path):
+    root = tmp_path / "src"
+    report = tmp_path / "report"
+
+    assert _runner(report_dir=report).run_args(root) == [
+        "docker", "run", "--rm", "-i", "--pull", "never", "--network", "none",
+        "--security-opt", "no-new-privileges",
+        "--user", f"{os.getuid()}:{os.getgid()}",
+        "-v", f"{root}:/src:ro",
+        "-w", "/src",
+        "-v", f"{report}:/report",
+        IMAGE,
+        "--html",
+    ]
+
+
+def test_web_run_rejects_a_report_folder_with_a_colon(monkeypatch, tmp_path):
+    recorder = _install(monkeypatch)
+
+    with pytest.raises(OtherError) as exc_info:
+        _runner(report_dir=Path("/tmp/a:b")).run(tmp_path, ["a.js"])
+
+    assert exc_info.value.message == (
+        "cannot mount /tmp/a:b: Docker volume paths cannot contain ':'; "
+        "set TMPDIR to another folder, then retry"
+    )
+    assert recorder.calls == []
+
+
+REPORT = Path("/var/T/tingle-other-abc123")
+
+LISTING = [
+    "docker", "ps", "--all", "--no-trunc", "--filter", "volume=/report",
+    "--format", "{{.ID}} {{.Mounts}}",
+]
+
+
+def _listed(*lines):
+    stdout = "".join(f"{line}\n" for line in lines).encode()
+    return SimpleNamespace(returncode=0, stdout=stdout, stderr=b"")
+
+
+def test_interrupted_web_run_removes_its_container(monkeypatch, tmp_path):
+    listed = _listed(
+        "other /host_mnt/private/var/T/tingle-other-zzz,/src",
+        "mine /host_mnt/private/var/T/tingle-other-abc123,/src",
+    )
+    recorder = _install(monkeypatch, KeyboardInterrupt(), listed, 0)
+
+    with pytest.raises(KeyboardInterrupt):
+        _runner(report_dir=REPORT).run(tmp_path, ["a.js"])
+
+    assert [args for args, _ in recorder.calls][1:] == [
+        LISTING, ["docker", "rm", "--force", "mine"],
+    ]
+
+
+def test_interrupted_web_run_without_a_container_removes_nothing(monkeypatch, tmp_path):
+    recorder = _install(monkeypatch, KeyboardInterrupt(), _listed())
+
+    with pytest.raises(KeyboardInterrupt):
+        _runner(report_dir=REPORT).run(tmp_path, ["a.js"])
+
+    assert [args for args, _ in recorder.calls][1:] == [LISTING]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [OSError("boom"), subprocess.TimeoutExpired(["docker"], 30)],
+    ids=["oserror", "timeout"],
+)
+def test_interrupt_survives_a_failing_removal(monkeypatch, tmp_path, failure):
+    _install(monkeypatch, KeyboardInterrupt(), failure)
+
+    with pytest.raises(KeyboardInterrupt):
+        _runner(report_dir=REPORT).run(tmp_path, ["a.js"])
+
+
+def test_interrupted_batch_run_calls_docker_no_further(monkeypatch, tmp_path):
+    recorder = _install(monkeypatch, KeyboardInterrupt())
+
+    with pytest.raises(KeyboardInterrupt):
+        _runner().run(tmp_path, ["a.js"])
+
+    assert len(recorder.calls) == 1
+
+
 # --- check_outcome -----------------------------------------------------------------
 
 
@@ -212,6 +306,45 @@ def test_check_outcome_125_without_marker_is_generic(capsys):
         _runner().check_outcome(_proc(125, b"other"), Path("/proj"))
 
     assert exc_info.value.message == f"OtherTool failed in {IMAGE} (exit 125)"
+
+
+def test_check_outcome_report_mount_failure(capsys):
+    stderr = b"docker: Mounts denied: The path /private/var/T/tingle-x is not shared from the host\n"
+    runner = _runner(report_dir=Path("/var/T/tingle-x"))
+
+    with pytest.raises(OtherError) as exc_info:
+        runner.check_outcome(_proc(125, stderr), Path("/r"))
+
+    assert exc_info.value.message == (
+        "Docker could not mount /var/T/tingle-x; set TMPDIR to a folder shared with Docker, "
+        "then retry"
+    )
+    assert capsys.readouterr().err == stderr.decode()
+
+
+def test_check_outcome_source_mount_failure_in_web_mode(capsys):
+    stderr = b"docker: Mounts denied: The path /r is not shared from the host\n"
+    runner = _runner(report_dir=Path("/var/T/tingle-x"))
+
+    with pytest.raises(OtherError) as exc_info:
+        runner.check_outcome(_proc(125, stderr), Path("/r"))
+
+    assert exc_info.value.message.startswith("Docker could not mount /r; on Docker Desktop")
+    assert capsys.readouterr().err == stderr.decode()
+
+
+@pytest.mark.parametrize(
+    ("status", "stderr"),
+    [(1, b"cannot write /var/T/tingle-x: mounts denied\n"), (125, b"bad /var/T/tingle-x\n")],
+    ids=["tool-failure", "no-mount-marker"],
+)
+def test_check_outcome_other_failures_in_web_mode(capsys, status, stderr):
+    runner = _runner(report_dir=Path("/var/T/tingle-x"))
+
+    with pytest.raises(OtherError) as exc_info:
+        runner.check_outcome(_proc(status, stderr), Path("/r"))
+
+    assert exc_info.value.message == f"OtherTool failed in {IMAGE} (exit {status})"
 
 
 # --- decode / write_stderr ---------------------------------------------------------

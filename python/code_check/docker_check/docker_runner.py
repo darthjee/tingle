@@ -5,6 +5,11 @@ when it is missing (`ensure_image`), runs the container with the selected
 files on stdin (`run`) and turns a failed container run into an error
 (`check_outcome`). Every failure raises the caller's `error_class` with the
 user-facing message. Commands are list-form, never through a shell.
+
+With a `report_dir` (web mode) the container also gets that host folder,
+writable, at `/report` and the `--html` argument, a mount failure naming the
+folder is reported for it and Ctrl+C during the run also removes the
+container.
 """
 
 from __future__ import annotations
@@ -40,7 +45,9 @@ class DockerRunner:
     """Run a check's image with Docker.
 
     `command` (the tingle command) and `tool` (the analysed tool's name) fill
-    the tool-specific messages; every failure raises `error_class`.
+    the tool-specific messages; every failure raises `error_class`. `report_dir`
+    is the host folder the HTML report is written to; `None` (the default) runs
+    the batch analysis, without any HTML report.
     """
 
     def __init__(
@@ -50,9 +57,11 @@ class DockerRunner:
         error_class: type[DockerCheckError],
         command: str,
         tool: str,
+        report_dir: Path | None = None,
     ):
         """Store the resolved `image`, the error class and the message parameters."""
         self.image = image
+        self.report_dir = report_dir
         self.error_class = error_class
         self.command = command
         self.tool = tool
@@ -90,7 +99,10 @@ class DockerRunner:
             raise self.error_class(f"could not pull image {self.image}")
 
     def run(self, root: Path, lines: list[str]) -> subprocess.CompletedProcess:
-        """Run the container on `root`, sending `lines` on stdin; capture its output."""
+        """Run the container on `root`, sending `lines` on stdin; capture its output.
+
+        In web mode, Ctrl+C also removes the container.
+        """
         stdin = "".join(f"{line}\n" for line in lines).encode("utf-8")
         try:
             return subprocess.run(  # nosec B603 - fixed binary, list-form args, no shell
@@ -101,10 +113,18 @@ class DockerRunner:
             )
         except OSError as exc:
             raise self.error_class(f"could not run docker: {exc}") from exc
+        except KeyboardInterrupt:
+            self._remove_report_container()
+            raise
 
     def run_args(self, root: Path) -> list[str]:
-        """Return the exact `docker run` argument list for the mount `root`."""
-        return [
+        """Return the exact `docker run` argument list for the mount `root`.
+
+        With a `report_dir`, adds the report mount and `--html`; raises
+        `error_class` when the report folder holds a `:`, which Docker's `-v`
+        cannot express.
+        """
+        args = [
             DOCKER, "run", "--rm", "-i", "--pull", "never", "--network", "none",
             "--security-opt", "no-new-privileges",
             "--user", f"{os.getuid()}:{os.getgid()}",
@@ -112,9 +132,62 @@ class DockerRunner:
             "-w", "/src",
             self.image,
         ]
+        if self.report_dir is None:
+            return args
+        if ":" in str(self.report_dir):
+            raise self.error_class(
+                f"cannot mount {self.report_dir}: Docker volume paths cannot contain ':'; "
+                "set TMPDIR to another folder, then retry"
+            )
+        mount = f"{self.report_dir}:{Constants.CONTAINER_REPORT_DIR}"
+        return [*args[:-1], "-v", mount, args[-1], Constants.HTML_ARGUMENT]
+
+    def _remove_report_container(self) -> None:
+        """Remove the container of an interrupted web run, which outlives its client.
+
+        The argument list gives it no name, so it is the one whose mounts hold
+        the report folder's (unique) name; Docker Desktop prefixes the source
+        path, so the whole path cannot be compared. Docker failures are
+        ignored: Ctrl+C must still end the run cleanly.
+        """
+        if self.report_dir is None:
+            return
+        listing = [
+            DOCKER, "ps", "--all", "--no-trunc",
+            "--filter", f"volume={Constants.CONTAINER_REPORT_DIR}",
+            "--format", "{{.ID}} {{.Mounts}}",
+        ]
+        try:
+            found = subprocess.run(  # nosec B603 - fixed binary, list-form args, no shell
+                listing,
+                capture_output=True,
+                timeout=Constants.DOCKER_INFO_TIMEOUT,
+                check=False,
+            )
+            containers = [
+                line.split(" ", 1)[0]
+                for line in decode(found.stdout).splitlines()
+                if self.report_dir.name in line
+            ]
+            if containers:
+                subprocess.run(  # nosec B603 - fixed binary, list-form args, no shell
+                    [DOCKER, "rm", "--force", *containers],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=Constants.DOCKER_INFO_TIMEOUT,
+                    check=False,
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def check_outcome(self, proc: subprocess.CompletedProcess, root: Path) -> None:
-        """Raise for a non-zero container status, after passing its stderr through."""
+        """Raise for a failed run, naming the report folder when Docker could not mount it."""
+        if self._report_mount_failed(proc):
+            write_stderr(proc)
+            raise self.error_class(
+                f"Docker could not mount {self.report_dir}; set TMPDIR to a folder "
+                "shared with Docker, then retry"
+            )
         status = proc.returncode
         if status == 0:
             return
@@ -126,6 +199,15 @@ class DockerRunner:
                 "folder) under Settings > Resources > File sharing, then retry"
             )
         raise self.error_class(f"{self.tool} failed in {self.image} (exit {status})")
+
+    def _report_mount_failed(self, proc: subprocess.CompletedProcess) -> bool:
+        """Return True for a Docker mount failure whose stderr names the report folder."""
+        if self.report_dir is None or proc.returncode != 125:
+            return False
+        stderr = decode(proc.stderr).lower()
+        return str(self.report_dir).lower() in stderr and any(
+            marker in stderr for marker in Constants.MOUNT_ERROR_MARKERS
+        )
 
     @staticmethod
     def _quiet_ok(args: list[str]) -> bool:
