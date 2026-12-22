@@ -101,3 +101,7 @@ def test_reaches_ok_is_always_true(lines):
     analyzer = FileAnalyzer(warn=300, error=500, critical=1000)
 
     assert analyzer.reaches(lines, "ok") is True
+
+
+def test_thresholds_are_exposed():
+    assert FileAnalyzer(warn=300, error=500, critical=1000).thresholds == (300, 500, 1000)
