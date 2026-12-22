@@ -36,7 +36,7 @@ class Constants:
 
     # Web mode (`--web`): the port used without `--port` and the only address bound
     DEFAULT_PORT: ClassVar[int] = 8080
-    LOOPBACK_HOST: ClassVar[str] = "127.0.0.1"
+    LOOPBACK_HOST: ClassVar[str] = DockerCheckConstants.LOOPBACK_HOST
 
     # Web mode: where the report folder is mounted, the argument asking the image
     # for the HTML report and RubyCritic's entry page (it writes no index.html)

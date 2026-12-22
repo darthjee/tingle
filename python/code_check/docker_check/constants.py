@@ -9,6 +9,9 @@ from typing import ClassVar
 class Constants:
     """Immutable configuration: Docker timeouts, mount-error markers and the version file."""
 
+    # The only address the report server binds (web mode)
+    LOOPBACK_HOST: ClassVar[str] = "127.0.0.1"
+
     # Seconds to wait for `docker info`
     DOCKER_INFO_TIMEOUT: ClassVar[int] = 30
 

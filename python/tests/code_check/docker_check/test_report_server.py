@@ -1,4 +1,4 @@
-"""Tests for code_check.rubycritic.report_server over a real loopback socket."""
+"""Tests for code_check.docker_check.report_server over a real loopback socket."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from code_check.rubycritic import report_server
-from code_check.rubycritic.errors import RubycriticError
-from code_check.rubycritic.report_server import ReportServer, allowed_host
+from code_check.docker_check import report_server
+from code_check.docker_check.errors import DockerCheckError
+from code_check.docker_check.report_server import ReportServer, allowed_host
 
+ENTRY = "overview.html"
 PAGE = b"<html>overview</html>"
 STYLE = b"body { color: red; }"
 
@@ -31,7 +32,7 @@ def make_report(root):
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     """Serve a report folder on a free port in a thread, shared by the request tests."""
-    report = ReportServer(0)
+    report = ReportServer(0, DockerCheckError, ENTRY)
     folder = make_report(tmp_path_factory.mktemp("served"))
     thread = threading.Thread(target=report.serve, args=(folder,), daemon=True)
     thread.start()
@@ -141,7 +142,7 @@ def test_requests_print_nothing(server, capsys):
     ("error", "printed"), [(BrokenPipeError(), False), (ValueError("boom"), True)]
 )
 def test_only_unexpected_errors_print_a_traceback(capsys, error, printed):
-    report = ReportServer(0)
+    report = ReportServer(0, DockerCheckError, ENTRY)
     try:
         try:
             raise error
@@ -159,8 +160,8 @@ def test_busy_port():
         busy.listen()
         port = busy.getsockname()[1]
 
-        with pytest.raises(RubycriticError) as exc_info:
-            ReportServer(port)
+        with pytest.raises(DockerCheckError) as exc_info:
+            ReportServer(port, DockerCheckError, ENTRY)
 
     assert exc_info.value.message == (
         f"port {port} is already in use on 127.0.0.1; pick another with --port"
@@ -168,10 +169,10 @@ def test_busy_port():
 
 
 def test_a_second_server_cannot_share_the_port():
-    first = ReportServer(0)
+    first = ReportServer(0, DockerCheckError, ENTRY)
     try:
-        with pytest.raises(RubycriticError, match="is already in use"):
-            ReportServer(urlsplit(first.url).port)
+        with pytest.raises(DockerCheckError, match="is already in use"):
+            ReportServer(urlsplit(first.url).port, DockerCheckError, ENTRY)
     finally:
         first.close()
 
@@ -182,8 +183,8 @@ def test_other_bind_errors_carry_the_reason(monkeypatch):
 
     monkeypatch.setattr(report_server, "_Server", refuse)
 
-    with pytest.raises(RubycriticError) as exc_info:
-        ReportServer(80)
+    with pytest.raises(DockerCheckError) as exc_info:
+        ReportServer(80, DockerCheckError, ENTRY)
 
     assert exc_info.value.message == (
         "cannot serve the report on 127.0.0.1:80: Permission denied"
@@ -191,17 +192,17 @@ def test_other_bind_errors_carry_the_reason(monkeypatch):
 
 
 def test_close_before_serving_and_twice_releases_the_port():
-    report = ReportServer(0)
+    report = ReportServer(0, DockerCheckError, ENTRY)
     port = urlsplit(report.url).port
 
     report.close()
     report.close()
 
-    ReportServer(port).close()
+    ReportServer(port, DockerCheckError, ENTRY).close()
 
 
 def test_close_after_an_interrupted_serve_does_not_hang(monkeypatch, tmp_path):
-    report = ReportServer(0)
+    report = ReportServer(0, DockerCheckError, ENTRY)
 
     def interrupt():
         raise KeyboardInterrupt
@@ -215,3 +216,17 @@ def test_close_after_an_interrupted_serve_does_not_hang(monkeypatch, tmp_path):
 
 def test_allowed_host_ignores_surrounding_space():
     assert allowed_host(" localhost:8080 ") is True
+
+
+def test_the_entry_page_is_the_one_given(tmp_path):
+    report = ReportServer(0, DockerCheckError, "index.html")
+    (tmp_path / "index.html").write_bytes(b"<html>index</html>")
+    thread = threading.Thread(target=report.serve, args=(tmp_path,), daemon=True)
+    thread.start()
+    try:
+        status, headers, _body = request(report, "/")
+    finally:
+        report.close()
+        thread.join(timeout=5)
+
+    assert (status, headers["Location"]) == (302, "/index.html")
