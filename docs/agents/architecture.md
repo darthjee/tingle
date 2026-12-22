@@ -199,12 +199,28 @@ image repository and an error subclass:
 
 - `constants.py` — `Constants.DOCKER_INFO_TIMEOUT` (`30`),
   `MOUNT_ERROR_MARKERS` and `VERSION_FILE` (`shell/linux/VERSION`, located
-  relative to the module path, not the working directory).
+  relative to the module path, not the working directory), plus the web-mode
+  values shared by the checks that have `--web`: `LOOPBACK_HOST`
+  (`127.0.0.1`), `CONTAINER_REPORT_DIR` (`/report`), `HTML_ARGUMENT`
+  (`--html`) and `DEFAULT_PORT` (`8080`).
 - `errors.py` — `DockerCheckError(message)`, the base user-facing error
   (stores `.message`); each check subclasses it.
-- `docker_runner.py` — `DockerRunner(image, *, error_class, command, tool)`:
-  `preflight`, `ensure_image`, `run`, `run_args` and `check_outcome`, plus
-  the `DOCKER`, `decode` and `write_stderr` helpers.
+- `docker_runner.py` — `DockerRunner(image, *, error_class, command, tool,
+  report_dir=None)`: `preflight`, `ensure_image`, `run`, `run_args` and
+  `check_outcome`, plus the `DOCKER`, `decode` and `write_stderr` helpers.
+  Without `report_dir` (batch mode) it adds nothing. With it (web mode),
+  `run_args` mounts that folder, writable, at `/report` before the image and
+  appends `--html` after it (a folder whose path holds `:` is refused), and
+  `check_outcome` reports a mount failure that names the folder, suggesting
+  `TMPDIR`; the container is also removed by name when a run is interrupted.
+- `report_server.py` — `ReportServer(port, error_class, entry_page)`, the
+  web mode's HTTP server, built on the standard library's `http.server`: it
+  binds `127.0.0.1:<port>` when created (a busy port fails, with the check's
+  error, before any Docker call), then `serve`s one folder until interrupted,
+  and `close` is safe to repeat. `/` redirects to `entry_page`, directory
+  listings are refused, no request logs are printed, and a request whose
+  `Host` header is missing or is not `127.0.0.1` or `localhost` gets `403`
+  (against DNS rebinding, since the report holds source code).
 - `image.py` — `resolve_image(cli_image, repo, version_file, *,
   error_class)`: `--image` when given, else `<repo>:<version>`.
 - `selection.py` — `Selection` (the mount root, the paths sent on stdin and
@@ -273,8 +289,10 @@ reference for the full rules):
   inside a container itself.
 
 `python/code_check/rubycritic/` follows the same layout, built on
-`docker_check`, and adds a report server for its web mode (`--web`). Web mode
-is local to this package: `docker_check` is not involved and does not change.
+`docker_check`, and has a web mode (`--web`, #505). Since #510 the report
+server and the runner's report-folder logic live in `docker_check` (shared
+with `js_complexity`), and the rubycritic modules below are thin bindings of
+them; its behaviour and messages are unchanged.
 
 - `executor.py` — `CheckRubycritic(DockerCheck)`
   (`PROG = "tingle code_check rubycritic"`), with `_parse_output` (and its
@@ -291,10 +309,10 @@ is local to this package: `docker_check` is not involved and does not change.
   closed and the folder deleted on every way out.
 - `constants.py` — thresholds, default details, default excludes,
   `EXTENSIONS` (`.rb`), the image repository (`darthjee/tingle_rubycritic`)
-  and the smell types that are not counted, plus the web-mode values (default
-  port, loopback host, container report folder, `--html` argument and entry
-  page). It keeps `VERSION_FILE`, `DOCKER_INFO_TIMEOUT` and
-  `MOUNT_ERROR_MARKERS`, assigned from `docker_check`.
+  and the smell types that are not counted, plus the rubycritic entry page
+  (`overview.html`). It keeps `VERSION_FILE`, `DOCKER_INFO_TIMEOUT`,
+  `MOUNT_ERROR_MARKERS` and the web-mode values (default port, loopback host,
+  container report folder, `--html` argument), assigned from `docker_check`.
 - `errors.py` — `RubycriticError(DockerCheckError)`, the user-facing error.
 - `config.py` — the `rubycritic` config section schema and `validate`.
 - `flags.py` — the import-light `FLAGS` list (shared by the parser and
@@ -307,27 +325,19 @@ is local to this package: `docker_check` is not involved and does not change.
   excludes=None, ignore=None, include=None, gitignore=True)` binds the `.rb`
   extension and the default excludes; it re-exports `Selection`,
   `unsendable_reason` and `build_selection`.
-- `docker_runner.py` — a `DockerRunner(image, report_dir=None)` subclass that
-  binds `RubycriticError`, `"tingle code_check rubycritic"` and
-  `"RubyCritic"`; it re-exports `decode` and `write_stderr`. Without
-  `report_dir` it adds nothing to the shared runner. With it (web mode),
-  `run_args` mounts that folder at `/report` and appends `--html` (a folder
-  whose path holds `:` is refused), and `check_outcome` reports a mount failure
-  that names the folder, suggesting `TMPDIR`. See
-  [the image contract](tingle-rubycritic-image.md#contract).
+- `docker_runner.py` — thin wrapper: a `DockerRunner(image, report_dir=None)`
+  subclass of the shared runner that binds `RubycriticError`,
+  `"tingle code_check rubycritic"` and `"RubyCritic"`; it re-exports `decode`
+  and `write_stderr`. The report-folder handling (`report_dir`) is the shared
+  one. See [the image contract](tingle-rubycritic-image.md#contract).
 - `output_parser.py` — checks the container's JSON and maps its paths back to
   the sent lines (`OutputFormatError` on a contract break). It returns
   `html_report` as `True`, `False` or `None` (key absent). The JSON shape is
   pinned in
   [tingle-rubycritic-image.md](tingle-rubycritic-image.md#rubycritic-json-contract).
-- `report_server.py` — `ReportServer`, the web mode's HTTP server, built on
-  the standard library's `http.server`: it binds `127.0.0.1:<port>` when
-  created (a busy port fails before any Docker call), then `serve`s one folder
-  until interrupted, and `close` is safe to repeat. `/` redirects to
-  `/overview.html`, directory listings are refused, no request logs are
-  printed, and a request whose `Host` header is missing or is not `127.0.0.1`
-  or `localhost` gets `403` (against DNS rebinding, since the report holds
-  source code).
+- `report_server.py` — thin binding of the shared `ReportServer`:
+  `ReportServer(port)` passes `RubycriticError` and the entry page, so `/`
+  redirects to `/overview.html`. Importing it from here keeps working.
 - `reporter.py` — the header, table, summary and `Score:` line, plus its
   display filtering.
 
@@ -344,7 +354,8 @@ is local to this package: `docker_check` is not involved and does not change.
   `_print_warnings` (refused lines, unparsable files, then one warning per
   path-less `jscpd` or `escomplex` warning; per-file `escomplex` warnings are
   not printed) and `_execute`. `run` comes from `DockerCheck`, which catches
-  `JsComplexityError` in one place, printing it and exiting 1.
+  `JsComplexityError` in one place, printing it and exiting 1. The web mode
+  (`--web`, #510) is described under [Web mode](#web-mode---web) below.
 - `constants.py` — thresholds (`50`/`60`/`75`, applied to the rounded FTA
   score), `DEFAULT_DETAILS` (`5`, for `--details` without N), the default
   excludes (`file_size`'s list plus `.turbo`, `.svelte-kit`, `.output`,
@@ -355,7 +366,11 @@ is local to this package: `docker_check` is not involved and does not change.
   rule), `DECLARATION_SUFFIXES` (`.d.ts`, `.d.mts`, `.d.cts`),
   `MINIFIED_SUFFIXES` (`.min.js`, `.min.mjs`, `.min.cjs`), the image
   repository (`darthjee/tingle_js_complexity`) and `VERSION_FILE`, assigned
-  from `docker_check`.
+  from `docker_check`, plus the web-mode values: the report folder prefix
+  (`REPORT_DIR_PREFIX`, `tingle-js-complexity-`), the entry page
+  (`ENTRY_PAGE`, `index.html`) and the name of jscpd's report
+  (`jscpd-report.html`); the default port, loopback host, container report
+  folder and `--html` argument come from `docker_check`.
 - `errors.py` — `JsComplexityError(DockerCheckError)`, the user-facing error.
 - `config.py` — the `js_complexity` config section schema and `validate`
   (keys `warn`, `error`, `critical`, `top`, `exclude`, `ignore`, `include`,
@@ -367,9 +382,11 @@ is local to this package: `docker_check` is not involved and does not change.
   binds the js_complexity repository, `Constants.VERSION_FILE` and
   `JsComplexityError`. The default image is
   `darthjee/tingle_js_complexity:<version>`.
-- `docker_runner.py` — thin wrapper: a `DockerRunner(image)` subclass that
-  binds `JsComplexityError`, `"tingle code_check js_complexity"` and
-  `"FTA"`; it re-exports `decode` and `write_stderr`.
+- `docker_runner.py` — thin wrapper: a `DockerRunner(image, report_dir=None)`
+  subclass of the shared runner that binds `JsComplexityError`,
+  `"tingle code_check js_complexity"` and `"FTA"`; it re-exports `decode` and
+  `write_stderr`. `report_dir` (web mode) is the shared report-folder
+  handling.
 - `selection.py` — thin wrapper: `select_files(target, root, *,
   excludes=None, ignore=None, include=None, gitignore=False,
   skip_minified=True)` binds the extensions (`EXTENSIONS` plus
@@ -388,6 +405,55 @@ is local to this package: `docker_check` is not involved and does not change.
   the `--details` function lines (or the `(per-function data unavailable)`
   note), the summary and the `FTA score:` line, plus its display filtering.
   The header comes from `DockerCheck`.
+- `web_report.py` — `render(parsed, analyzer, display_path, *, jscpd_link)`,
+  the HTML of the web mode's entry page (see below).
+
+#### Web mode (`--web`)
+
+`tingle code_check js_complexity <path> --web [--port N]` (#510) prints the
+table as usual, then serves an HTML report on `http://127.0.0.1:<port>/` until
+`Ctrl+C`, as rubycritic does. The user-visible rules are in the guide
+[`../guides/code_check/js_complexity.md`](../guides/code_check/js_complexity.md).
+
+- **Options**: `--web` (flag) and `--port N` (integer 1 to 65535, default
+  8080, needs `--web`) come from the command line only; neither has a config
+  key. `--fail-on` with `--web` is an error and a config `fail_on` is ignored
+  in web mode. `flags.py` lists both, so shell completion follows.
+- **Shared code**: the report server and the report-folder handling of the
+  runner are the `docker_check` ones (`report_server.py`, `docker_runner.py`),
+  the same code rubycritic uses; only the entry page and the error class
+  differ. `DockerCheck` owns the shared web-option handling in `_merge` and
+  `_validate`.
+- **Flow** (`_execute_web`): bind the server first (a busy port fails before
+  any Docker call), create the temporary report folder
+  (`tingle-js-complexity-*`), run the container once with
+  `DockerRunner(image, report_dir=...)` (`-v <tmp>:/report` and `--html`, see
+  [the image contract](tingle-js-complexity-image.md#contract)), parse the
+  output, print the warnings and the table, write `index.html` with
+  `web_report.render` next to the image's `jscpd-report.html`, check the page
+  reached the host (a Docker Desktop folder that is not shared fails with a
+  message that suggests `TMPDIR`), print `Web: <url>` and serve. The server is
+  closed and the folder deleted on every way out.
+- **`html_report`**: `output_parser.py` returns the optional key as `True`,
+  `False` or `None` (absent). `None` fails the run with `the output from
+  <image> has no HTML report; --web needs a newer tingle_js_complexity image`.
+  `True` makes `index.html` link, with a relative link, to
+  `jscpd-report.html`; `False` (no file staged, jscpd failed or the name
+  rewrite failed) renders the page without the link and with a line saying the
+  duplication detail is not available. The key is pinned in
+  [tingle-js-complexity-image.md](tingle-js-complexity-image.md#html-report---html).
+- **`web_report.py`**: the page is rendered on the host from the parsed JSON
+  (standard library only, inline CSS, no JavaScript), so the level labels
+  follow the user's thresholds. It lists every analysed file regardless of
+  `--top`, `--min-level` and `--details`, sorted by FTA score descending, with
+  level, score, cyclomatic complexity, lines, duplicated lines and FTA's
+  assessment; per file a collapsible block with its functions (or
+  `(per-function data unavailable)`); the files that could not be parsed; the
+  warnings; and the jscpd link. Every value taken from the analysed code
+  (paths, function names, messages) is HTML-escaped.
+- **Exit codes in web mode**: `0` after `Ctrl+C` and when nothing is served
+  (no file selected, or no file could be parsed, so there is no report), `1`
+  on errors (including the old image), never `2`.
 
 `python/code_check/php_complexity/` follows the `js_complexity` layout,
 built on `docker_check` (unchanged). Its user-visible behaviour is
