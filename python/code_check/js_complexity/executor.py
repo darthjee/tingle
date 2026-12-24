@@ -11,6 +11,16 @@ a parse error or a jscpd failure). It never sets a level and never changes
 the exit code. When jscpd fails, a warning is printed and the run goes on.
 The host needs Docker, not Node.js.
 
+With `--web`, the container also writes jscpd's HTML report into a temporary
+folder; after the table, an HTML report page rendered on the host (every
+analysed file with its level, FTA score, cyclomatic complexity, lines,
+duplicated lines and functions, plus a link to jscpd's report) is served on
+`http://127.0.0.1:<port>/` (`--port`, default 8080) until Ctrl+C, then the
+folder is deleted. `--fail-on` cannot be given with `--web` (a config
+`fail_on` is ignored), `--port` needs `--web`, and neither has a config key.
+`--min-level`, `--top` and `--details` apply to the table only. The image must
+support `--html`.
+
 `--details [N]` lists, under each shown file row, its N most complex
 functions (from typhonjs-escomplex), sorted by cyclomatic complexity
 (highest first), with their source lines of code and `path:line`.
@@ -50,7 +60,9 @@ Example config:
 Exit status: 0 on success (also when no file is selected), 1 on errors (bad
 option, invalid config, path missing or unreadable, Docker missing or failing, image pull
 failure, container failure, unparsable output) and 2 when `--fail-on` is set
-and any file reaches that level.
+and any file reaches that level. With `--web` it is 0 after Ctrl+C, when no
+file is selected or none can be parsed, 1 on errors (also a busy port, an image
+too old or a report that did not reach the host) and never 2.
 
 Dependencies: standard library only; Docker on the host at run time.
 
@@ -72,18 +84,22 @@ Examples
     tingle code_check js_complexity ./src --include 'src/**'
     tingle code_check js_complexity ./src --no-gitignore
     tingle code_check js_complexity . --no-config
+    tingle code_check js_complexity ./src --web
+    tingle code_check js_complexity ./src --web --port 9000
 
 """
 
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from code_check.config import load_section
 from code_check.docker_check.executor import DockerCheck
+from code_check.docker_check.report_server import ReportServer
 from code_check.file_size.file_analyzer import FileAnalyzer
 from code_check.js_complexity.config import validate
 from code_check.js_complexity.constants import Constants
@@ -99,6 +115,7 @@ from code_check.js_complexity.output_parser import (
 )
 from code_check.js_complexity.reporter import Reporter
 from code_check.js_complexity.selection import Selection, select_files
+from code_check.js_complexity.web_report import render
 from code_check.palette import Palette
 
 # Program name shown in the help usage line.
@@ -121,6 +138,12 @@ SINGLE_DEFAULTS: dict = {
 
 # Threshold options validated as numbers >= 0.
 THRESHOLD_KEYS = ("warn", "error", "critical")
+
+# Name prefix of the temporary folder the HTML report is written to.
+REPORT_DIR_PREFIX = "tingle-js-complexity-"
+
+# Printed (then exit 0) in web mode when no file could be parsed.
+NO_REPORT_MESSAGE = "No HTML report to serve: no file could be parsed."
 
 
 class CheckJsComplexity(DockerCheck):
@@ -201,6 +224,30 @@ class CheckJsComplexity(DockerCheck):
                     f"{warning['message']}"
                 )
 
+    @staticmethod
+    def _prepare(runner: DockerRunner) -> None:
+        """Check that Docker is usable and that the image is there."""
+        runner.preflight()
+        runner.ensure_image()
+
+    def _analyse(
+        self, runner: DockerRunner, root: Path, lines: list[str], image: str
+    ) -> ParsedOutput:
+        """Run the container on the selected `lines` and return its checked output."""
+        proc = runner.run(root, lines)
+        runner.check_outcome(proc, root)
+        return self._parse_output(proc, lines, image)
+
+    def _report(
+        self, parsed: ParsedOutput, options: dict, target: Path, root: Path, image: str, out: Palette
+    ) -> tuple[FileAnalyzer, Reporter]:
+        """Print the warnings and the table; return the analyzer and the reporter used."""
+        analyzer = FileAnalyzer(options["warn"], options["error"], options["critical"])
+        reporter = Reporter(analyzer, target, root, out)
+        self._print_warnings(parsed, reporter, image)
+        reporter.report(parsed, options["min_level"], options["top"], options["details"])
+        return analyzer, reporter
+
     def _execute(self, options: dict, config_file: Path | None = None) -> int:
         """Run the whole analysis for validated `options`; return the exit status.
 
@@ -211,18 +258,83 @@ class CheckJsComplexity(DockerCheck):
         out = Palette(sys.stdout)
         self._print_header(out, target, options, image, config_file)
         selection = self._select(out, target, root, options)
+        if options["web"]:
+            self._execute_web(options, target, selection, image, out)
+            return 0
 
         runner = DockerRunner(image)
-        runner.preflight()
-        runner.ensure_image()
-        proc = runner.run(root, selection.lines)
-        runner.check_outcome(proc, root)
-        parsed = self._parse_output(proc, selection.lines, image)
-
-        analyzer = FileAnalyzer(options["warn"], options["error"], options["critical"])
-        reporter = Reporter(analyzer, target, root, out)
-        self._print_warnings(parsed, reporter, image)
-        reporter.report(parsed, options["min_level"], options["top"], options["details"])
+        self._prepare(runner)
+        parsed = self._analyse(runner, root, selection.lines, image)
+        analyzer, _reporter = self._report(parsed, options, target, root, image, out)
         # The gate uses every level row (never PARSE files), not only the displayed ones.
         failed = self._gate_failed(analyzer, parsed.results.values(), options["fail_on"])
         return 2 if failed else 0
+
+    def _execute_web(
+        self, options: dict, target: Path, selection: Selection, image: str, out: Palette
+    ) -> None:
+        """Analyse once, print the table and serve the HTML report until Ctrl+C.
+
+        The port is bound before any Docker call. The server is closed and the
+        report folder deleted on every way out; Ctrl+C is a normal end.
+        """
+        root = selection.root
+        server = None
+        try:
+            server = ReportServer(options["port"], JsComplexityError, Constants.ENTRY_PAGE)
+            self._prepare(DockerRunner(image))
+            with tempfile.TemporaryDirectory(
+                prefix=REPORT_DIR_PREFIX, ignore_cleanup_errors=True
+            ) as folder:
+                report_dir = Path(folder)
+                runner = DockerRunner(image, report_dir=report_dir)
+                parsed = self._analyse(runner, root, selection.lines, image)
+                if parsed.html_report is None:
+                    raise JsComplexityError(
+                        f"the output from {image} has no HTML report; "
+                        "--web needs a newer tingle_js_complexity image"
+                    )
+                analyzer, reporter = self._report(parsed, options, target, root, image, out)
+                self._serve(server, parsed, analyzer, reporter, report_dir, out)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if server is not None:
+                server.close()
+
+    @staticmethod
+    def _write_page(
+        parsed: ParsedOutput, analyzer: FileAnalyzer, reporter: Reporter, report_dir: Path
+    ) -> None:
+        """Write `index.html` into `report_dir`, linking jscpd's report when the image wrote it."""
+        html = render(
+            parsed, analyzer, reporter.display_path, jscpd_link=bool(parsed.html_report)
+        )
+        try:
+            (report_dir / Constants.ENTRY_PAGE).write_text(html, encoding="utf-8")
+        except OSError as exc:
+            raise JsComplexityError(f"could not write the HTML report page: {exc}") from exc
+
+    def _serve(
+        self,
+        server: ReportServer,
+        parsed: ParsedOutput,
+        analyzer: FileAnalyzer,
+        reporter: Reporter,
+        report_dir: Path,
+        out: Palette,
+    ) -> None:
+        """Write the page, print the URL and serve `report_dir`, unless no file was parsed."""
+        if not parsed.results:
+            print(f"{out.YELLOW}{NO_REPORT_MESSAGE}{out.RESET}")
+            return
+        if parsed.html_report and not (report_dir / Constants.JSCPD_REPORT).is_file():
+            raise JsComplexityError(
+                f"the HTML report did not reach {report_dir}; Docker may not share this "
+                "folder with the host: set TMPDIR to a shared folder, then retry"
+            )
+        self._write_page(parsed, analyzer, reporter, report_dir)
+        print(f"{out.BOLD}Web:{out.RESET} {server.url}")
+        # The command blocks from here on: buffered output would not appear.
+        sys.stdout.flush()
+        server.serve(report_dir)
