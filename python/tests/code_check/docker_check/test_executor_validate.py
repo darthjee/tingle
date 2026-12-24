@@ -10,6 +10,7 @@ from tests.code_check.docker_check.fake_check import (
     DetailsCheck,
     FakeCheck,
     FakeError,
+    WebCheck,
     resolved_options,
 )
 
@@ -47,6 +48,45 @@ def test_validate_checks_details_with_details_option():
         DetailsCheck._validate(resolved_options(details=-1))
 
     assert exc_info.value.message == "--details must be an integer >= 0"
+
+
+# --- web options ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"port": 8080}, "--port needs --web"),
+        ({"port": 0}, "--port needs --web"),
+        ({"web": False, "port": 9000}, "--port needs --web"),
+        ({"web": True, "port": 0}, "--port must be an integer between 1 and 65535"),
+        ({"web": True, "port": -1}, "--port must be an integer between 1 and 65535"),
+        ({"web": True, "port": 65536}, "--port must be an integer between 1 and 65535"),
+    ],
+)
+def test_validate_rejects_a_bad_port(overrides, message):
+    with pytest.raises(FakeError) as exc_info:
+        WebCheck._validate(resolved_options(**overrides))
+
+    assert exc_info.value.message == message
+
+
+@pytest.mark.parametrize("port", [1, 8080, 65535])
+def test_validate_accepts_a_port_in_range(port):
+    options = WebCheck._validate(resolved_options(web=True, port=port))
+
+    assert options["port"] == port
+
+
+def test_validate_defaults_the_port_in_web_mode_only():
+    assert WebCheck._validate(resolved_options(web=True, port=None))["port"] == 8080
+    assert WebCheck._validate(resolved_options(web=False, port=None))["port"] is None
+
+
+def test_validate_ignores_the_port_without_web_support():
+    options = resolved_options(port=8080)
+
+    assert FakeCheck._validate(options) is options
 
 
 # --- resolve_target ----------------------------------------------------------------

@@ -7,7 +7,21 @@ from typing import ClassVar
 
 
 class Constants:
-    """Immutable configuration: Docker timeouts, mount-error markers and the version file."""
+    """Immutable configuration: web mode, Docker timeouts, mount markers and the version file."""
+
+    # The only address the report server binds (web mode)
+    LOOPBACK_HOST: ClassVar[str] = "127.0.0.1"
+
+    # Web mode (`--web`): the port used without `--port`
+    DEFAULT_PORT: ClassVar[int] = 8080
+
+    # Highest port `--port` accepts
+    MAX_PORT: ClassVar[int] = 65535
+
+    # Web mode: where the report folder is mounted in the container and the
+    # argument asking the image for the HTML report
+    CONTAINER_REPORT_DIR: ClassVar[str] = "/report"
+    HTML_ARGUMENT: ClassVar[str] = "--html"
 
     # Seconds to wait for `docker info`
     DOCKER_INFO_TIMEOUT: ClassVar[int] = 30

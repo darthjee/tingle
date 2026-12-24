@@ -47,3 +47,11 @@ class Constants:
 
     # Runtime source of truth for the tingle version (from the repo root)
     VERSION_FILE: ClassVar[Path] = DockerCheckConstants.VERSION_FILE
+
+    # Web mode (`--web`): the port used without `--port`
+    DEFAULT_PORT: ClassVar[int] = DockerCheckConstants.DEFAULT_PORT
+
+    # Web mode: the page the host writes into the report folder (and `/` redirects
+    # to) and the jscpd HTML report the image writes next to it
+    ENTRY_PAGE: ClassVar[str] = "index.html"
+    JSCPD_REPORT: ClassVar[str] = "jscpd-report.html"

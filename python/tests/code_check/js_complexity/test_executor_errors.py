@@ -71,6 +71,12 @@ def test_argparse_usage_errors_exit_one(capsys, args):
         (["--top", "-1"], "Error: --top must be an integer >= 0"),
         (["--details", "-1"], "Error: --details must be an integer >= 0"),
         (["--image", ""], "Error: --image must not be empty"),
+        (["--port", "8080"], "Error: --port needs --web"),
+        (["--port", "0"], "Error: --port needs --web"),
+        (["--web", "--port", "0"], "Error: --port must be an integer between 1 and 65535"),
+        (["--web", "--port", "-1"], "Error: --port must be an integer between 1 and 65535"),
+        (["--web", "--port", "65536"], "Error: --port must be an integer between 1 and 65535"),
+        (["--web", "--fail-on", "warn"], "Error: --fail-on cannot be used with --web"),
     ],
 )
 def test_validation_errors_exit_one(tmp_path, capsys, args, message):

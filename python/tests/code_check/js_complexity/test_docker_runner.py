@@ -109,3 +109,54 @@ def test_success_writes_nothing(capsys):
 def test_reexported_helpers():
     assert decode(b"a\xffb") == "a�b"
     assert callable(write_stderr)
+
+
+# --- web mode ----------------------------------------------------------------------
+
+
+def test_report_dir_defaults_to_none():
+    assert DockerRunner(IMAGE).report_dir is None
+
+
+def test_web_run_args_add_the_report_mount_and_html(tmp_path):
+    root = tmp_path / "src"
+    report = tmp_path / "report"
+
+    assert DockerRunner(IMAGE, report_dir=report).run_args(root) == [
+        "docker", "run", "--rm", "-i", "--pull", "never", "--network", "none",
+        "--security-opt", "no-new-privileges",
+        "--user", f"{os.getuid()}:{os.getgid()}",
+        "-v", f"{root}:/src:ro",
+        "-w", "/src",
+        "-v", f"{report}:/report",
+        IMAGE,
+        "--html",
+    ]
+
+
+def test_web_run_rejects_a_report_folder_with_a_colon(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(docker_runner.subprocess, "run", lambda *a, **k: calls.append(a))
+
+    with pytest.raises(JsComplexityError) as exc_info:
+        DockerRunner(IMAGE, report_dir=Path("/tmp/a:b")).run(tmp_path, ["a.js"])
+
+    assert exc_info.value.message == (
+        "cannot mount /tmp/a:b: Docker volume paths cannot contain ':'; "
+        "set TMPDIR to another folder, then retry"
+    )
+    assert calls == []
+
+
+def test_report_mount_failure_names_the_folder(capsys):
+    stderr = b"docker: Mounts denied: The path /private/var/T/tingle-x is not shared from the host\n"
+    runner = DockerRunner(IMAGE, report_dir=Path("/var/T/tingle-x"))
+
+    with pytest.raises(JsComplexityError) as exc_info:
+        runner.check_outcome(_proc(125, stderr), Path("/r"))
+
+    assert exc_info.value.message == (
+        "Docker could not mount /var/T/tingle-x; set TMPDIR to a folder shared with Docker, "
+        "then retry"
+    )
+    assert capsys.readouterr().err == stderr.decode()

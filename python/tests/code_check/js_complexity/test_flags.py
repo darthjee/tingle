@@ -16,7 +16,7 @@ def _flag(name):
 def test_flag_names_in_order():
     assert [f["name"] for f in FLAGS] == [
         "path", "--warn", "--error", "--critical", "--top",
-        "--min-level", "--fail-on", "--details", "--image",
+        "--min-level", "--fail-on", "--web", "--port", "--details", "--image",
         "--exclude", "--no-default-excludes", "--no-gitignore", "--ignore", "--include",
         "--no-config",
     ]
@@ -33,6 +33,8 @@ def test_single_value_flags_default_to_none():
         "top": None,
         "min_level": None,
         "fail_on": None,
+        "web": False,
+        "port": None,
         "details": None,
         "image": None,
         "exclude": None,
@@ -80,6 +82,8 @@ def test_choices():
         ("--top", "Show only the top N most complex files (default: 0 = all)"),
         ("--min-level", "Show only files at this level or higher (default: ok)"),
         ("--fail-on", "Exit with status 2 if any file reaches this level or higher"),
+        ("--web", "Serve an HTML report on 127.0.0.1 until Ctrl+C"),
+        ("--port", "Port for --web (default: 8080)"),
         (
             "--details",
             (
@@ -203,3 +207,13 @@ def test_ext_flag_is_absent():
 def test_bad_choice_is_a_usage_error(args):
     with pytest.raises(SystemExit):
         ArgParser(FLAGS).parse(args)
+
+
+def test_web_and_port_parse():
+    parsed = ArgParser(FLAGS).parse(["src", "--web", "--port", "9000"])
+
+    assert parsed["web"] is True
+    assert parsed["port"] == 9000
+    assert _flag("--web")["action"] == "store_true"
+    assert _flag("--port")["type"] is int
+    assert _flag("--port")["default"] is None

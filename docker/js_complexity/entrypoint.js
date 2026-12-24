@@ -4,10 +4,11 @@
 // (`tingle code_check js_complexity`).
 //
 // Usage (inside the container, /src mounted read-only):
-//   printf '%s\n' src/a.ts lib/b.js | node /opt/tingle_js_complexity/entrypoint.js
+//   printf '%s\n' src/a.ts lib/b.js | node /opt/tingle_js_complexity/entrypoint.js [--html]
 //
 // Input:  stdin, one path per line, relative to /src. Split on "\n" (a final
-//         "\n" adds no line), nothing trimmed. Arguments are ignored. Lines
+//         "\n" adds no line), nothing trimmed. The only argument is --html (see
+//         below); any other argument is ignored. Lines
 //         that are empty, absolute, contain a ".." segment, are duplicates,
 //         are not a regular file under /src or have an unsupported extension
 //         are refused (an "entrypoint" warning, never analysed).
@@ -16,6 +17,14 @@
 //            "files": [one entry per input line, in input order:
 //                      {path, parse_error, fta, duplication, functions}],
 //            "warnings": [{tool, path?, message}]}
+//         With --html the object gains one last key, "html_report": true
+//         when jscpd's HTML report was written to /report/jscpd-report.html
+//         (every staged name replaced by the real input path, HTML-escaped),
+//         false when there is none (no staged file, jscpd failed or wrote no
+//         HTML, /report is missing or not writable, or the name rewrite
+//         failed; a failed rewrite deletes the file and adds one path-less
+//         "jscpd" warning). Without --html the output is unchanged and
+//         /report is never touched.
 //         FTA's stderr, jscpd's stdout and stderr and the escomplex
 //         wrapper's stderr are passed through to stderr.
 // Exit:   0 when the JSON was printed; FTA's status when FTA exits non-zero;
@@ -40,7 +49,7 @@
 // unterminated frontmatter) gets parse_error: true and an "entrypoint"
 // warning with its path. FTA, then jscpd, then the escomplex wrapper (a
 // separate node process, lib/escomplex.js) run on that tree, never on /src.
-// Nothing is written outside /tmp.
+// Nothing is written outside /tmp, except /report with --html.
 //
 // Dependencies: Node standard library, /usr/local/bin/fta (FTA 3.1.0),
 // /opt/tingle_js_complexity/node_modules/.bin/jscpd (jscpd 5.4.1),
@@ -95,21 +104,24 @@ function stageLines(lines, files, warnings) {
   return staged;
 }
 
-function analyse(lines) {
+function analyse(lines, html) {
   const files = [];
   const warnings = [];
   const fta = ftaVersion();
   const jscpd = jscpdVersion();
   const escomplex = escomplexVersion();
   const staged = stageLines(lines, files, warnings);
+  let htmlReport = false;
   if (staged.size > 0) {
     const result = runFta();
     applyFtaStderr(result.stderr, files, staged, warnings);
     applyFtaStdout(result.stdout, files, staged);
-    applyJscpd(files, staged, warnings);
+    htmlReport = applyJscpd(files, staged, warnings, html);
     applyEscomplex(files, staged, warnings);
   }
-  return { tool_versions: { fta, jscpd, escomplex }, files, warnings };
+  const result = { tool_versions: { fta, jscpd, escomplex }, files, warnings };
+  if (html) result.html_report = htmlReport;
+  return result;
 }
 
 function fail(error) {
@@ -121,7 +133,7 @@ function fail(error) {
 function main() {
   let output;
   try {
-    output = analyse(readInputLines());
+    output = analyse(readInputLines(), process.argv.slice(2).includes("--html"));
   } catch (error) {
     fail(error);
     return;

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from code_check.docker_check.executor import DockerCheck
-from tests.code_check.docker_check.fake_check import FakeCheck
+from tests.code_check.docker_check.fake_check import FakeCheck, FakeError, WebCheck
 from tests.code_check.support.cli import cli_options, run_exit_code
 from tests.code_check.support.files import write_config
 
@@ -146,3 +146,34 @@ def test_select_passes_selection_options(tmp_path):
         {"excludes": ["node_modules", "dist"], "ignore": ["g"], "include": [], "gitignore": False},
     )]
 
+
+
+# --- web options -------------------------------------------------------------------
+
+
+def test_merge_adds_no_web_options_without_web_support():
+    merged = FakeCheck._merge(cli_options(web=True, port=9000), {})
+
+    assert "web" not in merged
+    assert "port" not in merged
+
+
+def test_merge_carries_web_and_port_from_the_command_line():
+    merged = WebCheck._merge(cli_options(web=True, port=9000), {})
+
+    assert (merged["web"], merged["port"]) == (True, 9000)
+    assert WebCheck._merge(cli_options(), {})["web"] is False
+    assert WebCheck._merge(cli_options(), {})["port"] is None
+
+
+def test_merge_rejects_fail_on_with_web():
+    with pytest.raises(FakeError) as exc_info:
+        WebCheck._merge(cli_options(web=True, fail_on="warn"), {})
+
+    assert exc_info.value.message == "--fail-on cannot be used with --web"
+
+
+def test_merge_drops_a_config_fail_on_in_web_mode():
+    assert WebCheck._merge(cli_options(web=True), {"fail_on": "error"})["fail_on"] is None
+    assert WebCheck._merge(cli_options(), {"fail_on": "error"})["fail_on"] == "error"
+    assert WebCheck._merge(cli_options(fail_on="warn"), {})["fail_on"] == "warn"

@@ -5,7 +5,8 @@
 # /src) and reads one JSON object on stdout: the merged JSON (tool_versions,
 # one files[] entry per input line, warnings). The entrypoint stages the
 # accepted files under /tmp/stage and runs FTA, jscpd and escomplex on that
-# tree, never on /src.
+# tree, never on /src. With the `--html` argument and a writable /report mount,
+# it also writes jscpd's HTML report to /report/jscpd-report.html.
 # See entrypoint.js.
 #
 # Reproducibility:

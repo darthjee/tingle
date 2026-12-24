@@ -11,7 +11,9 @@ is described in [tingle-linux-image.md](tingle-linux-image.md), the
 images are released by the same script and the same CircleCI workflow.
 
 The image currently runs FTA (complexity), jscpd (duplication) and
-typhonjs-escomplex (per-function complexity, for `--details`). It also
+typhonjs-escomplex (per-function complexity, for `--details`). With the
+`--html` argument (web mode, `--web`, #510) it also leaves jscpd's HTML report
+in a mounted folder (see [HTML report](#html-report---html)). It also
 accepts `.vue`, `.svelte` and `.astro` single-file components (their
 `<script>` blocks and Astro frontmatter only), which the entrypoint extracts
 into a padded virtual module (see
@@ -105,14 +107,29 @@ docker run --rm -i --pull never --network none --security-opt no-new-privileges 
   --user <uid>:<gid> -v <root>:/src:ro -w /src <image>
 ```
 
+Web mode (`--web`) adds one mount before the image and one argument after it:
+
+```sh
+docker run --rm -i --pull never --network none --security-opt no-new-privileges \
+  --user <uid>:<gid> -v <root>:/src:ro -w /src -v <tmp>:/report <image> --html
+```
+
 `<root>` is the resolved path for a directory, or its parent directory for a
-single file.
+single file. `<tmp>` is a temporary folder on the host, created by tingle for
+the run (`tingle-js-complexity-*`). Tingle pulls the image beforehand when it
+is missing.
 
 - **stdin**: the files to analyse, one path per line, relative to `/src`.
   The entrypoint reads all of stdin; stdin that is not valid UTF-8 is a
   failure (exit 1). It splits on `\n`; a final `\n` does not start an extra
   line. Nothing is trimmed: a `\r` or a space is part of the name. Each line
-  is one input line, numbered from 1. The entrypoint takes no arguments.
+  is one input line, numbered from 1. stdin is the same in both modes.
+- **Arguments**: the only argument the entrypoint knows is `--html`; any
+  other argument is ignored. With `--html`, it also puts jscpd's HTML report in
+  `/report` and adds the `html_report` key (see
+  [HTML report](#html-report---html)). Without it, the output is byte for byte
+  the one described below, stdout has no `html_report` key and nothing is
+  written outside `/tmp`.
 - **Refused lines**: every line is checked in this order; the first rule
   that matches refuses it:
 
@@ -215,7 +232,8 @@ single file.
   `sfc/<n>.<ext>.<vext>`) back to line `<n>`. Each line counts once, however
   many clones cover it, and a clone that starts or ends mid-line still counts
   the whole line. `format`, `kind`, `lines`, `tokens`, `fragment` and
-  `statistics` are not used. Clones are only found within the staged files,
+  `statistics` are not used. With `--html`, jscpd also writes its HTML report
+  (see [HTML report](#html-report---html)). Clones are only found within the staged files,
   so a clone with an excluded file (for example under `node_modules`) is never
   counted. jscpd picks the format of a
   virtual module from its last extension (`<vext>`). `tool_versions.jscpd` is read from
@@ -374,6 +392,8 @@ single file.
   - With empty stdin, neither FTA, jscpd nor escomplex runs and the entrypoint prints empty `files`
     and `warnings` (with `tool_versions` filled) and exits 0. Tingle never
     starts the container with an empty list, but the image must handle it.
+  - With `--html`, the object has one more top-level boolean,
+    `html_report` (see [HTML report](#html-report---html)).
   - Nothing else is ever written to stdout. The key types and the per-file
     states are pinned in [Merged JSON](#merged-json).
 - **stderr**: FTA's stderr, jscpd's stdout and stderr, and the escomplex
@@ -408,6 +428,7 @@ The JSON object printed on stdout. Tingle parses it with these types.
 | `files[].fta.assessment` | str | FTA's `assessment`: `"Needs improvement"` (score above 60), `"Could be better"` (above 50) or `"OK"`. |
 | `files[].duplication` | object or `null` | `{"lines": <int ≥ 0>}`; `null` when jscpd failed, when jscpd did not read the file, or when `parse_error` is `true` (see the `duplication` table under [Contract](#contract)). |
 | `files[].functions` | list or `null` | A list of `{"name": str, "line": int ≥ 1, "cyclo": int ≥ 1, "sloc": int ≥ 1}` in source order; `[]` when the file has no function; `null` when escomplex failed on the file or as a whole, or when `parse_error` is `true` (see the `functions` table under [Contract](#contract)). |
+| `html_report` | bool (optional) | Only with `--html`: `true` when `/report/jscpd-report.html` was written, `false` when it was requested but there is none; absent without `--html` (see [HTML report](#html-report---html)). |
 | `warnings` | list | Entries in the order they were produced. |
 | `warnings[].tool` | str | `"entrypoint"`, `"fta"`, `"jscpd"` or `"escomplex"`. |
 | `warnings[].message` | str | One line. |
@@ -422,7 +443,8 @@ Rules:
 - When `parse_error` is `true`, `fta`, `duplication` and `functions` are all
   `null`.
 - **No version field, no negotiation.** The image and the CLI share the
-  tingle tag. Every key above is always present. For tingle, a missing key or
+  tingle tag. Every key above is always present, except `html_report`, which
+  appears only with `--html`. For tingle, a missing key or
   a value of the wrong type is an unparsable-output error (exit 1). Unknown
   extra keys are ignored by tingle.
 
@@ -439,6 +461,7 @@ failure:
 | `files` is a list with exactly one entry per sent line | `files do not match the sent lines` |
 | each `files[i]` is an object whose `path` equals sent line `i`, with the types above, and `fta`, `duplication` and `functions` all `null` when `parse_error` is `true` | `unexpected files entry: <i>` |
 | `warnings` is a list of objects with a known `tool`, a str `message` and an optional str `path` | `unexpected warnings` |
+| `html_report`, when present, is a bool (absent gives `None`, which only web mode rejects) | `unexpected html_report` |
 
 JSON booleans are not numbers or ints here. The entrypoint never rewrites
 paths, so tingle maps entry `i` to sent line `i` and turns it back into
@@ -453,6 +476,50 @@ paths, so tingle maps entry `i` to sent line `i` and turns it back into
 | Parse error | `true` | `null` | `tool: "fta"` (or `"entrypoint"` for a single-file component that cannot be extracted) | `⛔ PARSE` row |
 | Dropped by FTA (no code line) | `false` | `null` | none | `OK`, score 0 |
 | Refused line | `false` | `null` | `tool: "entrypoint"` | `OK`, score 0 |
+
+### HTML report (`--html`)
+
+With `--html`, the entrypoint puts jscpd's HTML report in `/report`, as
+`/report/jscpd-report.html`: the only file it writes there, and the only write
+outside `/tmp`. The page is one file with no external asset. Tingle's own entry
+page (`index.html`, rendered on the host from the parsed JSON, so its labels
+follow the user's thresholds) is written next to it and links to it with a
+relative link. The image never writes `index.html`.
+
+- **jscpd run**: the same command as in [Contract](#contract) with the `html`
+  reporter next to `json` (`--reporters json,html`), still writing to
+  `/tmp/jscpd`; the entrypoint copies the HTML file jscpd 5.4.1 wrote into
+  `/report` afterwards (the exact file name under `/tmp/jscpd` is jscpd's, and
+  is checked by the smoke test).
+- **Staged-name rewrite**: jscpd sees the staged names, so the HTML is
+  rewritten before it is copied: every `plain/<n>.<ext>` and
+  `sfc/<n>.<ext>.<vext>` is replaced by the real input path of line `<n>`
+  (`files[n-1].path`), HTML-escaped, matched as a whole token (so `plain/1.ts`
+  never matches inside `plain/11.ts`). The names in the page and
+  `files[].path` therefore agree.
+- **Failure handling**: `--html` never fails the run. A failed rewrite
+  deletes `/report/jscpd-report.html`, sets `html_report` to `false` and adds
+  one path-less warning `{"tool": "jscpd", "message": "<one-line reason>"}`, the
+  same kind as a jscpd failure; tingle prints its usual
+  `Warning: jscpd failed in <image>; ...` line on stderr. A `/report` that is
+  missing or not writable is treated the same way.
+
+The `html_report` key says what happened:
+
+| Value | Meaning |
+|-------|---------|
+| `true` | jscpd's HTML report was written to `/report/jscpd-report.html`, with every staged name replaced by the real path. |
+| `false` | `--html` was given but no HTML report exists: no file was staged (nothing selected, or every line refused, a parse error or empty stdin), jscpd failed or wrote no HTML file (a failure keeps its path-less `jscpd` warning), or the name rewrite failed. |
+| absent | The image is too old to know `--html` (it ignores arguments). The CLI fails under `--web` with `the output from <image> has no HTML report; --web needs a newer tingle_js_complexity image`. |
+
+`true` is set only after the file was written and rewritten. Nothing else about
+the JSON changes: with `--html` the stdout object equals the one without it,
+apart from `html_report`.
+
+**jscpd pin caveat**: jscpd is pinned to `5.4.1`, and its HTML layout is not a
+stable interface. A jscpd upgrade must re-check the HTML file name and the
+staged-name rewrite (see [Bumping versions](#bumping-versions)); the smoke
+test fails when any staged name is left in the HTML.
 
 ### Single-file components
 
@@ -555,10 +622,15 @@ selection.
   would write to `$HOME/.npm` (with a foreign uid, `HOME` is `/`).
 - **Read-only `/src`**: the sources are mounted with `:ro`. The entrypoint
   writes only under `/tmp`: the staged tree, `/tmp/fta.json`, FTA's output
-  and jscpd's report (`/tmp/jscpd/`). The escomplex wrapper writes no
+  and jscpd's report (`/tmp/jscpd/`). With `--html` it also writes
+  `/report/jscpd-report.html`, and nothing else outside `/tmp`. The escomplex wrapper writes no
   file; it talks to the entrypoint only through stdin and stdout. The image
   must also work with a read-only root file system
   (`--read-only --tmpfs /tmp`).
+- **One writable host path, in web mode only**: `-v <tmp>:/report` is the only
+  writable mount. It is a temporary folder that tingle creates for the run,
+  and the batch line has no writable host path at all. The container runs as
+  the caller's user and group id, so the host-created folder is writable.
 - **No network**: the canonical line uses `--network none`; the image needs
   no network at runtime. `--security-opt no-new-privileges` is always set.
 - **No git**: no stage installs git and the base image has none
@@ -719,6 +791,15 @@ It asserts that:
 
 Any failed check prints `<reason> on <platform>` on stderr and exits 1.
 
+The `--html` mode is checked by a second fixture run on each platform, with a
+writable folder mounted at `/report` and `--html` after the image name (same
+user id and flags). It asserts that the JSON equals the run without `--html`
+apart from `"html_report": true`, that `/report/jscpd-report.html` exists, and
+that it holds no staged name (`plain/<n>` or `sfc/<n>`) but does hold the real
+paths of fixture files that have clones (`.ts`, `.js`, `.vue` and `.svelte`).
+The run without `--html` must print no `html_report` key and leave a mounted
+`/report` empty.
+
 ### CircleCI
 
 Two jobs in the `release` workflow, with the same tag filter as the other
@@ -813,7 +894,8 @@ Nothing bumps the pins automatically. Each bump is a deliberate change:
 4. Re-run the smoke test on both platforms
    (`scripts/release_image.sh build js_complexity` then
    `smoke-test js_complexity`). If a tool's output shape, a pinned option or
-   a fixture result changed, update this doc, the entrypoint, the Python
+   a fixture result changed (for jscpd, also the HTML file name and the
+   staged-name rewrite), update this doc, the entrypoint, the Python
    parser and the smoke-test checks in the same change. Update the versions
    table in this doc.
 5. Release as usual: bump with `scripts/bump-version.sh X.Y.Z` and push git

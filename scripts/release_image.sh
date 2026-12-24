@@ -678,6 +678,7 @@ JS_COMPLEXITY_HOSTILE_LINES=("" /etc/passwd ../outside.js simple.js missing.js)
 # with the original line numbers, an empty row for NoScript.vue and
 # External.vue, a PARSE row with an entrypoint warning for Coffee.vue), refused
 # hostile lines), no git in the image, and empty files/warnings on empty stdin.
+# The --html mode is checked by smoke_test_js_complexity_html().
 # Any failure prints "<reason> on <platform>" on stderr and exits 1.
 smoke_test_js_complexity() {
   local image="$1"
@@ -953,7 +954,165 @@ if not isinstance(report, dict) or report.get("files") != [] or report.get("warn
     print(f"Empty stdin did not print empty files and warnings on {platform}", file=sys.stderr)
     sys.exit(1)
 ' "$platform" <<< "$output"
+
+  smoke_test_js_complexity_html "$image" "$platform"
 }
+
+# Checks the --html mode of a tingle_js_complexity image, with a temporary
+# folder (mode 777, so the foreign user can write to it and the calling user
+# can delete what it wrote) mounted at /report:
+# - without --html: no html_report key and nothing written to /report;
+# - the fixture run with --html: the same JSON apart from html_report true,
+#   /report/jscpd-report.html written, no staged name (plain/<n>, sfc/<n>)
+#   left in it and the real paths of the dup_a.js/dup_b.js clone in it;
+# - a generated source with one clone across a .js, a .ts (its name has an
+#   "&"), a .vue and a .svelte file: the real paths, HTML-escaped, in the
+#   report and no staged name left;
+# - without a /report mount: exit 0, html_report false and a path-less jscpd
+#   warning.
+# The body is a subshell, so the EXIT trap removes the folders on success and
+# on failure.
+smoke_test_js_complexity_html() (
+  image="$1"
+  platform="$2"
+  fixture_run=(docker run --rm -i --pull never --network none --security-opt no-new-privileges
+    --platform "$platform" --user "$FOREIGN_USER"
+    -v "$PWD/$JS_COMPLEXITY_FIXTURE_DIR:/src:ro" -w /src)
+  lines=("${JS_COMPLEXITY_FIXTURE_FILES[@]}" "${JS_COMPLEXITY_HOSTILE_LINES[@]}")
+
+  plain_dir=""
+  html_dir=""
+  clones_report_dir=""
+  src_dir=""
+  trap 'rm -rf ${plain_dir:+"$plain_dir"} ${html_dir:+"$html_dir"} ${clones_report_dir:+"$clones_report_dir"} ${src_dir:+"$src_dir"}' EXIT
+  plain_dir=$(mktemp -d)
+  html_dir=$(mktemp -d)
+  clones_report_dir=$(mktemp -d)
+  src_dir=$(mktemp -d)
+  chmod 777 "$plain_dir" "$html_dir" "$clones_report_dir"
+  chmod 755 "$src_dir"
+
+  # The staged names jscpd would print: plain/<n>.<ext> and sfc/<n>.<ext>.<vext>.
+  staged_name_pattern='(plain|sfc)/[0-9]+\.'
+
+  status=0
+  plain_output=$(printf '%s\n' "${lines[@]}" | "${fixture_run[@]}" -v "$plain_dir:/report" "$image") ||
+    status=$?
+  if [ "$status" -ne 0 ]; then
+    smoke_fail "Fixture run with /report mounted exited with status $status on $platform"
+  fi
+  if [ -n "$(ls -A "$plain_dir")" ]; then
+    smoke_fail "A run without --html wrote to /report on $platform"
+  fi
+
+  status=0
+  html_output=$(printf '%s\n' "${lines[@]}" | "${fixture_run[@]}" -v "$html_dir:/report" "$image" --html) ||
+    status=$?
+  if [ "$status" -ne 0 ]; then
+    smoke_fail "--html fixture run exited with status $status on $platform"
+  fi
+
+  python3 -c '
+import json, sys
+
+platform, plain_output = sys.argv[1], sys.argv[2]
+html_output = sys.stdin.read()
+
+def fail(reason):
+    print(f"{reason} on {platform}", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    plain, html = json.loads(plain_output), json.loads(html_output)
+except ValueError as error:
+    fail(f"Fixture output is not valid JSON ({error})")
+if "html_report" in plain:
+    fail("A run without --html has an html_report key")
+if html.get("html_report") is not True:
+    fail("--html did not print html_report true")
+del html["html_report"]
+if html != plain:
+    fail("--html changed the JSON apart from html_report")
+' "$platform" "$plain_output" <<< "$html_output"
+
+  report="$html_dir/jscpd-report.html"
+  if [ ! -f "$report" ]; then
+    smoke_fail "--html did not write jscpd-report.html on $platform"
+  fi
+  if grep -Eq "$staged_name_pattern" "$report"; then
+    smoke_fail "--html report keeps a staged name on $platform: $(grep -Eo "${staged_name_pattern}[^ <]*" "$report" | head -n 1)"
+  fi
+  for path in dup_a.js dup_b.js; do
+    if ! grep -Fq "$path" "$report"; then
+      smoke_fail "--html report has no $path on $platform"
+    fi
+  done
+
+  # One clone across .js, .ts, .vue and .svelte files, sent from a generated
+  # source: the real paths must replace jscpd's staged names.
+  mkdir "$src_dir/sub"
+  cp "$JS_COMPLEXITY_FIXTURE_DIR/dup_a.js" "$src_dir/one.js"
+  cp "$JS_COMPLEXITY_FIXTURE_DIR/dup_a.js" "$src_dir/sub/a&b.ts"
+  for extension in vue svelte; do
+    { echo '<script>'; cat "$JS_COMPLEXITY_FIXTURE_DIR/dup_a.js"; echo '</script>'; } > "$src_dir/c.$extension"
+  done
+  status=0
+  clones_run=(docker run --rm -i --pull never --network none --security-opt no-new-privileges
+    --platform "$platform" --user "$FOREIGN_USER" -v "$src_dir:/src:ro" -w /src
+    -v "$clones_report_dir:/report")
+  clones_output=$(printf '%s\n' one.js 'sub/a&b.ts' c.vue c.svelte |
+    "${clones_run[@]}" "$image" --html) || status=$?
+  if [ "$status" -ne 0 ]; then
+    smoke_fail "--html clones run exited with status $status on $platform"
+  fi
+  python3 -c '
+import json, sys
+
+platform = sys.argv[1]
+try:
+    report = json.loads(sys.stdin.read())
+except ValueError:
+    report = None
+if not isinstance(report, dict) or report.get("html_report") is not True:
+    print(f"--html clones run did not print html_report true on {platform}", file=sys.stderr)
+    sys.exit(1)
+' "$platform" <<< "$clones_output"
+
+  report="$clones_report_dir/jscpd-report.html"
+  if [ ! -f "$report" ]; then
+    smoke_fail "--html clones run did not write jscpd-report.html on $platform"
+  fi
+  if grep -Eq "$staged_name_pattern" "$report"; then
+    smoke_fail "--html clones report keeps a staged name on $platform: $(grep -Eo "${staged_name_pattern}[^ <]*" "$report" | head -n 1)"
+  fi
+  for path in one.js 'sub/a&amp;b.ts' c.vue c.svelte; do
+    if ! grep -Fq "$path" "$report"; then
+      smoke_fail "--html clones report has no $path on $platform"
+    fi
+  done
+
+  status=0
+  no_mount_output=$(printf '%s\n' simple.js dup_a.js dup_b.js | "${fixture_run[@]}" "$image" --html) ||
+    status=$?
+  if [ "$status" -ne 0 ]; then
+    smoke_fail "--html run without /report exited with status $status on $platform"
+  fi
+  python3 -c '
+import json, sys
+
+platform = sys.argv[1]
+try:
+    report = json.loads(sys.stdin.read())
+except ValueError:
+    report = None
+warnings = report.get("warnings") if isinstance(report, dict) else None
+jscpd_warnings = [w for w in warnings or [] if w.get("tool") == "jscpd" and "path" not in w]
+if not isinstance(report, dict) or report.get("html_report") is not False or len(jscpd_warnings) != 1:
+    print(f"--html without /report did not print html_report false and one jscpd warning on {platform}",
+          file=sys.stderr)
+    sys.exit(1)
+' "$platform" <<< "$no_mount_output"
+)
 
 PHP_COMPLEXITY_FIXTURE_DIR="docker/php_complexity/fixture"
 PHP_COMPLEXITY_FIXTURE_FILES=(Anon.php CVS/legacy.php Calculator.php Modern.php Shapes.php UPPER.PHP

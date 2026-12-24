@@ -10,7 +10,10 @@ line `i` and returns:
   the score rounded to one decimal (`0.0` when `fta` is `null`);
 - the `PARSE` files with their messages;
 - the refused-line warnings, in `warnings` order;
-- the tool versions and the raw warnings.
+- the tool versions and the raw warnings;
+- the `html_report` flag: when the image was run with `--html` it prints a
+  boolean (`true`: jscpd's HTML report was written to `/report`; `false`: it
+  was not); `None` when the key is absent (an image without `--html`).
 
 A structural problem raises `OutputFormatError` with the reason of the first
 failed check.
@@ -63,6 +66,7 @@ class ParsedOutput:
     refused: list[tuple[str, str]] = field(default_factory=list)
     tool_versions: dict[str, str | None] = field(default_factory=dict)
     warnings: list[dict] = field(default_factory=list)
+    html_report: bool | None = None
 
 
 def _is_number(value: Any) -> bool:
@@ -187,6 +191,16 @@ def _warnings(data: dict) -> list[dict]:
     return warnings
 
 
+def _html_report(data: dict) -> bool | None:
+    """Return the checked `html_report` flag (`None` when the key is absent)."""
+    if "html_report" not in data:
+        return None
+    html_report = data["html_report"]
+    if not isinstance(html_report, bool):
+        raise OutputFormatError("unexpected html_report")
+    return html_report
+
+
 def _result(entry: dict) -> FileResult:
     """Build the `FileResult` of a non-parse-error `files` entry."""
     fta = entry["fta"]
@@ -222,8 +236,11 @@ def parse(stdout: str, sent_lines: list[str]) -> ParsedOutput:
     versions = _tool_versions(data)
     files = _files(data, sent_lines)
     warnings = _warnings(data)
+    html_report = _html_report(data)
 
-    parsed = ParsedOutput(tool_versions=dict(versions), warnings=list(warnings))
+    parsed = ParsedOutput(
+        tool_versions=dict(versions), warnings=list(warnings), html_report=html_report
+    )
     for entry in files:
         line = entry["path"]
         if entry["parse_error"]:

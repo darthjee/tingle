@@ -17,6 +17,11 @@ class FileAnalyzer:
         self._error = error
         self._critical = critical
 
+    @property
+    def thresholds(self) -> tuple[int, int, int]:
+        """Return the `(warn, error, critical)` thresholds."""
+        return (self._warn, self._error, self._critical)
+
     @staticmethod
     def count_lines(path: Path) -> int:
         """Count the number of lines in a text file. Returns -1 on error."""

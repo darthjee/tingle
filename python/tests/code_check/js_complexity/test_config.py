@@ -142,6 +142,11 @@ def test_ext_is_an_unknown_key():
     assert _reason({"ext": [".js"]}) == "unknown key 'ext'"
 
 
+@pytest.mark.parametrize("key", ["web", "port"])
+def test_web_options_are_not_config_keys(key):
+    assert _reason({key: 1}) == f"unknown key '{key}'"
+
+
 def test_unknown_key():
     assert _reason({"no_config": True}) == "unknown key 'no_config'"
 

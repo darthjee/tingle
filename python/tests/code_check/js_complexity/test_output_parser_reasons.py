@@ -169,6 +169,11 @@ def test_missing_warnings():
     assert _reason(dumps(data)) == "unexpected warnings"
 
 
+@pytest.mark.parametrize("value", [None, 1, 0, "true", [], {}])
+def test_bad_html_report(value):
+    assert _reason(dumps(sample(html_report=value))) == "unexpected html_report"
+
+
 def test_checks_run_in_spec_order():
     data = sample(tool_versions=None, files=None, warnings=None)
 
@@ -177,3 +182,6 @@ def test_checks_run_in_spec_order():
     assert _reason(dumps(data)) == "files do not match the sent lines"
     data["files"] = SAMPLE["files"]
     assert _reason(dumps(data)) == "unexpected warnings"
+    data["warnings"] = SAMPLE["warnings"]
+    data["html_report"] = "yes"
+    assert _reason(dumps(data)) == "unexpected html_report"

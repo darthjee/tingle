@@ -21,6 +21,7 @@ from tests.code_check.js_complexity.sample_output import (
     dumps,
     entry,
     output,
+    sample,
 )
 
 # --- the sample --------------------------------------------------------------------
@@ -197,3 +198,15 @@ def test_sfc_extraction_error_is_a_parse_error_not_a_refused_line():
     assert parsed.parse_errors == {"src/Coffee.vue": SFC_COFFEE_MESSAGE}
     assert "src/Coffee.vue" not in parsed.results
     assert parsed.refused == []
+
+
+# --- html_report -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_html_report_is_exposed(value):
+    assert parse(dumps(sample(html_report=value)), LINES).html_report is value
+
+
+def test_html_report_absent_is_none():
+    assert parse(dumps(), LINES).html_report is None

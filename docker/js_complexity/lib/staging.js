@@ -68,4 +68,19 @@ function stagedSizes() {
   return sizes;
 }
 
-module.exports = { STAGE_DIR, stageFile, stagedNumber, stagedSizes };
+// Array of [name, number] for every file under STAGE_DIR, `name` being the
+// staged path relative to STAGE_DIR ("plain/6.ts", "sfc/5.vue.ts").
+function stagedNames() {
+  const names = [];
+  for (const sub of ["plain", "sfc"]) {
+    const dir = path.join(STAGE_DIR, sub);
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      const number = stagedNumber(`${sub}/${name}`);
+      if (number !== null) names.push([`${sub}/${name}`, number]);
+    }
+  }
+  return names;
+}
+
+module.exports = { STAGE_DIR, stageFile, stagedNames, stagedNumber, stagedSizes };

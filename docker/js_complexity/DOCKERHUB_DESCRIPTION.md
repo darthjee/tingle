@@ -53,6 +53,14 @@ tingle always overrides the user.
   sets every `functions` to `null`, adds one `escomplex` warning without
   `path` and does not change the exit status. With empty stdin it prints
   empty `files` and `warnings`.
+- **argument `--html`:** optional. Also writes jscpd's HTML report to
+  `/report/jscpd-report.html` (mount a writable folder at `/report`), with
+  the internal staged names replaced by the real input paths, and adds one
+  last key to the JSON: `"html_report": true` when the file was written,
+  `false` when there is none (no analysed file, jscpd failed or wrote no
+  HTML, `/report` is missing or not writable, or the rewrite failed, which
+  adds a path-less `jscpd` warning). Without `--html` the output is
+  unchanged (no `html_report` key) and `/report` is never touched.
 - **stderr:** FTA's, jscpd's and escomplex's own output and any error
   message.
 - **exit status:** `0` when the JSON was printed (even with parse errors or
@@ -72,7 +80,7 @@ frontmatter with no closing `---` is a parse error with an `entrypoint`
 warning (`unsupported <script lang="coffee">`, `unterminated frontmatter`).
 
 The image works under any `--user <uid>:<gid>`, with no network and a
-read-only `/src`. It only writes under `/tmp`: accepted files are copied to
+read-only `/src`. It only writes under `/tmp` (and `/report` with `--html`): accepted files are copied to
 a staging tree (the extracted scripts, for a component) and FTA, jscpd and escomplex run there, never on `/src`.
 
 ## Usage
@@ -93,6 +101,16 @@ The canonical run line:
 git ls-files '*.js' '*.ts' | docker run --rm -i --pull never --network none \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   -v "$PWD:/src:ro" -w /src darthjee/tingle_js_complexity:<tag>
+```
+
+With jscpd's HTML report (a writable folder mounted at `/report`):
+
+```bash
+mkdir -p report
+git ls-files '*.js' '*.ts' | docker run --rm -i --pull never --network none \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  -v "$PWD:/src:ro" -v "$PWD/report:/report" -w /src \
+  darthjee/tingle_js_complexity:<tag> --html
 ```
 
 ## Tags
